@@ -18,6 +18,6 @@ def client_from_env(kind: str = "data") -> Client:
         e, p = PAIRS[k]
         email, password = os.environ.get(e), os.environ.get(p)
         if email and password:
-            return Client(email=email, password=password, user_agent="ic-examples/0.1")
+            return Client(email=email, password=password, user_agent="ic-examples/0.2")
     names = " or ".join(f"{PAIRS[k][0]} and {PAIRS[k][1]}" for k in kinds)
     sys.exit(f"Set {names} (a dedicated integration user).")

@@ -9,7 +9,7 @@ Register https://<your host>/ic/alerts/<token> as the location's First Alert web
 for example with admin.intelligence.set_first_alert_webhook(location_id, url).
 The receiver checks the path token in constant time, reads only the alert id from the request,
 answers 204 at once and drops repeat deliveries of the same alert. A worker thread then fetches the
-alert and its call with the frontline integration user (a member of Manager Alerts).
+alert and its call with the frontline integration user (a member of every alert group).
 Pass --self-test to post a sample delivery to itself, without fetching, and exit.
 """
 import hmac
