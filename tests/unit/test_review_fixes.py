@@ -500,3 +500,50 @@ def test_a_connector_that_reports_connected_is_running():
     assert len([x for x in api.calls if x[0] != "GET"]) == before  # nothing written on the re-run
     user = c.accounts.add_base_user(again, person(1), team=again.teams[0], line="201", invite=False)
     assert user.lines == ["201"]
+
+
+# ---------------------------------------------------------------------- network failures carry no request
+
+
+def _chain(exc):
+    seen = []
+    while exc is not None and exc not in seen:
+        seen.append(exc)
+        exc = exc.__cause__ or exc.__context__ or getattr(exc, "cause", None)
+    return seen
+
+
+@pytest.mark.parametrize("failure, kind, code", [
+    (httpx.ConnectError, "transport", "network_error"),
+    (httpx.ReadTimeout, "timeout", "timeout"),
+])
+def test_a_network_failure_at_sign_in_keeps_no_request(failure, kind, code):
+    def down(request):
+        raise failure("no route", request=request)
+
+    c = ic.Client(email="admin@example.com", password="pw-do-not-keep", transport=httpx.MockTransport(down),
+                  max_retries=0)
+    with pytest.raises(ic.NetworkError) as e:
+        c.login()
+    assert e.value.kind == kind and e.value.code == code and e.value.status == 0
+    for x in _chain(e.value):
+        assert not isinstance(x, httpx.HTTPError) and not hasattr(x, "request")
+    assert "pw-do-not-keep" not in repr(e.value) + str(e.value)
+
+
+def test_a_network_failure_on_a_connector_keeps_no_key():
+    api = FakeAPI()
+
+    def down(request):
+        if request.method == "POST" and request.url.path.endswith("/connectors"):
+            raise httpx.ConnectError("no route", request=request)
+        return api(request)
+
+    c = ic.Client(email="integration@example.com", password="pw", transport=httpx.MockTransport(down), max_retries=0)
+    with pytest.raises(ic.AccountError) as e:
+        c.accounts.create_customer(spec(connector=CONN))
+    chain = _chain(e.value)
+    assert any(isinstance(x, ic.NetworkError) for x in chain)
+    for x in chain:
+        assert not isinstance(x, httpx.HTTPError) and not hasattr(x, "request")
+        assert "test-key" not in repr(x) + str(x)

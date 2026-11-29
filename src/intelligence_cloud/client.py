@@ -17,6 +17,7 @@ from ._base import Page
 from ._version import __version__
 from .auth import MemoryTokenStore, Tokens, TokenStore
 from .errors import (
+    NetworkError,
     EXTENSION_CONFLICT_MESSAGE,
     ApiError,
     AuthError,
@@ -254,7 +255,7 @@ class Client:
                 resp = self._send_with_retries("POST", "/auth/refresh", op_id="refresh",
                                                json_body={"refresh_token": refresh_token}, auth=False,
                                                retry_429=False)
-            except httpx.HTTPError:
+            except NetworkError:
                 resp = None
             if resp is None or resp.status_code != 429:
                 break
@@ -294,8 +295,18 @@ class Client:
             h.update(headers)
         if tokens is not None:
             h["Authorization"] = f"Bearer {tokens.access_token}"
-        return self._http.request(method, self._url(path), params=params or None,
-                                  json=json_body, headers=h)
+        failed = None
+        try:
+            return self._http.request(method, self._url(path), params=params or None,
+                                      json=json_body, headers=h)
+        except httpx.HTTPError as exc:
+            kind = ("timeout" if isinstance(exc, httpx.TimeoutException)
+                    else "transport" if isinstance(exc, httpx.TransportError)
+                    else "decoding" if isinstance(exc, httpx.DecodingError) else "transport")
+            failed = (kind, type(exc).__name__)
+        # Raised outside the except block so the HTTP library's error, which holds the request, is not kept
+        # on this error as its context.
+        raise NetworkError(*failed)
 
     def _send_with_retries(self, method: str, path: str, *, op_id: str, params=None, json_body=None,
                            headers: Optional[Dict[str, str]] = None, auth: bool = True,
@@ -311,12 +322,12 @@ class Client:
             try:
                 resp = self._send_raw(method, path, op_id=op_id, tokens=tokens, params=params,
                                       json_body=json_body, headers=headers)
-            except (httpx.TransportError,) as exc:
-                if idempotent and attempt < self._max_retries:
+            except NetworkError as exc:
+                if exc.kind != "decoding" and idempotent and attempt < self._max_retries:
                     self._sleep(self._backoff(attempt, None) or 0.0)
                     attempt += 1
                     continue
-                raise exc
+                raise
             if resp.status_code == 401 and auth and not refreshed:
                 refreshed = True
                 self._renew(tokens)  # type: ignore[arg-type]

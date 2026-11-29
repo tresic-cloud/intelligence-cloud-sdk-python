@@ -14,6 +14,7 @@ import httpx
 from . import _generated as g
 from ._base import unwrap
 from .errors import (
+    NetworkError,
     ConnectorError,
     ConnectorTimeoutError,
     InvalidRequestError,
@@ -314,7 +315,9 @@ class UsersAPI(g.UsersAPI):
             if body.get("location_ids"):
                 self.update_company_user(company_id, user["id"], {"location_ids": list(body["location_ids"])})
             return self.get_company_user(company_id, user["id"])
-        except httpx.DecodingError:
+        except NetworkError as exc:
+            if exc.kind != "decoding":
+                raise
             # A replayed create can come back with a body that cannot be decoded: read the user instead.
             user = self.find_user_by_email(company_id, email) if email else None
             if user is None:

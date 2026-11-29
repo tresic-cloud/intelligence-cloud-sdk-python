@@ -49,6 +49,19 @@ class ApiError(IntelligenceCloudError):
         return text
 
 
+class NetworkError(ApiError):
+    """The request did not complete: no connection, a timeout, or a response that could not be read.
+
+    ``status`` is 0 and ``code`` is ``network_error`` or ``timeout``. ``kind`` is ``transport``, ``timeout``
+    or ``decoding``. The underlying HTTP library error is deliberately not attached: it holds the request,
+    and a request can hold a password, a token or a connection key."""
+
+    def __init__(self, kind: str, detail: str):
+        self.kind = kind
+        super().__init__(0, "timeout" if kind == "timeout" else "network_error", "The request did not complete.",
+                         public_message=f"the request did not complete ({detail})")
+
+
 class AuthError(ApiError):
     """401: sign-in failed, or the token could not be renewed."""
 

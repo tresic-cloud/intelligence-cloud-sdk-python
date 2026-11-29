@@ -263,6 +263,7 @@ Log `status`, `code` and `request_id`, not exception text or response bodies. `s
 | Error | When |
 |---|---|
 | `ApiError` | Any API error: `status`, `code`, `message`, `request_id` |
+| `NetworkError` | The request did not complete (no connection, a timeout, an unreadable response): `status` 0, `code` `network_error` or `timeout`, `kind`. The HTTP library's own error is not attached, because it holds the request |
 | `AuthError` (401), `PasswordExpiredError` | Sign-in failed, or the token could not be renewed |
 | `NotFoundError` (404) | Not found, or outside what this login can see |
 | `ConflictError` (409) | Duplicate name or email, already active or inactive, extension already monitored (`.extensions`) |
