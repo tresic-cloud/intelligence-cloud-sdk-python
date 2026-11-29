@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -405,6 +406,105 @@ def test_conversation_layer(frontline, admin):
     for b in briefs:
         assert b.caller_number is None or len(b.caller_number) <= 7  # masked to the last four digits
         assert repr(b).startswith("CallBrief(id=")
+
+
+APP = "https://app.intelligence.cloud"
+_LONG_DIGITS = re.compile(r"\d{5,}")
+
+
+def _masked(*values):
+    """No run of five or more digits is left in a name or number field."""
+    return all(v is None or not _LONG_DIGITS.search(v) for v in values)
+
+
+def _brief_ok(b):
+    assert isinstance(b, ic.conversations.CallBrief) and b.id
+    assert _masked(b.caller_number, b.callee_number, b.caller_name, b.callee_name)
+    assert b.link == f"{APP}/after-call-copilot/calls/{b.id}"
+    assert repr(b).startswith("CallBrief(id=") and (b.summary is None or b.summary not in repr(b))
+    assert all(isinstance(x, str) for x in b.key_points + b.topics + b.alerts)
+    assert all(isinstance(t, ic.conversations.TaskBrief) for t in b.tasks)
+
+
+def _alert_ok(a):
+    assert isinstance(a, ic.conversations.AlertBrief) and a.id
+    assert _masked(a.caller_number, a.callee_number, a.caller_name, a.callee_name)
+    assert a.link == f"{APP}/first-alert-copilot/alerts/{a.id}"
+    assert all(isinstance(x, str) for x in a.alerts + a.topics) and a.holder is None
+
+
+def test_conversation_layer_on_real_data(frontline):
+    """Every conversation helper against the login's own data. Compares types, counts, masking and links only."""
+    conv = frontline.conversations
+    me, teams = conv.me(), conv.teams()
+    assert me.user_id and me.lines is None and all(t.location_id and t.name for t in teams)
+
+    briefs = conv.calls(since=NOW - timedelta(days=7), limit=10)
+    assert len(briefs) <= 10
+    for b in briefs:
+        _brief_ok(b)
+        assert b.key_points == [] and b.tasks == []  # list results carry the summary fields only
+    if not briefs:
+        pytest.skip("no calls in the last 7 days for this login")
+    whens = [b.when for b in briefs if b.when]
+    assert whens == sorted(whens, reverse=True)  # newest first
+
+    first = conv.brief(briefs[0].id)
+    _brief_ok(first)
+    assert first.id == briefs[0].id
+    ref = conv.reference(first)
+    assert (ref.kind, ref.id, ref.link) == ("call", first.id, first.link)
+    transcript = conv.transcript(first.id)
+    assert isinstance(transcript, list) and all(set(seg) <= {"time", "speaker", "name", "text"} for seg in transcript)
+    link = conv.recording_link(first.id)
+    assert link is None or (link.url.startswith("https://") and link.url not in repr(link))
+
+    # caller history needs a full number: read one with the lower-level helper and keep it in memory only
+    raw = frontline.intelligence.search_calls(date_from=NOW - timedelta(days=7), limit=10).items
+    number = next((c.get("caller_number") for c in raw if _LONG_DIGITS.search(c.get("caller_number") or "")), None)
+    if number:
+        history = conv.caller_history(number, limit=3)
+        assert len(history) <= 3
+        for b in history:
+            _brief_ok(b)
+
+    alerts = conv.alerts(since=NOW - timedelta(days=14), limit=10)
+    assert len(alerts) <= 10
+    for a in alerts:
+        _alert_ok(a)
+    if alerts:
+        one = conv.alert(alerts[0].id)
+        assert one is not None and one.id == alerts[0].id
+        _alert_ok(one)
+        if one.call is not None:
+            _brief_ok(one.call)
+        ref = conv.reference(one)
+        assert (ref.kind, ref.id, ref.link) == ("alert", one.id, one.link)
+    with pytest.raises(ic.InvalidRequestError):
+        conv.alerts(status="open")  # the API has no status filter
+
+    tasks = conv.open_tasks()
+    assert len(tasks) <= 200 and all(isinstance(t, ic.conversations.TaskBrief) and t.id for t in tasks)
+
+    if teams:
+        view = conv.team_view(teams[0], since=NOW - timedelta(days=2))
+        assert view.team == teams[0].location_id and all(isinstance(v, int) for v in view.counts.values())
+        for b in view.briefs:
+            _brief_ok(b)
+        for a in view.alerts:
+            _alert_ok(a)
+
+    try:
+        topics = conv.topics(since=NOW - timedelta(days=7))
+    except ic.ApiError as exc:  # the login has no Insights Hub access
+        assert exc.status in (403, 404)
+    else:
+        assert all(isinstance(v, int) for v in topics.calls.values())
+        assert all({"name", "call_count"} <= set(t) for t in topics.topics)
+
+    for bad in ({"since": NOW - timedelta(days=40)}, {"limit": 201}, {"day": NOW.date(), "since": NOW}):
+        with pytest.raises(ic.InvalidRequestError):
+            conv.calls(**bad)
 
 
 def test_frontline_calls(frontline):
