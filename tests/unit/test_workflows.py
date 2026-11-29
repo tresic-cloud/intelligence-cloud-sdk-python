@@ -48,7 +48,7 @@ def test_provision_call_sequence(api):
         ("POST", r"/resellers/[^/]+/companies"), ("PATCH", r"/companies/[^/]+"),
         ("POST", r"/companies/[^/]+/locations"), ("POST", r"/locations/[^/]+/user-groups"),
         ("POST", r"/locations/[^/]+/first-alert/rules"), ("POST", r"/locations/[^/]+/connectors"),
-        ("POST", r"/locations/[^/]+/insights-hub/setup"), ("PATCH", r"/locations/[^/]+/insights-hub/config"),
+        ("POST", r"/locations/[^/]+/insights-hub/setup"),
         ("POST", r"/companies/[^/]+/domains"),
     ]
     import re
@@ -72,7 +72,8 @@ def test_provision_call_sequence(api):
     assert api.count("PATCH", r"/locations/[^/]+/first-alert/rules/[^/]+") == 0
     assert all(r["groups"] == [{"id": cust.manager_alerts_group_id}] for r in rules.values())
     assert api.ih_setup[cust.location_id]["group_access"] == [cust.insights_hub_group_id]
-    assert api.ih_config[cust.location_id] is True
+    assert api.ih_config.get(cust.location_id, False) is False  # "monitor all numbers" stays off
+    assert api.count("PATCH", r"/locations/[^/]+/insights-hub/config") == 0
     assert cust.connector_status == "active" and cust.connector_id
     assert cust.sso_txt_record == {"name": "_ic-verify.riverbend.example.com", "value": "abc"}
     assert "company" in cust.created and not cust.existing
@@ -80,6 +81,12 @@ def test_provision_call_sequence(api):
     loc_body = next(b for m, p, b in api.bodies if m == "POST" and p.endswith("/locations"))
     assert set(loc_body) == {"location_name", "street", "city", "state", "country", "zipcode", "vertical_id",
                              "enabled_products"}
+
+
+def test_rerun_switches_monitor_all_off(api, customer):
+    api.ih_config[customer.location_id] = True  # as a 0.1.0 run left it
+    api.client().workflows.provision_seat_customer(spec())
+    assert api.ih_config[customer.location_id] is False
 
 
 def test_provision_is_idempotent(api, customer):
