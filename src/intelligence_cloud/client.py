@@ -58,7 +58,9 @@ class Client:
     """Signs in with an integration user's email and password and calls the API.
 
     One client per credential. Admin (reseller admin) and frontline logins see different data:
-    use one client for each.
+    use one client for each. ``client.accounts`` needs an administrator login and
+    ``client.conversations`` a user login. ``mask_numbers=False`` shows caller numbers in full in
+    ``client.conversations`` (by default only their last four digits are shown).
 
     >>> client = Client(email="integration@example.com", password="...")
     >>> client.intelligence.whoami()["role"]
@@ -78,6 +80,7 @@ class Client:
         sleep: Callable[[float], None] = time.sleep,
         login_rate_limit_wait: float = LOGIN_RATE_LIMIT_WAIT,
         keep_unknown_fields: bool = False,
+        mask_numbers: bool = True,
     ):
         self.base_url = check_base_url(base_url).rstrip("/")
         self._email = email
@@ -88,6 +91,9 @@ class Client:
         self._sleep = sleep
         self._login_wait = max(0.0, float(login_rate_limit_wait))
         self.keep_unknown_fields = keep_unknown_fields
+        # client.conversations shows caller numbers as their last four digits unless this is False.
+        self.mask_numbers = mask_numbers
+        self._writes = 0  # write requests attempted; account helpers use it to tell a clean stop from a partial one
         ua = f"intelligence-cloud-python/{__version__}"
         if user_agent:
             ua = f"{user_agent} {ua}"
@@ -99,8 +105,9 @@ class Client:
             FirstAlertAPI, GroupsAPI, InsightsAPI, InsightsHubAPI, LocationsAPI, ProductsAPI,
             ResellersAPI, SsoAPI, TasksAPI, UsersAPI, WebhooksAPI,
         )
+        from .accounts import Accounts
+        from .conversations import Conversations
         from .intelligence import Intelligence
-        from .workflows import Workflows
 
         self.resellers = ResellersAPI(self)
         self.companies = CompaniesAPI(self)
@@ -120,7 +127,8 @@ class Client:
         self.insights = InsightsAPI(self)
         self.webhooks = WebhooksAPI(self)
         self.intelligence = Intelligence(self)
-        self.workflows = Workflows(self)
+        self.accounts = Accounts(self)
+        self.conversations = Conversations(self)
 
     def __repr__(self) -> str:
         return f"Client(base_url={self.base_url!r}, email={self._email!r})"
@@ -400,6 +408,8 @@ class Client:
     def _request(self, op_id: str, path: Mapping[str, Any], query: Mapping[str, Any], body: Any,
                  headers: Optional[Dict[str, str]] = None) -> httpx.Response:
         op, url_path, params = self._build(op_id, path, query, body)
+        if op["method"] != "GET":
+            self._writes += 1
         resp = self._send_with_retries(op["method"], url_path, op_id=op_id, params=params,
                                        json_body=dict(body) if body is not None else None, headers=headers)
         if resp.status_code >= 400:

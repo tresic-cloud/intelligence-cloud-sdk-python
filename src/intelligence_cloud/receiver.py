@@ -1,4 +1,4 @@
-"""Receive the After Call webhook: parse the event and drop duplicates.
+"""Receive the After Call and First Alert webhooks: parse the event and drop duplicates.
 
 The webhook sends every call at the location, unsigned. Use an unguessable HTTPS URL, answer 2xx
 within 2 seconds and do the work afterwards. Treat an event as a notification: read the call with
@@ -150,6 +150,90 @@ def parse_after_call_event(body: Union[bytes, str, Mapping[str, Any]],
             key_points=list(summary.get("key_points") or []), action_items=list(summary.get("action_items") or []),
         ) if isinstance(summary, dict) else None,
         raw=data,
+    )
+
+
+@dataclass(repr=False)
+class FirstAlertEvent:
+    """A First Alert delivery. Take the alert id, answer 2xx, then read the alert with
+    ``client.conversations.alert(event.alert_id)``. Printing it shows only the alert id and time.
+
+    The published event schema is an open object (alert id, rule, location, call, time), so only the
+    alert id is required; the other fields are None when the delivery does not carry them."""
+
+    alert_id: str
+    rule: Optional[str] = None
+    location_id: Optional[str] = None
+    call_id: Optional[str] = None
+    timestamp: Optional[datetime] = None
+    is_test: bool = False
+    raw: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    def __repr__(self) -> str:
+        when = self.timestamp.isoformat() if self.timestamp else None
+        return f"FirstAlertEvent(alert_id={self.alert_id!r}, timestamp={when!r})"
+
+    __str__ = __repr__
+
+
+def _first_str(*values: Any) -> Optional[str]:
+    for v in values:
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return None
+
+
+def _uuid(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    return value.lower() if _spec.is_uuid(value) else None
+
+
+def _load(body: Union[bytes, str, Mapping[str, Any]], max_bytes: int) -> Mapping[str, Any]:
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    if isinstance(body, (bytes, bytearray)):
+        if max_bytes and len(body) > max_bytes:
+            raise PayloadTooLargeError(f"body is larger than {max_bytes} bytes")
+        try:
+            body = json.loads(bytes(body).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise WebhookPayloadError("body is not JSON") from None
+    if not isinstance(body, Mapping):
+        raise WebhookPayloadError("body is not a JSON object")
+    return body
+
+
+def parse_first_alert_event(body: Union[bytes, str, Mapping[str, Any]],
+                            max_bytes: int = MAX_EVENT_BYTES) -> FirstAlertEvent:
+    """Parse a First Alert webhook body into a :class:`FirstAlertEvent`.
+
+    Raises :class:`PayloadTooLargeError` (answer 413) above ``max_bytes`` and
+    :class:`WebhookPayloadError` (answer 400) for a body that is not JSON or carries no alert id."""
+    data = _load(body, max_bytes)
+
+    def sub(key: str) -> Mapping[str, Any]:
+        v = data.get(key)
+        return v if isinstance(v, Mapping) else {}
+
+    alert, rule, call, loc = sub("alert"), sub("rule"), sub("call"), sub("location")
+    alert_id = _uuid(_first_str(data.get("alert_id"), alert.get("id"), data.get("id")))
+    if alert_id is None:
+        raise WebhookPayloadError("event has no alert id")
+    stamp = _first_str(data.get("timestamp"), data.get("fired_at"), data.get("created_at"), alert.get("created_at"))
+    try:
+        when = _ts(stamp, "timestamp") if stamp else None
+    except WebhookPayloadError:
+        when = None
+    return FirstAlertEvent(
+        alert_id=alert_id,
+        rule=_first_str(data.get("rule_name"), rule.get("name"), data.get("rule") if isinstance(data.get("rule"), str) else None,
+                        data.get("alert_name"), alert.get("rule_name"), alert.get("name")),
+        location_id=_uuid(_first_str(data.get("location_id"), loc.get("id"), alert.get("location_id"))),
+        call_id=_uuid(_first_str(data.get("call_id"), call.get("id"), alert.get("call_id"))),
+        timestamp=when,
+        is_test=data.get("is_test") is True,
+        raw=dict(data),
     )
 
 

@@ -129,10 +129,10 @@ class ConnectorTimeoutError(IntelligenceCloudError):
 
 
 class ExtensionMappingError(IntelligenceCloudError):
-    """A workflow created or updated the user, but could not map the user's numbers.
+    """A helper created or updated the user, but could not map the user's numbers.
 
-    The usual cause is a connector that is not ``active`` yet. Fix the connector, then run the workflow
-    again (it finds the user and carries on) or call ``sync_numbers``.
+    The usual cause is a connector that is not ``active`` yet. Fix the connector, then run the helper
+    again (it finds the user and carries on) or call ``accounts.sync_lines``.
     """
 
     def __init__(self, user_id: Optional[str], cause: ApiError):
@@ -142,8 +142,42 @@ class ExtensionMappingError(IntelligenceCloudError):
                          "connector and extensions no other location monitors.")
 
 
+class AccountError(IntelligenceCloudError):
+    """An account helper stopped part-way.
+
+    ``step`` names the step it reached, ``result`` is the result so far (the same type the helper
+    returns) and ``cause`` is the error that stopped it. Run the helper again with the same input: it
+    finds what exists and carries on.
+    """
+
+    def __init__(self, step: str, result: Any, cause: BaseException):
+        self.step = step
+        self.result = result
+        self.cause = cause
+        super().__init__(f"Stopped at step {step!r}: {cause}. Run the helper again to continue.")
+
+
+class WrongLoginError(IntelligenceCloudError):
+    """The helper needs the other kind of login.
+
+    Account helpers (``client.accounts``) need an administrator login. Conversation helpers
+    (``client.conversations``) need the person's own user login.
+    """
+
+    def __init__(self, role: Optional[str], needed: str):
+        self.role = role
+        self.needed = needed
+        if needed == "admin":
+            text = (f"This login has role {role!r}. Account helpers need an administrator login: "
+                    "create the client with an administrator's email and password.")
+        else:
+            text = (f"This login has role {role!r}. Conversation helpers need a user login: "
+                    "sign in as the person whose calls, tasks and alerts you want.")
+        super().__init__(text)
+
+
 class WebhookPayloadError(IntelligenceCloudError, ValueError):
-    """The webhook body is not JSON, or is a malformed After Call event. Answer 400."""
+    """The webhook body is not JSON, or is a malformed After Call or First Alert event. Answer 400."""
 
 
 class PayloadTooLargeError(WebhookPayloadError):

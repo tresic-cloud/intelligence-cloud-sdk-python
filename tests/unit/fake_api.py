@@ -12,6 +12,8 @@ import intelligence_cloud as ic
 
 RESELLER = "00000000-0000-4000-8000-0000000000aa"
 VERTICAL = "00000000-0000-4000-8000-0000000000bb"
+CONNECTOR_TYPES = [{"key": "netsapiens", "name": "NetSapiens"}, {"key": "examplepbx", "name": "Example PBX"}]
+SECRET_WORDS = ("key", "secret", "token", "password")
 
 
 def new_id() -> str:
@@ -28,7 +30,11 @@ def page(rows: List[Dict[str, Any]], type_: Optional[str] = None) -> Dict[str, A
 
 
 class FakeAPI:
-    """Stateful fake. ``calls`` logs (METHOD, path) for every request after sign-in."""
+    """Stateful fake. ``calls`` logs (METHOD, path) for every request after sign-in.
+
+    Products, groups and alert email preferences are per location. A user's number mappings are
+    company-wide, one entry per connector; mapping a number that a user at another location already
+    holds returns 409, as the API does. New users start with alert email on, as on the platform."""
 
     def __init__(self, connector_outcome: str = "active", role: str = "reseller_admin"):
         self.calls: List[Tuple[str, str]] = []
@@ -48,6 +54,17 @@ class FakeAPI:
         self.email_prefs: Dict[str, Dict[str, Any]] = {}
         self.invitations: List[str] = []  # user ids emailed an invitation, in order
         self.after_call_hooks: Dict[str, Dict[str, Any]] = {}
+        self.domains: Dict[str, List[Dict[str, Any]]] = {}
+        self.secrets_sent: List[Dict[str, Any]] = []  # connector configs as sent (keys included), for assertions
+        self.me_extra: Dict[str, Any] = {}
+        # conversation data (frontline reads)
+        self.visible_locations: List[Dict[str, Any]] = []
+        self.call_rows: List[Dict[str, Any]] = []
+        self.call_details: Dict[str, Dict[str, Any]] = {}
+        self.alert_rows: List[Dict[str, Any]] = []
+        self.task_rows: List[Dict[str, Any]] = []
+        self.insights: Dict[str, Any] = {}
+        self._clock = 0
         self.routes: List[Tuple[str, re.Pattern, Callable]] = []
         self._register()
 
@@ -87,14 +104,41 @@ class FakeAPI:
     def location_users(self, lid: str) -> List[Dict[str, Any]]:
         return [u for u in self.users.values() if lid in u["_locations"]]
 
+    def tick(self) -> str:
+        self._clock += 1
+        return f"2026-11-01T00:00:{self._clock:02d}Z"
+
+    def writes(self, start: int = 0) -> List[Tuple[str, str]]:
+        return [(m, p.split("/api/v1")[-1]) for m, p in self.calls[start:] if m != "GET"]
+
+    def products(self, uid: str, lid: str) -> set:
+        return self.users[uid]["_products"].setdefault(lid, set())
+
+    def numbers(self, uid: str, connector_id: Optional[str] = None) -> List[str]:
+        return [n for m in self.mappings.get(uid, []) if connector_id in (None, m["connector_id"])
+                for n in m["monitored_numbers"]]
+
+    def fa_numbers(self, lid: str) -> List[str]:
+        return [n for m in self.fa_config.get(lid, {}).get("connector_mappings", []) for n in m["monitored_numbers"]]
+
+    def ih_numbers(self, lid: str) -> List[str]:
+        return [n for m in self.ih_setup.get(lid, {}).get("connector_mappings", []) for n in m["monitored_numbers"]]
+
+    def group_members(self, lid: str, name: str) -> List[str]:
+        return next((g["members"] for g in self.groups.values() if g["location_id"] == lid and g["group_name"] == name), [])
+
     # ------------------------------------------------------------------ routes
     def _register(self) -> None:  # noqa: C901 - a fake server is a long switch
         api = self
 
         @self.route("GET", r"/me")
         def me(req, body):
-            return 200, {"data": {"id": new_id(), "role": api.role, "reseller_id": RESELLER,
-                                  "user_type": "reseller_user", "unexpected_field": "redacted"}}
+            return 200, {"data": dict({"id": new_id(), "role": api.role, "reseller_id": RESELLER,
+                                       "user_type": "reseller_user", "unexpected_field": "redacted"}, **api.me_extra)}
+
+        @self.route("GET", r"/connector-types")
+        def connector_types(req, body):
+            return 200, {"data": CONNECTOR_TYPES}
 
         @self.route("GET", r"/verticals")
         def verticals(req, body):
@@ -148,8 +192,14 @@ class FakeAPI:
 
         @self.route("POST", r"/companies/([^/]+)/domains")
         def claim(req, body, cid):
-            return 201, {"data": {"id": "dom-1", "domain": body["domain"], "status": "pending",
-                                  "verification": {"type": "TXT", "name": "_ic-verify." + body["domain"], "value": "abc"}}}
+            d = {"id": "dom-1", "domain": body["domain"], "status": "pending",
+                 "verification": {"type": "TXT", "name": "_ic-verify." + body["domain"], "value": "abc"}}
+            api.domains.setdefault(cid, []).append(d)
+            return 201, {"data": d}
+
+        @self.route("GET", r"/companies/([^/]+)/domains")
+        def list_domains(req, body, cid):
+            return 200, {"data": api.domains.get(cid, [])}
 
         # locations
         @self.route("GET", r"/companies/([^/]+)/locations")
@@ -161,7 +211,7 @@ class FakeAPI:
         @self.route("POST", r"/companies/([^/]+)/locations")
         def create_location(req, body, cid):
             lid = new_id()
-            api.locations[lid] = dict(body, id=lid, company_id=cid, is_active=True)
+            api.locations[lid] = dict(body, id=lid, company_id=cid, is_active=True, created_at=api.tick())
             return 201, res("location", api.locations[lid])
 
         @self.route("GET", r"/companies/([^/]+)/locations/([^/]+)")
@@ -242,11 +292,14 @@ class FakeAPI:
 
         @self.route("POST", r"/locations/([^/]+)/connectors")
         def create_conn(req, body, lid):
+            if body["type"] not in [t["key"] for t in CONNECTOR_TYPES]:
+                return 422, {"error": {"code": "VALIDATION_ERROR", "message": "unknown connector type"}}
             cid = new_id()
+            api.secrets_sent.append(dict(body["config"]))
+            public = {k: v for k, v in body["config"].items() if not any(w in k.lower() for w in SECRET_WORDS)}
             api.connectors[cid] = {"id": cid, "location_id": lid, "name": body["name"], "type": body["type"],
                                    "status": "connecting", "_polls": 0,
-                                   "config": {"api_url": body["config"]["api_url"], "domain": body["config"]["domain"],
-                                              "unexpected_field": "redacted"}}
+                                   "config": dict(public, unexpected_field="redacted")}
             return 202, {"data": api.connectors[cid]}
 
         @self.route("GET", r"/locations/([^/]+)/connectors/([^/]+)")
@@ -268,8 +321,10 @@ class FakeAPI:
             if "name" in body:
                 c["name"] = body["name"]
             if "config" in body:
-                c["config"].update(api_url=body["config"]["api_url"], domain=body["config"]["domain"])
-                c["_key"] = body["config"]["api_key"]
+                api.secrets_sent.append(dict(body["config"]))
+                c["config"].update({k: v for k, v in body["config"].items()
+                                    if not any(w in k.lower() for w in SECRET_WORDS)})
+                c["_key"] = body["config"].get("api_key")
             return 200, {"data": c}
 
         @self.route("POST", r"/locations/([^/]+)/connectors/([^/]+)/deactivate")
@@ -334,9 +389,11 @@ class FakeAPI:
             assert req.headers.get("Idempotency-Key")
             uid = new_id()
             api.users[uid] = {"id": uid, "company_id": cid, "email": body["email"], "role": body["role"],
-                              "status": "invited", "_locations": list(body.get("location_ids", [])), "_products": set()}
+                              "status": "invited", "_locations": list(body.get("location_ids", [])), "_products": {},
+                              "invited_at": None}
             if body.get("send_invitation"):
                 api.invitations.append(uid)
+                api.users[uid]["invited_at"] = api.tick()
             return 201, {"data": {"type": "company_user", "attributes": api._user_attrs(api.users[uid])},
                          "meta": {"invitation_link": "https://app.example.com/accept?token=SECRET"}}
 
@@ -364,6 +421,7 @@ class FakeAPI:
             if api.users[uid]["status"] != "invited":
                 return 409, {"error": {"code": "CONFLICT", "message": "User does not have a pending invitation"}}
             api.invitations.append(uid)
+            api.users[uid]["invited_at"] = api.tick()
             return 202, {"data": {"type": "invitation_resend", "attributes": {"user_id": uid,
                                                                              "email": api.users[uid]["email"]}}}
 
@@ -381,6 +439,17 @@ class FakeAPI:
             for m in body["mappings"]:
                 if api.connectors.get(m["connector_id"], {}).get("status") != "active":
                     return 422, {"error": {"code": "VALIDATION_ERROR", "message": "connector not found or inactive"}}
+            for m in body["mappings"]:  # one extension, one location
+                lid = api.connectors[m["connector_id"]]["location_id"]
+                for other, maps in api.mappings.items():
+                    if other == uid:
+                        continue
+                    for om in maps:
+                        olid = api.connectors.get(om["connector_id"], {}).get("location_id")
+                        clash = set(om["monitored_numbers"]) & set(m["monitored_numbers"])
+                        if olid != lid and clash:
+                            return 409, {"error": {"code": "CONFLICT",
+                                                   "message": f"Extension {sorted(clash)[0]} is monitored at Other Co"}}
             api.mappings[uid] = body["mappings"]
             return 200, {"data": body["mappings"]}
 
@@ -394,27 +463,82 @@ class FakeAPI:
 
         @self.route("POST", r"/locations/([^/]+)/users/([^/]+)/products/([^/]+)/enable")
         def enable(req, body, lid, uid, key):
-            api.users[uid]["_products"].add(key)
+            api.products(uid, lid).add(key)
             return 200, {"data": {"product_key": key, "enabled": True}}
+
+        @self.route("POST", r"/locations/([^/]+)/users/([^/]+)/products/([^/]+)/disable")
+        def disable(req, body, lid, uid, key):
+            api.products(uid, lid).discard(key)
+            return 200, {"data": {"product_key": key, "enabled": False}}
 
         @self.route("PUT", r"/locations/([^/]+)/users/([^/]+)/first-alert/email-preferences")
         def email_prefs(req, body, lid, uid):
-            api.email_prefs[uid] = body
+            api.email_prefs[(lid, uid)] = body
             return 200, {"emailNotifications": {"masterEnabled": body["masterEnabled"], "alerts": []}}
 
         @self.route("GET", r"/locations/([^/]+)/users/([^/]+)/first-alert/notification-preferences")
         def get_prefs(req, body, lid, uid):
-            alerts = [{"alertId": r["id"], "alertName": r["name"], "emailEnabled": False}
+            master = api.email_prefs.get((lid, uid), {"masterEnabled": True})["masterEnabled"]
+            alerts = [{"alertId": r["id"], "alertName": r["name"], "emailEnabled": master}
                       for r in api.rules.values() if r["location_id"] == lid]
-            return 200, {"emailNotifications": {"masterEnabled": False, "alerts": alerts},
+            return 200, {"emailNotifications": {"masterEnabled": master, "alerts": alerts},
                          "digest": {"enabled": False}, "webhook": {"url": None}}
+
+        # conversation data (frontline)
+        @self.route("GET", r"/locations")
+        def visible_locations(req, body):
+            return 200, page(api.visible_locations, "location")
+
+        @self.route("GET", r"/calls")
+        def list_calls(req, body):
+            lid = req.url.params.get("location_id")
+            q = req.url.params.get("search")
+            rows = [r for r in api.call_rows if (not lid or r.get("location_id") in lid.split(","))
+                    and (not q or q in (r.get("caller_number") or "") + (r.get("summary") or ""))]
+            return api._paged(req, rows, "calls", {"total_calls": len(rows), "missed_calls": 0})
+
+        @self.route("GET", r"/calls/([^/]+)")
+        def get_call(req, body, cid):
+            if cid not in api.call_details:
+                return 404, {"error": {"code": "NOT_FOUND", "message": "not found"}}
+            return 200, {"data": api.call_details[cid]}
+
+        @self.route("GET", r"/calls/([^/]+)/transcript")
+        def get_transcript(req, body, cid):
+            return 200, {"data": {"transcript": [{"time": 0.0, "speaker": "Speaker 1", "name": "Sam", "text": "Hello"}]}}
+
+        @self.route("GET", r"/alerts")
+        def list_alerts(req, body):
+            q = req.url.params.get("search")
+            rows = [a for a in api.alert_rows if not q or a["id"] == q]
+            return api._paged(req, rows, "alerts", {"total": len(rows)})
+
+        @self.route("GET", r"/tasks")
+        def list_tasks(req, body):
+            st = req.url.params.get("status")
+            rows = [t for t in api.task_rows if st != "open" or t["status"] in ("pending", "in_progress", "overdue")]
+            return 200, {"data": rows, "meta": {"has_more": False, "next_cursor": None}}
+
+        @self.route("GET", r"/insights/dashboard")
+        def insights(req, body):
+            return 200, {"data": api.insights}
+
+    def _paged(self, req: httpx.Request, rows: List[Dict[str, Any]], key: str, summary: Dict[str, Any]):
+        limit = int(req.url.params.get("limit") or 50)
+        start = int(req.url.params.get("cursor") or 0)
+        chunk = rows[start:start + limit]
+        more = start + limit < len(rows)
+        return 200, {"data": {key: chunk, "summary": summary},
+                     "meta": {"has_more": more, "next_cursor": str(start + limit) if more else None, "limit": limit}}
 
     def _user_attrs(self, u: Dict[str, Any]) -> Dict[str, Any]:
         return {"id": u["id"], "company_id": u["company_id"], "email": u["email"], "role": u["role"],
                 "status": u["status"], "locations": [{"location_id": x} for x in u["_locations"]],
+                "invited_at": u.get("invited_at"),
                 **({"department": u["department"]} if u.get("department") else {})}
 
     def _loc_user(self, u: Dict[str, Any], lid: str) -> Dict[str, Any]:
         return {"id": u["id"], "email": u["email"], "role": u["role"], "status": u["status"], "location_id": lid,
-                "enabled_products": sorted(u["_products"]),
-                "groups": [g["group_name"] for g in self.groups.values() if u["id"] in g["members"]]}
+                "enabled_products": sorted(u["_products"].get(lid, set())),
+                "groups": [g["group_name"] for g in self.groups.values()
+                           if g["location_id"] == lid and u["id"] in g["members"]]}
