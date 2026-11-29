@@ -3,7 +3,7 @@
 Everything comes from the environment; nothing about the test tenant is written here.
   IC_RESELLER_USER / IC_RESELLER_PASSWORD     reseller admin integration user
   IC_FRONTLINE_USER / IC_FRONTLINE_PASSWORD   frontline integration user, READ ONLY (shapes and counts only)
-  SBX_NS_API_URL / SBX_NS_DOMAIN / SBX_NA_API_KEY   phone-system connector settings for the test company
+  SBX_NS_API_URL / SBX_NS_DOMAIN / SBX_NS_API_KEY   phone-system connector settings for the test company
   IC_LIVE_COMPANY_NAME        the test company this suite creates (or finds) and deactivates at the end
   IC_LIVE_COMPANY_CODE        its company code (optional)
   IC_LIVE_LOCATION_NAME       its first team (default "SDK Test - Main"); Management is "<company> - Management"
@@ -169,7 +169,7 @@ def _alerts():
 
 
 def _connector():
-    return ic.ConnectorSpec.netsapiens(env("SBX_NS_API_URL"), env("SBX_NS_DOMAIN"), env("SBX_NA_API_KEY"), timeout=90)
+    return ic.ConnectorSpec.netsapiens(env("SBX_NS_API_URL"), env("SBX_NS_DOMAIN"), env("SBX_NS_API_KEY"), timeout=90)
 
 
 def _spec_for(admin, **kw):
@@ -278,7 +278,7 @@ def test_connector_polling_to_error(admin, customer):
         admin.connectors.reactivate_connector(team.location_id, team.connector_id, timeout=90)
     assert e.value.state_reason == "invalid_permissions"
     ok = unwrap(admin.connectors.test_connector(team.location_id, {"type": "netsapiens", "config": {
-        "api_url": env("SBX_NS_API_URL"), "domain": env("SBX_NS_DOMAIN"), "api_key": env("SBX_NA_API_KEY")}}))
+        "api_url": env("SBX_NS_API_URL"), "domain": env("SBX_NS_DOMAIN"), "api_key": env("SBX_NS_API_KEY")}}))
     assert set(ok) == {"success"}
 
 
