@@ -2,10 +2,10 @@
 
 Python client for the Intelligence Cloud partner API. It covers both jobs:
 
-- **Customer lifecycle** with admin credentials (a reseller admin login): companies, locations, users, products, connectors, First Alert, Insights Hub, and the Base Intelligence Seat workflows.
-- **Conversation intelligence** with frontline credentials (a frontline user login): calls, transcripts, recordings, alerts, tasks, insights, and the After Call webhook.
+- **Customers** with an administrator login: the account layer (`client.accounts`) creates and maintains a customer on Base User and Base Manager licenses, beside one method per API operation (companies, locations, users, products, connectors, First Alert, Insights Hub).
+- **Conversations** with a user login: the conversation layer (`client.conversations`) gives a signed-in person their own calls, tasks and alerts; `client.intelligence` reads calls, transcripts, recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.1.1. Python 3.10 or later. One dependency: `httpx` (0.27 or later).
+Version 0.2.0. Python 3.10 or later. One dependency: `httpx` (0.27 or later).
 
 The API reference is at https://docs.intelligence.cloud/reference.html, built from https://docs.intelligence.cloud/openapi.yaml.
 
@@ -28,16 +28,16 @@ To run the examples without installing: `uv run --with httpx --with-editable . p
 
 ## Credentials
 
-Today every integration signs in with the email and password of a **dedicated integration user**. Turn MFA off for that user's company (`mfa_off=True` in `provision_seat_customer`, or `PATCH /companies/{id}` with `mfa_enforced: false`). **API keys arrive in December 2026.**
+Today every integration signs in with the email and password of a **dedicated integration user**. Turn MFA off for that user's company (`mfa_off=True` in `create_customer`, or `PATCH /companies/{id}` with `mfa_enforced: false`). **API keys arrive in December 2026.**
 
 Use one client per credential:
 
 | Credential | Role | Use it for |
 |---|---|---|
-| Admin | `reseller_admin` | `client.companies`, `client.users`, ... and `client.workflows` |
-| Frontline | `frontline_user` | `client.intelligence` (calls, alerts, tasks, insights) |
+| Admin | `reseller_admin` | `client.accounts`, `client.companies`, `client.users`, ... |
+| Frontline | `frontline_user` | `client.conversations` and `client.intelligence` (calls, alerts, tasks, insights) |
 
-Admin logins get empty lists from the conversation-data endpoints by design. `client.intelligence` checks the role once and raises `FrontlineRequiredError` instead of returning empty data.
+Admin logins get empty lists from the conversation-data endpoints by design. `client.intelligence` checks the role once and raises `FrontlineRequiredError` instead of returning empty data. `client.conversations` raises `WrongLoginError` for an administrator login, and `client.accounts` raises it for a user login.
 
 Keep credentials out of source code. Read them from your secret store or environment. Send secrets to Tresic only through **security@tresic.cloud**, and report security issues there too.
 
@@ -49,7 +49,7 @@ admin = Client(email=os.environ["IC_ADMIN_EMAIL"], password=os.environ["IC_ADMIN
 data = Client(email=os.environ["IC_DATA_EMAIL"], password=os.environ["IC_DATA_PASSWORD"])
 ```
 
-`Client(base_url="https://app.intelligence.cloud/api/v1", email, password, token_store=None, timeout=30)`; also `user_agent=` (prefixed to the SDK's own), `max_retries=3`, `login_rate_limit_wait=60` (seconds; `0` raises `RateLimitError` at once, better inside a web request) and `keep_unknown_fields=False` (see "Rules the SDK applies for you"). `base_url` must be `https://` (`http://` only for `localhost`). If you pass your own `transport=`, keep certificate verification on.
+`Client(base_url="https://app.intelligence.cloud/api/v1", email, password, token_store=None, timeout=30)`; also `user_agent=` (prefixed to the SDK's own), `max_retries=3`, `login_rate_limit_wait=60` (seconds; `0` raises `RateLimitError` at once, better inside a web request) and `keep_unknown_fields=False` (see "Rules the SDK applies for you") and `mask_numbers=True` (see "Conversation layer"). `base_url` must be `https://` (`http://` only for `localhost`). If you pass your own `transport=`, keep certificate verification on.
 
 ### Sign-in, tokens and sign-out
 
@@ -62,61 +62,108 @@ data = Client(email=os.environ["IC_DATA_EMAIL"], password=os.environ["IC_DATA_PA
 - `client.logout()` signs out and **ends every session of that user, including the web app**. The SDK never calls it by itself.
 - Sign-in returning `mfa_required` raises `MfaRequiredError`: "Integration users need MFA off for their company. API keys arrive in December 2026."
 
-## Quick start: customer lifecycle (admin)
+## Account layer: `client.accounts` (admin)
 
-Provision a Base Intelligence Seat customer: one location, After Call for end users, First Alert and Insights Hub for managers, the "Upset Customer" and "Customer Threat" alerts routed to "Manager Alerts", and an "Insights Hub Access" group.
+A customer is one company with one or more **teams** (each a location in the API) and a **Management** location named `<Company> - Management`.
+
+- Each team has a connector to the phone system, five groups (Customer Threats, Upset Customers, Low Sentiment Calls, Insights Hub Access, Insights Hub Weekly Reports) and three alerts, each routed to its group: Customer Threat (priority high, sentiment below -20 and its phrases), Upset Customer (medium, below -20 and its phrases) and Low Sentiment (low, below -40).
+- Management has its own connector, which captures the managers' own lines, and the Insights Hub Weekly Reports group for the company-wide reports. It has no alerts.
+- A **Base User** has After Call on their own line at one team. A **Base Manager** has all three products, their own line at Management, every Base User line of the teams they run, and those teams' groups.
 
 ```python
-from intelligence_cloud import Client, SeatCustomerSpec, LocationSpec, ConnectorSpec, UserSpec
+from intelligence_cloud import (AlertSetting, AlertSettings, Client, ConnectorSpec, CustomerSpec,
+                                PersonSpec, TeamSpec)
 
 admin = Client(email=..., password=...)
+phone_system = ConnectorSpec.netsapiens("https://pbx.example.com/ns-api/v2", "riverbend.example.com",
+                                        api_key=phone_system_key)
 
-customer = admin.workflows.provision_seat_customer(SeatCustomerSpec(
+customer = admin.accounts.create_customer(CustomerSpec(
     company_id=saved_company_id,              # None the first time; store customer.company_id and pass it on re-runs
-    company_name="Riverbend Auto Group",
-    admin_name="Pat Lee", admin_email="pat.lee@example.com", admin_phone="+15555550100",
-    location=LocationSpec(name="Riverbend - Main", street="1 River Rd", city="Springfield",
-                          state="IL", country="US", zipcode="62701", vertical="<vertical id or key>"),
-    threat_phrases=customer_threat_phrases,   # from your Tresic contact
+    company_name="Riverbend Dental",
+    admin=PersonSpec("pat.lee@example.com", "Pat", "Lee", phone_number="+15555550100"),
+    team=TeamSpec(name="Riverbend - Main", street="1 River Rd", city="Springfield", state="IL",
+                  country="US", zipcode="62701", vertical="<vertical id or key>"),
+    connector=phone_system,                   # used for the team and for Management
+    alerts=AlertSettings(customer_threat=AlertSetting(phrases=threat_phrases),
+                         upset_customer=AlertSetting(phrases=upset_phrases)),
     mfa_off=True,                             # the company has an integration user
-    connector=ConnectorSpec(api_url="https://pbx.example.com/ns-api/v2",
-                            domain="riverbend.example.com", api_key=phone_system_key),
-    sso_domain="riverbend.example.com",       # optional: returns the DNS TXT record to publish
 ))
+team = customer.teams[0]
 
-# End users first: each line is mapped, then the invitation is emailed.
-admin.workflows.add_frontline_user(customer, UserSpec("sam.ortiz@example.com", "Sam", "Ortiz"), "2101")
-# The first manager switches the two alerts on, then gets the invitation.
-admin.workflows.add_manager(customer, UserSpec("dana.cho@example.com", "Dana", "Cho"))
+admin.accounts.add_base_user(customer, PersonSpec("sam.ortiz@example.com", "Sam", "Ortiz"), team=team, line="2101")
+admin.accounts.add_base_manager(customer, PersonSpec("dana.cho@example.com", "Dana", "Cho"),
+                                teams=[team], line="2001")
+admin.accounts.activate_alerts(customer)    # once each team has a manager in its alert groups
 ```
 
-- **Customer Threat phrases are provided by your Tresic contact.** Pass them as `threat_phrases`. Creating the Customer Threat alert without them raises `InvalidRequestError`.
-- The primary contact (`admin_email`) is always invited as customer admin by email.
-- Every workflow can be run again. **Store `customer.company_id` and pass it as `company_id` on every re-run.** Without it, a company with the same name is used only when its primary contact email is `admin_email`; any other company with that name raises `ConflictError` (code `company_name_conflict`) before anything is written. The location, groups and rules are found by name, users by email, and the connector by its phone-system domain. A company or location found inactive raises unless `reactivate=True`.
-- Both alert rules are created **switched off**. `add_manager` switches them on once the manager is set up (`activate_alerts=True`, the default). To switch them on yourself, pass `activate_alerts=False` and call `activate_seat_alerts(customer)` when you are ready. Re-running `provision_seat_customer` never switches a rule off.
-- Users are created **without** an invitation. The workflow maps their lines and sets their products and groups, and only then emails the invitation. If a mapping is refused, `ExtensionMappingError` is raised and no invitation has been sent. Pass `UserSpec(..., send_invitation=False)` to invite later with `admin.users.resend_invitation(company_id, user_id)`.
-- The connector connects in the background. The workflow checks it every 10 seconds, for up to 10 minutes (`ConnectorSpec(timeout=...)`), until it is `active` or `error`, and records `connector_status` and `connector_state_reason` on the result. A key that cannot create call subscriptions ends in `error` / `invalid_permissions`: use a read/write key. Re-run the workflow with the corrected key: a connector found in `error`, stopped, or with changed settings is updated with the settings you pass and restarted, never duplicated.
-- Get the customer object back later with `admin.workflows.get_seat_customer(company_id)`.
+- **Phrase lists come from you.** The SDK holds none; ask your Tresic contact for them. A customer can be created without them: Low Sentiment and every group are created, `customer.pending` lists `"customer_threat"` and `"upset_customer"`, and `set_alerts` creates those alerts when the lists arrive.
+- **Safe to re-run.** Every helper finds what exists before it writes; a second run with the same input writes nothing. A company is never adopted by its name alone: pass `company_id` from the first run. Without it, a same-named company is used only when its primary contact email is `admin.email`; otherwise `ConflictError` (code `company_name_conflict`) is raised before anything is written.
+- **Stops are reported.** A helper that fails part-way raises `AccountError` with `.step`, `.result` (so far) and `.cause`. Run it again with the same input to continue.
+- **Alerts start switched off.** `activate_alerts` switches them on only for teams with at least one Base Manager in each alert group, and reports the teams it skipped.
+- **Alert email is off** for every person the helpers create, managers included. People switch it on in their own settings.
+- **Insights Hub "monitor all numbers" stays off.** The helpers never switch it on and switch it off where they find it on.
+- **Invitations go last.** People are created without one; it is emailed once their products, groups and lines are in place (`invite=False` holds it back; `send_invitations` sends it later).
+- **Connectors.** `ConnectorSpec(type, config, name=None, timeout=600)` takes the phone platform as the API names it and that platform's own settings; `ConnectorSpec.netsapiens(api_url, domain, api_key)` is the shortcut for the documented one. Give the key in full each time: it is sent when a connector is created or repaired and is never kept, logged or shown when the object is printed. A new connector is checked every 10 seconds until it settles; its status is recorded on the team (`connector_status`, `connector_state_reason`). A re-run with a corrected key repairs a connector in `error`; it never creates a second one.
 
-### Seat workflows
+| Helper | Does | Returns |
+|---|---|---|
+| `create_customer(spec)` | Company with all three products, SSO domain claim (optional), first team and Management, connector on each (if given), groups, alerts (switched off), Insights Hub | `Customer` |
+| `get_customer(company_id)` | Reads the layout back; a layout it does not recognise is listed in `pending` | `Customer` |
+| `add_team(customer, team, connector, *, alerts=None)` | A further team with its connector, groups, alerts (copying the first team's phrases and levels unless `alerts` sets them) and Insights Hub | `Team` |
+| `set_alerts(customer, alerts, *, team=None)` | Phrases and sentiment levels on one team or all; `None` keeps what is there; alerts keep their on or off state | rule ids changed |
+| `set_connector(customer, connector, *, team=None)` | Attaches a phone system to the named team, or the first team and Management; refuses where an active one exists | `list[Team]` |
+| `add_base_user(customer, person, *, team, line, invite=True)` | After Call, their line on the team's connector, First Alert and Insights Hub lists and the team's managers | `Member` |
+| `add_base_manager(customer, person, *, teams, line=None, company_reports=False, invite=True)` | All three products on each team and Management, own line at Management, the teams' lines and groups; `company_reports=True` adds the company-wide reports group | `Member` |
+| `add_integration_user(customer, person)` | A data-reading user across every team: password sign-in, tagged `department: "integration"`, every line | `Member` |
+| `change_license(customer, user_id, to, *, teams=None, line=None)` | `"base_manager"` or `"base_user"`, moving their own line between the team and Management | `Member` |
+| `move_user(customer, user_id, *, from_team, to_team)` | Moves a Base User's membership and line, or swaps one of a manager's teams; call history stays with the old team | `Member` |
+| `change_line(customer, user_id, old, new)` | Releases the old line everywhere it is listed and maps the new one | `Member` |
+| `remove_user(customer, user_id, *, keep_lines=False)` | Clears groups and lines, then deactivates | summary |
+| `activate_alerts(customer, *, team=None)` | Switches alerts on where each alert group has a manager | `{"switched_on", "skipped"}` |
+| `send_invitations(customer, *, user_ids=None)` | Sends invitations not yet sent or expired; re-sends to `user_ids` | user ids |
+| `list_members(customer, *, license=None, team=None)` | Everyone, with license (`base_user`, `base_manager`, `integration`, `other`), teams and lines | `list[Member]` |
+| `license_report(customer)` | People by license and the number of teams (Management not counted) | counts and members |
+| `sync_lines(customer, *, dry_run=False)` | Makes every line list match the people | changes |
+| `offboard_customer(customer, *, deactivate_company=True)` | Pauses webhooks, stops every connector, deactivates integration users and the company | summary |
 
-| Method | Does |
-|---|---|
-| `provision_seat_customer(spec)` | Company, MFA off (optional), products, location, groups, both rules (switched off), connector (optional), Insights Hub access, SSO domain claim (optional). Returns `SeatCustomer` with every id. |
-| `get_seat_customer(company_id)` | Rebuilds `SeatCustomer` from what is configured. |
-| `add_frontline_user(customer, user, extension)` | Creates an end user (no invitation yet) with After Call on their own line and alert email off, maps the line, adds it to every manager, First Alert and Insights Hub, then emails the invitation. |
-| `add_manager(customer, user, *, activate_alerts=True)` | Creates a manager (no invitation yet) with all three products, both groups and alert email on, maps all end-user lines at the location, switches both alerts on, then emails the invitation. The manager's own phone line is not captured on the Seat: it is never mapped, nor added to First Alert or Insights Hub. |
-| `activate_seat_alerts(customer)` | Switches on the Upset Customer and Customer Threat rules. Returns the ids it switched on. |
-| `change_user_extension(customer, user_id, old, new)` | Moves an end user's line: their mapping, every manager, First Alert, Insights Hub. |
-| `add_integration_user(customer, user)` | Creates the customer's integration (data-reading) user: password sign-in, tagged `department: "integration"`, all three products, both groups, alert email off, every line. Never counted as a seat or manager; later end users' lines are added to it. Invitation last. |
-| `remove_user(customer, user_id, keep_extensions=False)` | Removes the user from groups, clears their numbers, then deactivates. Only an end user's line is released, and only when no other end user holds it: it comes off managers, integration users, First Alert and Insights Hub (unless kept). Removing a manager, an integration user or anyone holding several lines never takes a line off anyone else. |
-| `list_frontline_users(customer)` / `list_managers(customer)` / `list_integration_users(customer)` | The location's users, classified: end users have After Call only; managers have all three products; integration users are tagged `department: "integration"`. |
-| `sync_numbers(customer, dry_run=False)` | Recomputes the location's lines (each end user's single extension) and pushes them to managers, integration users, First Alert and Insights Hub. Managers and integration users end up with exactly the lines; any other number on their mapping is removed. `dry_run=True` returns the changes only. |
-| `offboard_customer(customer, deactivate_company=True)` | A customer leaves: pauses the After Call webhook, clears the First Alert webhook, stops the connector, deactivates the integration users, then deactivates the company. Safe to run again. |
+Every helper that takes `customer` also takes a company id. `team` is a `Team`, its location id or its name. Lines need an **active** connector: a refused mapping raises `AccountError` whose `.cause` is `ExtensionMappingError`, and no invitation is sent. An extension belongs to one location only: a clash raises `ConflictError` with the message "Extension is already monitored at another location."
 
-To keep a user out of every workflow (for example a person you manage by hand), list them in `customer.exclude_user_ids` or `customer.exclude_emails`.
+## Conversation layer: `client.conversations` (user login)
 
-Number mappings need an **active** connector. When a mapping is refused, the workflow raises `ExtensionMappingError` with `user_id` set: the user exists but has not been invited, and you run the workflow again once the connector is active. The re-run finds the user, finishes the setup and emails the invitation. A re-run also re-sends the invitation to any user who has not accepted one yet. An extension can belong to one location only: a conflict raises `ConflictError` with the message "Extension is already monitored at another location." and the clashing numbers in `.extensions`.
+Sign in as the person. The platform decides what each call returns: a Base User gets their own calls, a Base Manager their teams'.
+
+```python
+me = Client(email=..., password=...)
+
+for brief in me.conversations.calls():               # today, newest first
+    print(brief)                                     # CallBrief(id=..., when=...): no content
+history = me.conversations.caller_history("5555550142", limit=5)
+detail = me.conversations.brief(call_id)             # summary, key points, tasks, sentiment, topics, alerts
+tasks = me.conversations.open_tasks()
+board = me.conversations.team_view(team_id)          # for a manager: counts, alerts, open tasks, briefs
+```
+
+| Helper | Returns | Limits |
+|---|---|---|
+| `me()`, `teams()` | Who is signed in and the teams they can see | |
+| `calls(*, day=None, since=None, until=None, team=None, number=None, search=None, limit=50)` | `list[CallBrief]`, newest first; default today | window at most 31 days, `limit` at most 200 |
+| `brief(call_id)` | One `CallBrief` with key points, tasks, topics and the alerts it raised | no transcript, no recording |
+| `transcript(call_id)` | The transcript of one call | one call per request |
+| `recording_link(call_id)` | A `RecordingLink` that expires; the SDK never downloads the audio | |
+| `caller_history(number, *, limit=10)` | Recent briefs for one caller (last 31 days) | `limit` at most 50 |
+| `open_tasks(*, due=None, team=None)` | Open tasks with the id of the call each came from | up to 200 |
+| `alerts(*, since=None, until=None, team=None, limit=50)` | `list[AlertBrief]` on this person's teams | as `calls` |
+| `alert(alert_id)` | One alert with its call brief | |
+| `team_view(team, *, day=None, since=None, until=None)` | Counts, alerts, open tasks and briefs for one team | as `calls` |
+| `topics(*, since=None, until=None, team=None)` | Topic volumes and rising topics (default last 7 days) | needs Insights Hub access |
+| `reference(call_or_alert)` | The id only, to pass to another system in place of content | |
+| `parse_first_alert_event(payload)` | A `FirstAlertEvent` | |
+
+- **Caller numbers are masked** to their last four digits (`***0142`) unless the client was created with `mask_numbers=False`. Extensions are shown as they are.
+- **Limits are checked before any request**: a longer window, a larger limit, `number` with `search`, or a date without a time zone raises `InvalidRequestError`.
+- **Nothing is logged.** Printing a brief shows its id and time only. Keep summaries, names and numbers out of your own logs too.
+- An administrator login raises `WrongLoginError`. There is no helper that walks every call; for a bounded daily job use `client.intelligence.iter_calls`.
 
 ## Quick start: conversation intelligence (frontline)
 
@@ -179,10 +226,11 @@ Every API operation is a method named after its `operationId` in snake case, gro
 | `client.insights` | `get_insights_dashboard`, `list_topic_calls` / `iter_topic_calls` |
 | `client.webhooks` | `get_after_call_webhook`, `save_after_call_webhook`, `test_after_call_webhook` |
 | `client.intelligence` | `whoami`, `require_frontline`, `search_calls` / `iter_calls`, `get_call`, `get_transcript`, `get_recording_url`, `search_alerts` / `iter_alerts`, `get_alert(alert_id, with_call=False)`, `get_alerts_dashboard`, `list_tasks` / `iter_tasks`, `get_insights_dashboard`, `list_topic_calls` / `iter_topic_calls`, `get_after_call_webhook`, `set_after_call_webhook`, `test_after_call_webhook`, `get_first_alert_webhook`, `set_first_alert_webhook`, `test_first_alert_webhook` |
-| `client.workflows` | see "Seat workflows" |
+| `client.accounts` | see "Account layer" |
+| `client.conversations` | see "Conversation layer" |
 | `client` | `login`, `logout`, `close` |
 
-Module level: `parse_after_call_event`, `UnknownEvent`, `MAX_EVENT_BYTES`, `Deduplicator`, `FileTokenStore`, `unwrap`, `Page`, the error classes and the spec dataclasses.
+Module level: `parse_after_call_event`, `parse_first_alert_event`, `UnknownEvent`, `MAX_EVENT_BYTES`, `mask_number`, `Deduplicator`, `FileTokenStore`, `unwrap`, `Page`, the error classes and the spec dataclasses.
 
 ### Rules the SDK applies for you
 
@@ -217,12 +265,14 @@ Log `status`, `code` and `request_id`, not exception text or response bodies. `s
 | `ConflictError` (409) | Duplicate name or email, already active or inactive, extension already monitored (`.extensions`) |
 | `ValidationError` (400, 422) | Malformed request or refused value |
 | `RateLimitError` (429) | Still rate limited after retries (`.retry_after`) |
-| `InvalidRequestError` | Refused by the SDK before sending |
+| `InvalidRequestError` | Bad input, refused by the SDK before sending |
 | `MfaRequiredError` | The integration user's company has MFA on |
-| `FrontlineRequiredError` | Conversation data asked for with an admin login |
-| `ConnectorError`, `ConnectorTimeoutError` | A connector ended in `error`, or did not finish in time |
-| `ExtensionMappingError` | A workflow could not map numbers (`.user_id`, `.cause`) |
-| `WebhookPayloadError` | A webhook body is not JSON, or is a malformed After Call event (answer 400) |
+| `FrontlineRequiredError` | `client.intelligence` conversation data asked for with an admin login |
+| `WrongLoginError` | An account helper with a user login, or a conversation helper with an administrator login; the message says which login to use |
+| `AccountError` | An account helper stopped part-way (`.step`, `.result`, `.cause`); run it again to continue |
+| `ConnectorError`, `ConnectorTimeoutError` | A connector ended in `error`, or a new connector did not settle in time |
+| `ExtensionMappingError` | A helper could not map numbers (`.user_id`, `.cause`); the `.cause` of an `AccountError` |
+| `WebhookPayloadError` | A webhook body is not JSON, or is a malformed After Call or First Alert event (answer 400) |
 | `PayloadTooLargeError` | A webhook body is over `max_bytes` (256 KB; answer 413) |
 
 All derive from `IntelligenceCloudError`.
@@ -314,15 +364,18 @@ def after_call(token):
 
 ### Receive First Alert
 
-The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the time. Read only the alert id, answer 2xx at once, then fetch the alert and its call with a frontline integration user in Manager Alerts:
+The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the time. `parse_first_alert_event` returns a `FirstAlertEvent` (`alert_id`, and `rule`, `location_id`, `call_id`, `timestamp` when the delivery carries them). Take the alert id, answer 2xx at once, then fetch the alert and its call with a frontline integration user in every alert group:
 
 ```python
 @app.post("/ic/alerts/{token}")
 async def first_alert(token: str, request: Request, background: BackgroundTasks):
     if not hmac.compare_digest(token.encode(), ALERT_TOKEN.encode()):   # IC_ALERT_WEBHOOK_TOKEN, 32+ characters
         raise HTTPException(status_code=404)
-    alert_id = alert_id_from(await request.body())     # see examples/alert_webhook_receiver.py
-    if alert_id is None:
+    try:
+        alert_id = parse_first_alert_event(await request.body()).alert_id
+    except PayloadTooLargeError:
+        raise HTTPException(status_code=413)
+    except WebhookPayloadError:
         raise HTTPException(status_code=400)
     if not alert_dedup.is_duplicate(alert_id):          # a second Deduplicator, keyed on the alert id
         background.add_task(handle_alert, alert_id)
@@ -350,7 +403,8 @@ Alerts are dated by their call, so start the window 30 minutes before the receiv
 |---|---|---|
 | `examples/whoami.py` | Sign in and print the role | any |
 | `examples/export_calls.py` | Export yesterday's calls to CSV (ids, dates, sentiment, duration) | frontline |
-| `examples/provision_seat.py` | Provision a Seat customer and add an end user and a manager (dry run unless `--apply`; phrases from the file in `IC_THREAT_PHRASES_FILE`) | admin |
+| `examples/create_customer.py` | Create a customer, add a Base User and a Base Manager, switch the alerts on (dry run unless `--apply`; phrase lists from the files in `IC_THREAT_PHRASES_FILE` and `IC_UPSET_PHRASES_FILE`, optional) | admin |
+| `examples/my_day.py` | A person's day: today's call briefs, open tasks and alerts, with masked numbers and no content in logs | frontline (the person's own login) |
 | `examples/webhook_receiver.py` | A dependency-free After Call webhook receiver: 256 KB cap, a persistent queue keyed on `call.id`, a worker that reads each call (`--self-test` to try it offline) | frontline (worker) |
 | `examples/after-call-sample.json` | A sample After Call event for local tests | none |
 | `examples/alert_webhook_receiver.py` | A dependency-free First Alert webhook receiver that fetches each alert and its call (`--self-test` to try it offline) | frontline |
