@@ -439,7 +439,7 @@ class FakeAPI:
         @self.route("PUT", r"/companies/([^/]+)/users/([^/]+)/connector-mappings")
         def put_maps(req, body, cid, uid):
             for m in body["mappings"]:
-                if api.connectors.get(m["connector_id"], {}).get("status") != "active":
+                if api.connectors.get(m["connector_id"], {}).get("status") not in ("active", "connected"):
                     return 422, {"error": {"code": "VALIDATION_ERROR", "message": "connector not found or inactive"}}
             for m in body["mappings"]:  # one extension, one location
                 lid = api.connectors[m["connector_id"]]["location_id"]

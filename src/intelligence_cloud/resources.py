@@ -163,6 +163,9 @@ class GroupsAPI(g.GroupsAPI):
         return None
 
 
+# A connector that is running reports either of these.
+RUNNING = ("active", "connected")
+
 class ConnectorsAPI(g.ConnectorsAPI):
     """Create, reactivate and deactivate return at once with 202; these methods wait for the result,
     checking the connector every ``check_interval`` seconds (10) for up to ``timeout`` seconds (600)."""
@@ -186,12 +189,12 @@ class ConnectorsAPI(g.ConnectorsAPI):
 
     def create_connector(self, location_id: str, body: Mapping[str, Any], *, wait: bool = True,
                          timeout: float = 600.0) -> Any:
-        """Create a connector and wait until it is ``active``. Raises ConnectorError on ``error``."""
+        """Create a connector and wait until it is running (``active`` or ``connected``). Raises ConnectorError on ``error``."""
         resp = super().create_connector(location_id, body)
         if not wait:
             return resp
         conn = unwrap(resp)
-        final = self.wait_for_status(location_id, conn["id"], ("active", "error"), timeout)
+        final = self.wait_for_status(location_id, conn["id"], (*RUNNING, "error"), timeout)
         return {"data": final}
 
     def reactivate_connector(self, location_id: str, connector_id: str, *, wait: bool = True,
@@ -199,7 +202,7 @@ class ConnectorsAPI(g.ConnectorsAPI):
         resp = super().reactivate_connector(location_id, connector_id)
         if not wait:
             return resp
-        return {"data": self.wait_for_status(location_id, connector_id, ("active", "error"), timeout)}
+        return {"data": self.wait_for_status(location_id, connector_id, (*RUNNING, "error"), timeout)}
 
     def deactivate_connector(self, location_id: str, connector_id: str, *, wait: bool = True,
                              timeout: float = 600.0) -> Any:

@@ -485,3 +485,18 @@ def test_day_window_across_a_clock_change(new_york):
     start, end = conv._window(date(2026, 3, 8), None, None)  # clocks go forward: a 23-hour day
     assert (end.hour, end.minute, end.second) == (23, 59, 59)
     assert end.astimezone(timezone.utc) - start.astimezone(timezone.utc) == timedelta(hours=23, seconds=-1)
+
+
+# ---------------------------------------------------------------------- a running connector may report "connected"
+
+
+def test_a_connector_that_reports_connected_is_running():
+    api = FakeAPI(connector_outcome="connected")
+    c = api.client()
+    cust = c.accounts.create_customer(spec(connector=CONN))
+    assert cust.teams[0].connector_status == "connected" and cust.management.connector_status == "connected"
+    before = len([x for x in api.calls if x[0] != "GET"])
+    again = c.accounts.create_customer(spec(connector=CONN, company_id=cust.company_id))
+    assert len([x for x in api.calls if x[0] != "GET"]) == before  # nothing written on the re-run
+    user = c.accounts.add_base_user(again, person(1), team=again.teams[0], line="201", invite=False)
+    assert user.lines == ["201"]

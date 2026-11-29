@@ -234,7 +234,7 @@ def test_create_customer(admin, customer):
     assert mgmt.groups.weekly_reports and team.rules.low_sentiment
     company = unwrap(admin.companies.get_company(customer.company_id))
     assert company["mfa_enforced"] is False and company["is_active"]
-    assert team.connector_status == EXPECT_CONNECTOR
+    assert team.connector_status in (("active", "connected") if EXPECT_CONNECTOR == "active" else ("error",))
     if EXPECT_CONNECTOR == "error":
         assert team.connector_state_reason == "invalid_permissions"
     if SSO_DOMAIN:

@@ -40,7 +40,7 @@ from .errors import (
     ValidationError,
     WrongLoginError,
 )
-from .resources import PRODUCT_KEYS, merge_mappings, numbers_for
+from .resources import PRODUCT_KEYS, RUNNING, merge_mappings, numbers_for
 
 AFTER_CALL = "after-call-copilot"
 FIRST_ALERT = "first-alert-copilot"
@@ -78,7 +78,7 @@ RULES: Dict[str, _RuleDef] = {
 PHRASE_ALERTS = ("customer_threat", "upset_customer")
 LICENSES = ("base_user", "base_manager", "integration", "other")
 _SECRET_WORDS = ("key", "secret", "token", "password", "passwd", "pwd", "credential", "auth")
-_RANK = {"active": 0, "connecting": 1, "error": 2, "deactivating": 3, "inactive": 4}
+_RANK = {"active": 0, "connected": 0, "connecting": 1, "error": 2, "deactivating": 3, "inactive": 4}
 
 
 # ---------------------------------------------------------------------- specs
@@ -808,7 +808,7 @@ class Accounts(Namespace):
             have = found.get("config") or {}
             unchanged = found.get("name") == name and all(
                 have.get(k) == v for k, v in config.items() if k in have and not _is_secret(k))
-            if found.get("status") in ("active", "connecting") and unchanged:
+            if found.get("status") in (*RUNNING, "connecting") and unchanged:
                 if result is not None:
                     result.existing.append(label)
                 self._set_conn(team, found)
@@ -823,7 +823,7 @@ class Accounts(Namespace):
                 if found.get("status") == "inactive":
                     conn = unwrap(conns.reactivate_connector(team.location_id, found["id"], timeout=cs.timeout))
                 else:
-                    conn = conns.wait_for_status(team.location_id, found["id"], ("active", "error"), cs.timeout,
+                    conn = conns.wait_for_status(team.location_id, found["id"], (*RUNNING, "error"), cs.timeout,
                                                  raise_on_error=False)
                     if conn.get("status") == "error":
                         conns.deactivate_connector(team.location_id, found["id"], timeout=cs.timeout)
@@ -943,8 +943,8 @@ class Accounts(Namespace):
             name = connector.name or f"{t.name} phone system"
             found = self._find_connector(t.location_id, connector, name)
             active = [x for x in self._c.connectors.iter_location_connectors(t.location_id)
-                      if x.get("status") == "active"]
-            same = found is not None and found.get("status") == "active" and all(
+                      if x.get("status") in RUNNING]
+            same = found is not None and found.get("status") in RUNNING and all(
                 (found.get("config") or {}).get(k) == v for k, v in connector.config.items()
                 if k in (found.get("config") or {}) and not _is_secret(k))
             if active and not same:
