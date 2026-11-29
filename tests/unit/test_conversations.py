@@ -168,10 +168,11 @@ def test_team_view_and_topics(api):
     assert [t["slug"] for t in topics.rising] == ["billing"] and "trend_data" not in topics.rising[0]
 
 
-def test_reference_carries_only_the_id(api):
+def test_reference_carries_the_id_and_its_page(api):
     conv = api.client().conversations
     ref = conv.reference(conv.brief(CALL))
-    assert (ref.kind, ref.id, ref.link) == ("call", CALL, None)
+    assert (ref.kind, ref.id) == ("call", CALL)
+    assert ref.link == f"https://app.intelligence.cloud/after-call-copilot/calls/{CALL}"
     assert conv.reference(conv.alert(ALERT)).kind == "alert"
     assert conv.reference(CALL).id == CALL
 

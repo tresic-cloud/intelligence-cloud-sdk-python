@@ -387,6 +387,8 @@ class FakeAPI:
         @self.route("POST", r"/companies/([^/]+)/users")
         def create_user(req, body, cid):
             assert req.headers.get("Idempotency-Key")
+            if any(u["email"].lower() == body["email"].lower() for u in api.users.values()):
+                return 409, {"error": {"code": "CONFLICT", "message": "A user with this email already exists"}}
             uid = new_id()
             api.users[uid] = {"id": uid, "company_id": cid, "email": body["email"], "role": body["role"],
                               "status": "invited", "_locations": list(body.get("location_ids", [])), "_products": {},
@@ -509,8 +511,11 @@ class FakeAPI:
 
         @self.route("GET", r"/alerts")
         def list_alerts(req, body):
-            q = req.url.params.get("search")
-            rows = [a for a in api.alert_rows if not q or a["id"] == q]
+            # as published: caller or callee name or number, summary text, or an exact lowercase alert id
+            q = (req.url.params.get("search") or "").lower()
+            fields = ("caller_name", "caller_number", "callee_name", "callee_number", "summary")
+            rows = [a for a in api.alert_rows if not q or a["id"] == q
+                    or any(q in str(a.get(f) or "").lower() for f in fields)]
             return api._paged(req, rows, "alerts", {"total": len(rows)})
 
         @self.route("GET", r"/tasks")

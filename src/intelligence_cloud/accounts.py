@@ -77,7 +77,7 @@ RULES: Dict[str, _RuleDef] = {
 }
 PHRASE_ALERTS = ("customer_threat", "upset_customer")
 LICENSES = ("base_user", "base_manager", "integration", "other")
-_SECRET_WORDS = ("key", "secret", "token", "password")
+_SECRET_WORDS = ("key", "secret", "token", "password", "passwd", "pwd", "credential", "auth")
 _RANK = {"active": 0, "connecting": 1, "error": 2, "deactivating": 3, "inactive": 4}
 
 
@@ -102,9 +102,26 @@ def _is_secret(name: Any) -> bool:
     return any(w in low for w in _SECRET_WORDS)
 
 
+def _wrap(value: Any) -> Any:
+    """Nested mappings become _Config (so they print masked too); lists are wrapped item by item."""
+    if isinstance(value, Mapping) and not isinstance(value, _Config):
+        return _Config(value)
+    if isinstance(value, (list, tuple)):
+        return [_wrap(v) for v in value]
+    return value
+
+
 class _Config(dict):
-    """A connector's settings. Values whose names contain key, secret, token or password are hidden
-    when printed."""
+    """A connector's settings. Values whose names contain key, secret, token, password, pwd,
+    credential or auth are hidden when printed, at any depth."""
+
+    def __init__(self, *args: Any, **kw: Any):
+        super().__init__(*args, **kw)
+        for k in list(self):
+            dict.__setitem__(self, k, _wrap(dict.__getitem__(self, k)))
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        super().__setitem__(key, _wrap(value))
 
     def __repr__(self) -> str:
         return "{" + ", ".join(f"{k!r}: {'***' if _is_secret(k) else repr(v)}" for k, v in self.items()) + "}"
@@ -124,10 +141,12 @@ class ConnectorSpec:
     name: Optional[str] = None  # default "<location name> phone system"
     timeout: float = 600.0  # seconds to wait for a new connector to settle
 
-    def __post_init__(self) -> None:
-        if not isinstance(self.config, Mapping):
-            raise InvalidRequestError("ConnectorSpec.config must be a mapping")
-        self.config = _Config(self.config)
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "config":
+            if not isinstance(value, Mapping):
+                raise InvalidRequestError("ConnectorSpec.config must be a mapping")
+            value = value if isinstance(value, _Config) else _Config(value)
+        object.__setattr__(self, name, value)
 
     def __repr__(self) -> str:
         return (f"ConnectorSpec(type={self.type!r}, config={self.config!r}, name={self.name!r}, "
@@ -545,6 +564,7 @@ class Accounts(Namespace):
         self._vertical_id(spec.team.vertical)  # unknown verticals are refused before any write
 
         result = Customer(company_id="")
+        failures: List[BaseException] = []
         run = self._run(result)
         try:
             run.step = "company"
@@ -596,8 +616,8 @@ class Accounts(Namespace):
 
             run.step = "connectors"
             if spec.connector is not None:
-                self._ensure_connector(team, spec.connector, result)
-                self._ensure_connector(mgmt, spec.connector, result)
+                failures += [e for e in (self._ensure_connector(team, spec.connector, result),
+                                         self._ensure_connector(mgmt, spec.connector, result)) if e]
             else:
                 self._read_connector(team)
                 self._read_connector(mgmt)
@@ -616,6 +636,7 @@ class Accounts(Namespace):
             result.pending = self._pending(result)
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
+        _raise_connector_failure(failures, result)
         return result
 
     def _find_company(self, reseller_id: str, spec: CustomerSpec) -> Optional[Dict[str, Any]]:
@@ -774,7 +795,10 @@ class Accounts(Namespace):
                 by_name = detail
         return by_name
 
-    def _ensure_connector(self, team: Team, cs: ConnectorSpec, result: Optional[Customer]) -> None:
+    def _ensure_connector(self, team: Team, cs: ConnectorSpec, result: Optional[Customer]) -> Optional[BaseException]:
+        """Find, repair or create the team's connector and record its status on the team. Returns the
+        ConnectorError or ConnectorTimeoutError when it did not become active (the caller raises it at
+        the end, once everything else is built), else None."""
         name = cs.name or f"{team.name} phone system"
         conns = self._c.connectors
         config = dict(cs.config)
@@ -788,7 +812,7 @@ class Accounts(Namespace):
                 if result is not None:
                     result.existing.append(label)
                 self._set_conn(team, found)
-                return
+                return None
         try:
             if found is not None:
                 # In error, stopped or changed: apply the settings (and key) given now, then restart.
@@ -810,8 +834,12 @@ class Accounts(Namespace):
                 conn = unwrap(conns.create_connector(team.location_id, {"name": name, "type": cs.type,
                                                                         "config": config}, timeout=cs.timeout))
         except (ConnectorError, ConnectorTimeoutError) as exc:
-            conn = exc.connector  # recorded on the team; user lines need it active
+            self._set_conn(team, exc.connector)  # recorded on the team; user lines need it active
+            return exc
         self._set_conn(team, conn)
+        if conn.get("status") == "error":
+            return ConnectorError(conn)
+        return None
 
     @staticmethod
     def _set_conn(team: Team, conn: Mapping[str, Any]) -> None:
@@ -838,6 +866,7 @@ class Accounts(Namespace):
         settings = self._settings_from(alerts)
         first = next((t for t in cust.teams if t.name != team.name), None)
         new = Team(location_id="", name=team.name)
+        failure: Optional[BaseException] = None
         run = self._run(new)
         try:
             run.step = "copy_alerts"
@@ -854,7 +883,7 @@ class Accounts(Namespace):
             made = self._ensure_location(cust.company_id, team.name, team, "team", reactivate, cust)
             new.location_id = made.location_id
             run.step = "connector"
-            self._ensure_connector(new, connector, cust)
+            failure = self._ensure_connector(new, connector, cust)
             run.step = "groups"
             self._ensure_groups(new, cust)
             run.step = "rules"
@@ -869,6 +898,7 @@ class Accounts(Namespace):
             cust.pending = self._pending(cust)
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
+        _raise_connector_failure([failure] if failure else [], new)
         return new
 
     def set_alerts(self, customer: CustomerRef, alerts: AlertSettings, *, team: Optional[TeamRef] = None) -> List[str]:
@@ -924,12 +954,16 @@ class Accounts(Namespace):
                 continue  # already attached: nothing to do
             todo.append(t)
         run = self._run(targets)
+        failures: List[BaseException] = []
         try:
             for t in todo:
                 run.step = f"connector:{t.name}"
-                self._ensure_connector(t, connector, cust)
+                failure = self._ensure_connector(t, connector, cust)
+                if failure:
+                    failures.append(failure)
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
+        _raise_connector_failure(failures, targets)
         return targets
 
     def activate_alerts(self, customer: CustomerRef, *, team: Optional[TeamRef] = None) -> Dict[str, Any]:
@@ -1039,18 +1073,79 @@ class Accounts(Namespace):
                 and p.license in ("base_manager", "integration")]
 
     @staticmethod
-    def _team_lines(team: Team, people: Mapping[str, _Person], exclude: Iterable[str] = ()) -> List[str]:
-        """A team's lines: the number of every Base User there who holds exactly one on its connector."""
+    def _owned_line(p: _Person, team: Team) -> Optional[str]:
+        """The team line this person owns: anyone active on the team, not a Base Manager or integration
+        user, with After Call on there and exactly one number on its connector. A Base User normally;
+        also someone read back as "other" (for example with First Alert switched on in the app), whose
+        line is never taken away."""
+        if (not p.active or p.license in ("base_manager", "integration") or not team.connector_id
+                or team.location_id not in p.teams or AFTER_CALL not in p.locs[team.location_id]["products"]):
+            return None
+        nums = p.numbers(team.connector_id)
+        return nums[0] if len(nums) == 1 else None
+
+    @classmethod
+    def _owners(cls, team: Team, people: Mapping[str, _Person], exclude: Iterable[str] = ()) -> Dict[str, str]:
+        """user id -> the team line they own."""
         skip = set(exclude)
-        out: List[str] = []
-        if not team.connector_id:
-            return out
+        out: Dict[str, str] = {}
         for p in people.values():
-            if p.active and p.license == "base_user" and p.id not in skip and team.location_id in p.teams:
-                nums = p.numbers(team.connector_id)
-                if len(nums) == 1:
-                    out = _uniq(out + nums)
+            if p.id in skip:
+                continue
+            line = cls._owned_line(p, team)
+            if line is not None:
+                out[p.id] = line
         return out
+
+    @classmethod
+    def _team_lines(cls, team: Team, people: Mapping[str, _Person], exclude: Iterable[str] = ()) -> List[str]:
+        """A team's lines: the line of every person who owns one there (see _owned_line)."""
+        return _uniq(cls._owners(team, people, exclude).values())
+
+    def _check_existing(self, cust: Customer, email: str, target: str) -> None:
+        """Refuse, before any write, to give an existing person a different license through an add_*
+        helper: that would take away lines they hold. change_license converts Base Users and Base
+        Managers. A person read back as "other" (for example one an earlier run of this helper left
+        part-way) is accepted when the helper cannot take anything away from them."""
+        found = self._c.users.find_user_by_email(cust.company_id, email)
+        if found is None:
+            return
+        p = self._index(cust, include_inactive=True).get(found["id"])
+        if p is None or not p.active or p.license == target:
+            return
+        mgmt = cust.management.location_id if cust.management else None
+        if p.license == "other":
+            nums = _uniq(p.numbers())
+            if target == "base_user" and len(nums) <= 1 and mgmt not in p.locs:
+                return
+            if target == "base_manager" and (not nums or mgmt in p.locs):
+                return
+            if target == "integration" and not nums:
+                return
+        hint = ("use change_license" if target in ("base_user", "base_manager")
+                and p.license in ("base_user", "base_manager") else "remove them first, or use another person")
+        raise InvalidRequestError(f"{email} is already set up as {p.license!r}, not {target!r}: {hint}")
+
+    def _emptied_groups(self, cust: Customer, people: Mapping[str, _Person], uid: str,
+                        team_ids: Iterable[str]) -> List[str]:
+        """Notes for the teams whose alert groups this person leaves with no Base Manager in them."""
+        notes: List[str] = []
+        p = people.get(uid)
+        wanted = set(team_ids)
+        for t in cust.teams:
+            if p is None or t.location_id not in wanted or t.location_id not in p.locs:
+                continue
+            empty = []
+            for f in ALERT_GROUPS:
+                name = TEAM_GROUPS[f]
+                if name not in p.locs[t.location_id]["groups"]:
+                    continue
+                if not any(q.id != uid and q.active and q.license == "base_manager" and t.location_id in q.locs
+                           and name in q.locs[t.location_id]["groups"] for q in people.values()):
+                    empty.append(name)
+            if empty:
+                notes.append(f"{t.name} has no Base Manager left in {', '.join(empty)}; its alerts were not changed.")
+        return notes
 
     def list_members(self, customer: CustomerRef, *, license: Optional[str] = None,
                      team: Optional[TeamRef] = None) -> List[Member]:
@@ -1214,10 +1309,8 @@ class Accounts(Namespace):
         the team still holds it. Returns True when it was released."""
         if not team.connector_id:
             return False
-        for p in people.values():
-            if (p.id != leaving and p.active and p.license == "base_user" and team.location_id in p.teams
-                    and line in p.numbers(team.connector_id)):
-                return False
+        if line in self._owners(team, people, exclude=[leaving]).values():
+            return False
         for h in self._holders(team, people, exclude=[leaving]):
             have = h.numbers(team.connector_id)
             if line in have:
@@ -1277,9 +1370,12 @@ class Accounts(Namespace):
         t = self._team(cust, team)
         line = _line(line)
         self._need_connector(t)
+        self._check_existing(cust, person.email, "base_user")
         result = Member(user_id="", email=person.email, license="base_user", teams=[t.location_id], lines=[line])
         run = self._run(result)
         try:
+            run.step = "monitor_all"
+            self._monitor_all_off(t.location_id)
             run.step = "user"
             uid, created, detail = self._ensure_user(cust, person, [t.location_id])
             result.user_id, result.created = uid, created
@@ -1313,9 +1409,13 @@ class Accounts(Namespace):
         own = _line(line) if line is not None else None
         if own:
             self._need_connector(cust.management)
+        self._check_existing(cust, person.email, "base_manager")
         result = Member(user_id="", email=person.email, license="base_manager", teams=[t.location_id for t in ts])
         run = self._run(result)
         try:
+            run.step = "monitor_all"
+            for t in ts:
+                self._monitor_all_off(t.location_id)
             run.step = "user"
             uid, created, detail = self._ensure_user(cust, person, [t.location_id for t in ts] + [cust.management.location_id])
             result.user_id, result.created = uid, created
@@ -1337,6 +1437,7 @@ class Accounts(Namespace):
         cust = self._resolve(customer)
         if not cust.teams:
             raise InvalidRequestError("This customer has no team")
+        self._check_existing(cust, person.email, "integration")
         result = Member(user_id="", email=person.email, license="integration",
                         teams=[t.location_id for t in cust.teams])
         run = self._run(result)
@@ -1376,73 +1477,128 @@ class Accounts(Namespace):
     def change_license(self, customer: CustomerRef, user_id: str, to: str, *,
                        teams: Optional[Sequence[TeamRef]] = None, line: Optional[str] = None) -> Member:
         """Base User to Base Manager (``to="base_manager"``): their own line moves to Management and they
-        get the products, team lines and groups of ``teams`` (default: their team).
+        get the products, team lines and groups of ``teams`` (default: their teams); teams they were on
+        and that are not in ``teams`` are left.
         Base Manager to Base User (``to="base_user"``): groups, team lines, the extra products and
         Management are removed; they keep one team (``teams[0]``, default their first) and their own
-        line (``line``, default their Management line), which is added to that team's lists."""
+        line (``line``, default their Management line), which is added to that team's lists.
+
+        Safe to run again, also after an AccountError: a person part-way through the change is
+        recognised and the change continues. Until it completes, ``result.lines`` and ``result.teams``
+        hold what the person had before."""
         self._require_admin()
         if to not in ("base_user", "base_manager"):
             raise InvalidRequestError('to: "base_user" or "base_manager"')
         cust = self._resolve(customer)
-        p, people = self._person(cust, user_id)
-        ts = _dedupe_teams([self._team(cust, x) for x in teams]) if teams else [t for t in cust.teams if t.location_id in p.teams]
-        mgmt = cust.management
-        if mgmt is None:
+        if cust.management is None:
             raise InvalidRequestError("This customer has no Management location: run create_customer again")
-        if p.license == to:
-            return self._member(p)
-        if p.license not in ("base_user", "base_manager"):
+        p, people = self._person(cust, user_id)
+        if p.license not in ("base_user", "base_manager", "other"):
             raise InvalidRequestError(f"User {user_id} is {p.license!r}; only Base Users and Base Managers change license")
+        ts = _dedupe_teams([self._team(cust, x) for x in teams]) if teams else \
+            [t for t in cust.teams if t.location_id in p.teams]
         if not ts:
             raise InvalidRequestError("teams: the person is on no team; pass teams")
         result = self._member(p)
         run = self._run(result)
         try:
             if to == "base_manager":
-                old = [(t, n) for t in cust.teams if t.location_id in p.teams for n in p.numbers(t.connector_id)]
-                own = _line(line) if line is not None else (old[0][1] if old else None)
-                if own:
-                    self._need_connector(mgmt)
-                run.step = "release_line"
-                current = list(p.mappings)
-                for t, n in old:
-                    self._release_line(cust, t, n, people, leaving=p.id)
-                    current = merge_mappings(current, t.connector_id, remove=[n])  # type: ignore[arg-type]
-                if [n for _, n in old]:
-                    self._set_mappings(cust, p.id, current)
-                run.step = "locations"
-                self._add_locations(cust, p.id, [t.location_id for t in ts] + [mgmt.location_id])
-                detail = unwrap(self._c.users.get_company_user(cust.company_id, p.id)) or {}
-                result.lines = self._manager_setup(cust, p.id, ts, own, False, False, detail.get("status"), run)
-                result.license, result.teams = "base_manager", [t.location_id for t in ts]
+                self._to_manager(cust, p, people, ts, line, run, result)
             else:
-                keep = ts[0]
-                self._need_connector(keep)
-                own = _line(line) if line is not None else next(iter(p.numbers(mgmt.connector_id)), None)
-                if not own:
-                    raise InvalidRequestError("line: this manager has no own line at Management; pass line")
-                run.step = "groups"
-                for t in self._locations(cust):
-                    if t.location_id in p.locs:
-                        self._leave_groups(t.location_id, p.id)
-                run.step = "products"
-                self._products_off(keep.location_id, p.id, [FIRST_ALERT, INSIGHTS_HUB])
-                self._products_on(keep.location_id, p.id, [AFTER_CALL])
-                run.step = "lines"
-                self._set_mappings(cust, p.id, merge_mappings([], keep.connector_id, add=[own]))  # type: ignore[arg-type]
-                run.step = "locations"
-                self._add_locations(cust, p.id, [keep.location_id])
-                self._remove_locations(cust, p.id, [t.location_id for t in self._locations(cust) if t is not keep])
-                run.step = "team_lines"
-                self._attach_line(cust, keep, own, self._index(cust), exclude=[p.id])
-                result.license, result.teams, result.lines = "base_user", [keep.location_id], [own]
+                self._to_user(cust, p, people, ts[0], line, run, result)
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
         return result
 
+    def _to_manager(self, cust: Customer, p: _Person, people: Mapping[str, _Person], ts: List[Team],
+                    line: Optional[str], run: _Run, result: Member) -> None:
+        mgmt = cust.management
+        assert mgmt is not None
+        # The person's own line: on Management already, or a number on a team connector that no one else
+        # owns there (their Base User line).
+        stray: List[Tuple[Team, str]] = []
+        for t in cust.teams:
+            if t.connector_id:
+                lines = self._team_lines(t, people, exclude=[p.id])
+                stray += [(t, n) for n in p.numbers(t.connector_id) if n not in lines]
+        mg_nums = p.numbers(mgmt.connector_id) if mgmt.connector_id else []
+        own = _line(line) if line is not None else (mg_nums[0] if mg_nums else (stray[0][1] if stray else None))
+        if own:
+            self._need_connector(mgmt)
+        keep_ids = {t.location_id for t in ts}
+        former = [t for t in cust.teams if t.location_id in p.locs and t.location_id not in keep_ids]
+        notes = self._emptied_groups(cust, people, p.id, [t.location_id for t in former])
+        # Products and groups first: from here on the person reads back as a Base Manager.
+        run.step = "locations"
+        self._add_locations(cust, p.id, [t.location_id for t in ts] + [mgmt.location_id])
+        run.step = "products"
+        for t in ts + [mgmt]:
+            self._products_on(t.location_id, p.id, PRODUCT_KEYS)
+        run.step = "groups"
+        for t in ts:
+            self._join_groups(t.location_id, p.id, [getattr(t.groups, f) for f in TEAM_GROUPS])
+        run.step = "alert_email"
+        status = (unwrap(self._c.users.get_company_user(cust.company_id, p.id)) or {}).get("status")
+        for t in ts:
+            self._email_off(t.location_id, p.id, False, status)
+        run.step = "monitor_all"
+        for t in ts:
+            self._monitor_all_off(t.location_id)
+        run.step = "release_line"
+        for t, n in stray:
+            self._release_line(cust, t, n, people, leaving=p.id)
+        run.step = "lines"  # one write: the own line moves to Management, the teams' lines are set
+        mappings = merge_mappings([], mgmt.connector_id, add=[own]) if own else []  # type: ignore[arg-type]
+        for t in ts:
+            if t.connector_id:
+                mappings = merge_mappings(mappings, t.connector_id, add=self._team_lines(t, people, exclude=[p.id]))
+        if not _same_mappings(mappings, p.mappings):
+            self._set_mappings(cust, p.id, mappings)
+        run.step = "former_teams"
+        for t in former:
+            self._leave_groups(t.location_id, p.id)
+        self._remove_locations(cust, p.id, [t.location_id for t in former])
+        result.license, result.teams, result.lines = "base_manager", [t.location_id for t in ts], numbers_for(mappings)
+        result.notes.extend(notes)
+
+    def _to_user(self, cust: Customer, p: _Person, people: Mapping[str, _Person], keep: Team,
+                 line: Optional[str], run: _Run, result: Member) -> None:
+        mgmt = cust.management
+        assert mgmt is not None
+        self._need_connector(keep)
+        mg_nums = p.numbers(mgmt.connector_id) if mgmt.connector_id else []
+        lines = self._team_lines(keep, people, exclude=[p.id])
+        mine = [n for n in p.numbers(keep.connector_id) if n not in lines]
+        own = _line(line) if line is not None else (mg_nums[0] if mg_nums else (mine[0] if mine else None))
+        if not own:
+            raise InvalidRequestError("line: this manager has no own line at Management; pass line")
+        notes = self._emptied_groups(cust, people, p.id, p.teams)
+        others = [t.location_id for t in self._locations(cust) if t.location_id != keep.location_id and t.location_id in p.locs]
+        run.step = "groups"
+        for t in self._locations(cust):
+            if t.location_id in p.locs:
+                self._leave_groups(t.location_id, p.id)
+        run.step = "products"
+        self._products_off(keep.location_id, p.id, [FIRST_ALERT, INSIGHTS_HUB])
+        self._products_on(keep.location_id, p.id, [AFTER_CALL])
+        run.step = "monitor_all"
+        self._monitor_all_off(keep.location_id)
+        run.step = "lines"  # one write: only their own line, on the team's connector
+        target = merge_mappings([], keep.connector_id, add=[own])  # type: ignore[arg-type]
+        if not _same_mappings(target, p.mappings):
+            self._set_mappings(cust, p.id, target)
+        run.step = "team_lines"
+        self._attach_line(cust, keep, own, people, exclude=[p.id])
+        run.step = "locations"
+        self._add_locations(cust, p.id, [keep.location_id])
+        self._remove_locations(cust, p.id, others)
+        result.license, result.teams, result.lines = "base_user", [keep.location_id], [own]
+        result.notes.extend(notes)
+
     def move_user(self, customer: CustomerRef, user_id: str, *, from_team: TeamRef, to_team: TeamRef) -> Member:
         """Move a Base User (membership and line) to another team, or swap one of a Base Manager's teams
-        for another. Calls captured before the move stay with the old team (``Member.notes`` says so)."""
+        for another. Calls captured before the move stay with the old team (``Member.notes`` says so).
+        Safe to run again, also after an AccountError: the move continues."""
         self._require_admin()
         cust = self._resolve(customer)
         src, dst = self._team(cust, from_team), self._team(cust, to_team)
@@ -1455,88 +1611,133 @@ class Accounts(Namespace):
             return result  # already moved
         if src.location_id not in p.teams:
             raise InvalidRequestError(f"User {user_id} is not on {src.name}")
+        if p.license == "integration":
+            raise InvalidRequestError(f"User {user_id} is an integration user; it is on every team already")
         run = self._run(result)
         try:
-            if p.license == "base_user":
+            if p.license == "base_manager":
+                self._move_manager(cust, p, people, src, dst, run, result)
+            else:  # a Base User, or one an earlier run left part-way ("other")
                 self._need_connector(dst)
-                nums = p.numbers(src.connector_id) if src.connector_id else []
+                nums = _uniq((p.numbers(src.connector_id) if src.connector_id else []) + p.numbers(dst.connector_id))
                 if len(nums) != 1:
                     raise InvalidRequestError("A Base User holds exactly one line; fix it with change_line first")
                 line = nums[0]
+                run.step = "monitor_all"
+                for t in (src, dst):
+                    self._monitor_all_off(t.location_id)
                 run.step = "release_line"
                 self._release_line(cust, src, line, people, leaving=p.id)
                 run.step = "locations"
                 self._add_locations(cust, p.id, [dst.location_id])
                 run.step = "products"
                 self._products_on(dst.location_id, p.id, [AFTER_CALL])
+                run.step = "alert_email"
+                status = (unwrap(self._c.users.get_company_user(cust.company_id, p.id)) or {}).get("status")
+                self._email_off(dst.location_id, p.id, False, status)
                 run.step = "line"
-                current = merge_mappings(p.mappings, src.connector_id, remove=[line])  # type: ignore[arg-type]
-                self._set_mappings(cust, p.id, merge_mappings(current, dst.connector_id, add=[line]))  # type: ignore[arg-type]
-                run.step = "team_lines"
-                self._remove_locations(cust, p.id, [src.location_id])
+                target = merge_mappings([m for m in p.mappings if m.get("connector_id") != src.connector_id],
+                                        dst.connector_id, add=[line])  # type: ignore[arg-type]
+                if not _same_mappings(target, p.mappings):
+                    self._set_mappings(cust, p.id, target)
+                run.step = "team_lines"  # read again: the release above changed the holders' lines
                 self._attach_line(cust, dst, line, self._index(cust), exclude=[p.id])
-                result.teams, result.lines = [dst.location_id], [line]
-            elif p.license == "base_manager":
                 run.step = "leave_team"
-                if src.location_id in p.locs:
-                    self._leave_groups(src.location_id, p.id)
-                if src.connector_id and p.numbers(src.connector_id):
-                    self._set_mappings(cust, p.id, [m for m in p.mappings if m.get("connector_id") != src.connector_id])
-                run.step = "locations"
-                self._add_locations(cust, p.id, [dst.location_id])
                 self._remove_locations(cust, p.id, [src.location_id])
-                detail = unwrap(self._c.users.get_company_user(cust.company_id, p.id)) or {}
-                result.lines = self._manager_setup(cust, p.id, [dst], None, False, False, detail.get("status"), run)
-                result.teams = _uniq([x for x in p.teams if x != src.location_id] + [dst.location_id])
-            else:
-                raise InvalidRequestError(f"User {user_id} is {p.license!r}; only Base Users and Base Managers move")
+                result.teams, result.lines = [dst.location_id], [line]
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
         return result
 
+    def _move_manager(self, cust: Customer, p: _Person, people: Mapping[str, _Person], src: Team, dst: Team,
+                      run: _Run, result: Member) -> None:
+        notes = self._emptied_groups(cust, people, p.id, [src.location_id])
+        # Join the new team first, so the person always reads back as a Base Manager.
+        run.step = "locations"
+        self._add_locations(cust, p.id, [dst.location_id])
+        run.step = "products"
+        self._products_on(dst.location_id, p.id, PRODUCT_KEYS)
+        run.step = "groups"
+        self._join_groups(dst.location_id, p.id, [getattr(dst.groups, f) for f in TEAM_GROUPS])
+        run.step = "alert_email"
+        status = (unwrap(self._c.users.get_company_user(cust.company_id, p.id)) or {}).get("status")
+        self._email_off(dst.location_id, p.id, False, status)
+        run.step = "monitor_all"
+        for t in (src, dst):
+            self._monitor_all_off(t.location_id)
+        run.step = "lines"
+        mappings = [dict(m) for m in p.mappings if m.get("connector_id") != src.connector_id]
+        if dst.connector_id:
+            mappings = merge_mappings(mappings, dst.connector_id, add=self._team_lines(dst, people, exclude=[p.id]))
+        if not _same_mappings(mappings, p.mappings):
+            self._set_mappings(cust, p.id, mappings)
+        run.step = "leave_team"
+        if src.location_id in p.locs:
+            self._leave_groups(src.location_id, p.id)
+        self._remove_locations(cust, p.id, [src.location_id])
+        result.teams = _uniq([x for x in p.teams if x != src.location_id] + [dst.location_id])
+        result.lines = numbers_for(mappings)
+        result.notes.extend(notes)
+
     def change_line(self, customer: CustomerRef, user_id: str, old: str, new: str) -> Member:
-        """Release ``old`` everywhere it is listed for this person (their mapping, the team's holders,
-        First Alert and Insights Hub) and map ``new`` in its place."""
+        """Change a person's own line from ``old`` to ``new``.
+
+        A Base User: their mapping, and the team's First Alert and Insights Hub lists and holders, where
+        ``old`` is released only when no other Base User of the team still holds it. A Base Manager:
+        their own line at Management only; a team line belongs to the Base User who holds it, so
+        ``old`` must be the manager's own line."""
         self._require_admin()
         old, new = _line(old, "old"), _line(new, "new")
         cust = self._resolve(customer)
         p, people = self._person(cust, user_id)
-        by_conn = {t.connector_id: t for t in self._locations(cust) if t.connector_id}
         result = self._member(p)
+        mgmt = cust.management
+        if p.license == "integration":
+            raise InvalidRequestError("An integration user holds every line; it has no line of its own")
+        if p.license == "base_manager":
+            mine = p.numbers(mgmt.connector_id) if mgmt and mgmt.connector_id else []
+            if old not in mine and new not in mine:
+                raise InvalidRequestError(f"{old} is not this manager's own line; a team line changes with "
+                                          "the Base User who holds it")
+            run = self._run(result)
+            try:
+                run.step = "line"
+                if old in mine:
+                    self._map(cust, p.id, mgmt.connector_id, _uniq([new if n == old else n for n in mine]),  # type: ignore[union-attr,arg-type]
+                              current=p.mappings)
+                    result.lines = [new if n == old else n for n in result.lines]
+            except (IntelligenceCloudError, httpx.HTTPError) as exc:
+                self._stop(run, exc)
+            return result
+        team = next((t for t in cust.teams if t.connector_id and t.location_id in p.teams
+                     and (old in p.numbers(t.connector_id) or new in p.numbers(t.connector_id))), None)
+        if team is None:
+            raise InvalidRequestError(f"{old} is not one of this person's lines")
+        cid = team.connector_id
+        shared = old in self._owners(team, people, exclude=[p.id]).values()
         run = self._run(result)
         try:
-            current = [dict(m) for m in p.mappings]
-            touched = [cid for cid in by_conn if old in numbers_for(current, cid)]
+            run.step = "monitor_all"
+            self._monitor_all_off(team.location_id)
             run.step = "line"
-            if touched:
-                mappings = current
-                for cid in touched:
-                    nums = numbers_for(current, cid)
-                    target = _uniq([new if n == old else n for n in nums])
-                    mappings = merge_mappings([m for m in mappings if m.get("connector_id") != cid], cid, add=target)
-                self._set_mappings(cust, p.id, mappings)
-                result.lines = numbers_for(mappings)
+            nums = p.numbers(cid)
+            if old in nums:
+                self._map(cust, p.id, cid, _uniq([new if n == old else n for n in nums]), current=p.mappings)  # type: ignore[arg-type]
+                result.lines = _uniq([new if n == old else n for n in result.lines])
+
+            def swap(have: List[str]) -> List[str]:
+                out = list(have) if shared else [n for n in have if n != old]
+                return out if new in out else out + [new]
             run.step = "team_lines"
-            teams = [by_conn[cid] for cid in touched if by_conn[cid].kind == "team"]
-            if not touched and p.license == "base_user":
-                teams = [t for t in cust.teams if t.location_id in p.teams and new in p.numbers(t.connector_id)]
-            for t in teams:
-                cid = t.connector_id
-                for h in self._holders(t, people, exclude=[p.id]):
-                    have = h.numbers(cid)
-                    target = _uniq([new if n == old else n for n in have])
-                    if p.license == "base_user" and new not in target:
-                        target.append(new)
-                    if target != have:
-                        self._map(cust, h.id, cid, target, current=h.mappings)  # type: ignore[arg-type]
-                for getter, setter in ((self._fa_numbers, self._c.first_alert.set_monitored_numbers),
-                                       (self._ih_numbers, self._c.insights_hub.set_numbers)):
-                    have = getter(t)
-                    target = _uniq([new if n == old else n for n in have])
-                    if p.license == "base_user" and new not in target:
-                        target.append(new)
-                    if target != have:
-                        setter(t.location_id, cid, target)
+            for h in self._holders(team, people, exclude=[p.id]):
+                have = h.numbers(cid)
+                if swap(have) != have:
+                    self._map(cust, h.id, cid, swap(have), current=h.mappings)  # type: ignore[arg-type]
+            for getter, setter in ((self._fa_numbers, self._c.first_alert.set_monitored_numbers),
+                                   (self._ih_numbers, self._c.insights_hub.set_numbers)):
+                have = getter(team)
+                if swap(have) != have:
+                    setter(team.location_id, cid, swap(have))
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
         return result
@@ -1544,14 +1745,16 @@ class Accounts(Namespace):
     def remove_user(self, customer: CustomerRef, user_id: str, *, keep_lines: bool = False) -> Dict[str, Any]:
         """Take the person out of every group, release a Base User's line (unless ``keep_lines``, and only
         when no other Base User of the team holds it), clear their lines, then deactivate them. Removing
-        a Base Manager or an integration user never takes a line off anyone else."""
+        a Base Manager or an integration user never takes a line off anyone else. ``notes`` names any
+        team whose alert groups are left with no Base Manager (its alerts are not changed)."""
         self._require_admin()
         cust = self._resolve(customer)
         p, people = self._person(cust, user_id, include_inactive=True)
         if not p.active:
             p.mappings = unwrap(self._c.users.get_user_number_mappings(cust.company_id, p.id)) or []
             self._classify(cust, p)
-        out: Dict[str, Any] = {"user_id": user_id, "license": p.license, "released_lines": [], "deactivated": False}
+        out: Dict[str, Any] = {"user_id": user_id, "license": p.license, "released_lines": [], "deactivated": False,
+                               "notes": self._emptied_groups(cust, people, p.id, p.teams) if p.active else []}
         run = self._run(out)
         try:
             run.step = "groups"
@@ -1613,7 +1816,11 @@ class Accounts(Namespace):
         their teams' lines on each team's connector; nothing else is listed. ``dry_run=True`` returns the
         changes without making them.
 
-        Returns ``{"teams": {location_id: {"lines", "first_alert", "insights_hub", "holders"}}, "applied"}``."""
+        Anyone with After Call on and exactly one line on a team's connector owns that line, also when
+        they read back as "other" (listed under ``"other"``): their line is never released.
+
+        Returns ``{"teams": {location_id: {"team", "lines", "other", "first_alert", "insights_hub",
+        "holders"}}, "applied"}``."""
         self._require_admin()
         cust = self._resolve(customer)
         people = self._index(cust)
@@ -1622,10 +1829,13 @@ class Accounts(Namespace):
         for t in cust.teams:
             if not t.connector_id:
                 continue
-            lines = self._team_lines(t, people)
+            owners = self._owners(t, people)
+            lines = _uniq(owners.values())
             fa, ih = self._fa_numbers(t), self._ih_numbers(t)
             d: Dict[str, Any] = {
                 "team": t.name, "lines": lines,
+                # people who own a line here but read back as "other" (their line is kept; correct them)
+                "other": [uid for uid in owners if people[uid].license == "other"],
                 "first_alert": {"add": [n for n in lines if n not in fa], "remove": [n for n in fa if n not in lines]},
                 "insights_hub": {"add": [n for n in lines if n not in ih], "remove": [n for n in ih if n not in lines]},
                 "holders": {},
@@ -1643,6 +1853,7 @@ class Accounts(Namespace):
         try:
             for t, lines, d in plans:
                 run.step = f"sync:{t.name}"
+                self._monitor_all_off(t.location_id)
                 for uid in d["holders"]:
                     self._map(cust, uid, t.connector_id, lines, current=people[uid].mappings)  # type: ignore[arg-type]
                 if d["first_alert"]["add"] or d["first_alert"]["remove"]:
@@ -1710,6 +1921,13 @@ class Accounts(Namespace):
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
         return out
+
+
+def _raise_connector_failure(failures: Sequence[BaseException], result: Any) -> None:
+    """Everything else is built; a connector that did not become active stops the helper here. Run it
+    again (with a corrected key if the cause is an error) once the phone system is reachable."""
+    if failures:
+        raise AccountError("connectors", result, failures[0]) from failures[0]
 
 
 def _same_mappings(a: Sequence[Mapping[str, Any]], b: Sequence[Mapping[str, Any]]) -> bool:

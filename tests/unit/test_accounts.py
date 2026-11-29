@@ -266,10 +266,21 @@ def test_unknown_connector_type_is_refused_before_any_write(api, client):
     assert "K-SECRET" not in str(e.value) and api.writes() == []
 
 
+def create_with_connector_stop(c, s):
+    """create_customer builds everything, then stops at "connectors" when a connector is not active."""
+    with pytest.raises(ic.AccountError) as e:
+        c.accounts.create_customer(s)
+    assert e.value.step == "connectors" and isinstance(e.value.result, ic.Customer)
+    return e.value
+
+
 def test_connector_error_is_recorded_and_a_fixed_key_repairs_it(api):
     api.connector_outcome = "error"
     c = api.client()
-    first = c.accounts.create_customer(spec(sso_domain=None))
+    err = create_with_connector_stop(c, spec(sso_domain=None))
+    assert isinstance(err.cause, ic.ConnectorError) and err.cause.state_reason == "invalid_permissions"
+    assert "KEY-123" not in str(err)
+    first = err.result
     assert first.teams[0].connector_status == "error"
     assert first.teams[0].connector_state_reason == "invalid_permissions"
     assert first.teams[0].rules.low_sentiment  # the rest is still built
@@ -413,7 +424,7 @@ def test_activate_alerts_needs_a_manager_in_each_group(api, client, customer):
 def test_mapping_failure_raises_account_error_and_rerun_continues(api):
     api.connector_outcome = "error"
     c = api.client()
-    cust = c.accounts.create_customer(spec(sso_domain=None))
+    cust = create_with_connector_stop(c, spec(sso_domain=None)).result
     with pytest.raises(ic.AccountError) as e:
         c.accounts.add_base_user(cust, person(1), team=cust.teams[0], line="2101")
     err = e.value

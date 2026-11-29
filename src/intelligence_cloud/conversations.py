@@ -10,9 +10,12 @@ helper that walks every call: for a bounded daily job use ``client.intelligence.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
+
+from urllib.parse import quote
 
 from ._base import Namespace, Page, unwrap
 from ._spec import is_uuid
@@ -36,6 +39,25 @@ def mask_number(number: Optional[str]) -> Optional[str]:
     if len(digits) <= 4:
         return number
     return "***" + digits[-4:]
+
+
+def _local_midnight(day: date) -> datetime:
+    """00:00 on ``day`` in this machine's time zone, with that date's own offset (daylight saving)."""
+    return datetime.combine(day, time()).astimezone()
+
+
+_NUMBER_RUN = re.compile(r"\+?\d[\d\s().-]*\d")
+
+
+def mask_name(name: Optional[str]) -> Optional[str]:
+    """A name with any phone number in it (five or more digits) shown as ``***`` and its last four."""
+    if not name:
+        return name
+
+    def sub(m: "re.Match[str]") -> str:
+        digits = "".join(ch for ch in m.group(0) if ch.isdigit())
+        return "***" + digits[-4:] if len(digits) >= 5 else m.group(0)
+    return _NUMBER_RUN.sub(sub, name)
 
 
 def _parse_time(value: Any) -> Optional[datetime]:
@@ -107,6 +129,7 @@ class CallBrief:
     topics: List[str] = field(default_factory=list)
     alerts: List[str] = field(default_factory=list)  # names of the alerts the call raised (brief() only)
     location_id: Optional[str] = None
+    link: Optional[str] = None  # the call's page in the app (an id-only address)
 
     def __repr__(self) -> str:
         return f"CallBrief(id={self.id!r}, when={self.when.isoformat() if self.when else None!r})"
@@ -132,6 +155,7 @@ class AlertBrief:
     topics: List[str] = field(default_factory=list)
     holder: Optional[str] = None  # who holds the alert; the API does not publish it yet
     call: Optional[CallBrief] = None  # set by alert()
+    link: Optional[str] = None  # the alert's page in the app (an id-only address)
 
     def __repr__(self) -> str:
         return f"AlertBrief(id={self.id!r}, when={self.when.isoformat() if self.when else None!r})"
@@ -165,7 +189,7 @@ class Reference:
 
     kind: str  # "call" or "alert"
     id: str
-    link: Optional[str] = None  # the app link; the API does not publish app links yet
+    link: Optional[str] = None  # the page in the app: <app_url>/after-call-copilot/calls/<id> or .../first-alert-copilot/alerts/<id>
 
 
 class Conversations(Namespace):
@@ -186,6 +210,15 @@ class Conversations(Namespace):
 
     def _mask(self, number: Optional[str]) -> Optional[str]:
         return mask_number(number) if self._c.mask_numbers else number
+
+    def _mask_name(self, name: Optional[str]) -> Optional[str]:
+        return mask_name(name) if self._c.mask_numbers else name
+
+    def _link(self, kind: str, item_id: str) -> Optional[str]:
+        if not item_id:
+            return None
+        page = "after-call-copilot/calls" if kind == "call" else "first-alert-copilot/alerts"
+        return f"{self._c.app_url}/{page}/{quote(item_id, safe='')}"
 
     @staticmethod
     def _limit(limit: int, top: int) -> int:
@@ -214,23 +247,24 @@ class Conversations(Namespace):
         """(start, end). Default: today (local time), or the last ``default_days`` days. At most 31 days."""
         if day is not None and (since is not None or until is not None):
             raise InvalidRequestError("Pass day, or since/until, not both")
-        local = datetime.now().astimezone().tzinfo
         if day is not None:
             if isinstance(day, datetime):
                 d = self._when(day, "day")
                 start = d.replace(hour=0, minute=0, second=0, microsecond=0)
             elif isinstance(day, date):
-                start = datetime.combine(day, time(), tzinfo=local)
+                start = _local_midnight(day)
             else:
                 raise InvalidRequestError("day: a date")
-            return start, start + timedelta(days=1) - timedelta(seconds=1)
-        end = self._when(until, "until") if until is not None else datetime.now(timezone.utc).astimezone(local)
+            if isinstance(day, datetime):
+                return start, start + timedelta(days=1) - timedelta(seconds=1)
+            return start, _local_midnight(day + timedelta(days=1)) - timedelta(seconds=1)
+        end = self._when(until, "until") if until is not None else datetime.now().astimezone()
         if since is not None:
             start = self._when(since, "since")
         elif default_days:
             start = end - timedelta(days=default_days)
         else:
-            start = datetime.combine(end.astimezone(local).date(), time(), tzinfo=local)
+            start = _local_midnight(end.astimezone().date())
         if end <= start:
             raise InvalidRequestError("until must be after since")
         if end - start > timedelta(days=MAX_WINDOW_DAYS):
@@ -270,15 +304,16 @@ class Conversations(Namespace):
             direction=row.get("call_type"),
             status=row.get("status"),
             duration_seconds=row.get("duration"),
-            caller_name=row.get("caller_name"),
+            caller_name=self._mask_name(row.get("caller_name")),
             caller_number=self._mask(row.get("caller_number")),
-            callee_name=row.get("callee_name"),
+            callee_name=self._mask_name(row.get("callee_name")),
             callee_number=self._mask(row.get("callee_number")),
             summary=row.get("summary"),
             task_count=row.get("task_count"),
             sentiment=row.get("sentiment") or row.get("sentiment_label"),
             sentiment_score=row.get("sentiment_score"),
             location_id=row.get("location_id"),
+            link=self._link("call", row.get("id") or ""),
         )
 
     def _alert_from_row(self, row: Mapping[str, Any]) -> AlertBrief:
@@ -287,14 +322,15 @@ class Conversations(Namespace):
             call_id=row.get("call_id"),
             when=_parse_time(row.get("call_date")),
             alerts=list(row.get("keywords") or []),
-            caller_name=row.get("caller_name"),
+            caller_name=self._mask_name(row.get("caller_name")),
             caller_number=self._mask(row.get("caller_number")),
-            callee_name=row.get("callee_name"),
+            callee_name=self._mask_name(row.get("callee_name")),
             callee_number=self._mask(row.get("callee_number")),
             summary=row.get("summary"),
             sentiment=row.get("sentiment") or row.get("sentiment_label"),
             sentiment_score=row.get("sentiment_score"),
             topics=list(row.get("topics") or []),
+            link=self._link("alert", row.get("id") or ""),
         )
 
     @staticmethod
@@ -471,18 +507,20 @@ class Conversations(Namespace):
 
     # ------------------------------------------------------------------ passing on
 
-    @staticmethod
-    def reference(call_or_alert: Union[CallBrief, AlertBrief, FirstAlertEvent, str]) -> Reference:
-        """The id only, for passing to another system in place of content. A string is taken as a call id."""
+    def reference(self, call_or_alert: Union[CallBrief, AlertBrief, FirstAlertEvent, str]) -> Reference:
+        """The id and its page in the app, for passing to another system in place of content. A string is
+        taken as a call id. The link uses the client's ``app_url`` (default https://app.intelligence.cloud)."""
         if isinstance(call_or_alert, CallBrief):
-            return Reference(kind="call", id=call_or_alert.id)
-        if isinstance(call_or_alert, AlertBrief):
-            return Reference(kind="alert", id=call_or_alert.id)
-        if isinstance(call_or_alert, FirstAlertEvent):
-            return Reference(kind="alert", id=call_or_alert.alert_id)
-        if isinstance(call_or_alert, str) and call_or_alert.strip():
-            return Reference(kind="call", id=call_or_alert.strip())
-        raise InvalidRequestError("reference: a CallBrief, an AlertBrief, a FirstAlertEvent or a call id")
+            kind, item = "call", call_or_alert.id
+        elif isinstance(call_or_alert, AlertBrief):
+            kind, item = "alert", call_or_alert.id
+        elif isinstance(call_or_alert, FirstAlertEvent):
+            kind, item = "alert", call_or_alert.alert_id
+        elif isinstance(call_or_alert, str) and call_or_alert.strip():
+            kind, item = "call", call_or_alert.strip()
+        else:
+            raise InvalidRequestError("reference: a CallBrief, an AlertBrief, a FirstAlertEvent or a call id")
+        return Reference(kind=kind, id=item, link=self._link(kind, item))
 
     @staticmethod
     def parse_first_alert_event(payload: Any) -> FirstAlertEvent:

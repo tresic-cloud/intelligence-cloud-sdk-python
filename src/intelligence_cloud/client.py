@@ -32,6 +32,7 @@ from .errors import (
 )
 
 DEFAULT_BASE_URL = "https://app.intelligence.cloud/api/v1"
+DEFAULT_APP_URL = "https://app.intelligence.cloud"  # the app's own address; providers often use their own
 
 # Test endpoints whose error text is never surfaced (only success and the HTTP status).
 SANITIZED_ERRORS = {"testConnector", "testFirstAlertWebhook", "testAfterCallWebhook"}
@@ -54,13 +55,22 @@ def check_base_url(base_url: str) -> str:
     raise InvalidRequestError("base_url must be an https:// URL (http:// only for localhost)")
 
 
+def check_app_url(app_url: str) -> str:
+    """The app address for page links: https only, trailing slash removed."""
+    parts = urlsplit(app_url or "")
+    if parts.scheme != "https" or not parts.hostname:
+        raise InvalidRequestError("app_url must be an https:// URL")
+    return app_url.rstrip("/")
+
+
 class Client:
     """Signs in with an integration user's email and password and calls the API.
 
     One client per credential. Admin (reseller admin) and frontline logins see different data:
     use one client for each. ``client.accounts`` needs an administrator login and
     ``client.conversations`` a user login. ``mask_numbers=False`` shows caller numbers in full in
-    ``client.conversations`` (by default only their last four digits are shown).
+    ``client.conversations`` (by default only their last four digits are shown). ``app_url`` is the
+    app's address for call and alert page links (default https://app.intelligence.cloud).
 
     >>> client = Client(email="integration@example.com", password="...")
     >>> client.intelligence.whoami()["role"]
@@ -81,6 +91,7 @@ class Client:
         login_rate_limit_wait: float = LOGIN_RATE_LIMIT_WAIT,
         keep_unknown_fields: bool = False,
         mask_numbers: bool = True,
+        app_url: str = DEFAULT_APP_URL,
     ):
         self.base_url = check_base_url(base_url).rstrip("/")
         self._email = email
@@ -93,6 +104,8 @@ class Client:
         self.keep_unknown_fields = keep_unknown_fields
         # client.conversations shows caller numbers as their last four digits unless this is False.
         self.mask_numbers = mask_numbers
+        # The app's address for links to call and alert pages (client.conversations.reference).
+        self.app_url = check_app_url(app_url)
         self._writes = 0  # write requests attempted; account helpers use it to tell a clean stop from a partial one
         ua = f"intelligence-cloud-python/{__version__}"
         if user_agent:
