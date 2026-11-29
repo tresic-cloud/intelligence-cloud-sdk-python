@@ -221,7 +221,7 @@ def test_provision_seat_customer(admin, customer):
     assert [g["id"] for g in threat["groups"]] == [customer.manager_alerts_group_id]
     setup = unwrap(admin.insights_hub.get_insights_hub_setup(customer.location_id))
     assert customer.insights_hub_group_id in setup["group_access"]
-    assert unwrap(admin.insights_hub.get_insights_hub_config(customer.location_id))["monitor_all_numbers"] is True
+    assert unwrap(admin.insights_hub.get_insights_hub_config(customer.location_id))["monitor_all_numbers"] is False
     raw_keys(admin, "getConnector", {"locationId": customer.location_id, "connectorId": customer.connector_id})
     raw_keys(admin, "getCompany", {"companyId": customer.company_id})
 

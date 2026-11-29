@@ -272,7 +272,7 @@ class Workflows(Namespace):
         if spec.connector is not None:
             self._ensure_connector(location_id, spec, result)
 
-        # 7. Insights Hub: group access + every call at the location
+        # 7. Insights Hub: group access; only the listed lines are covered ("monitor all numbers" stays off)
         setup = unwrap(c.insights_hub.get_insights_hub_setup(location_id)) or {}
         access = setup.get("group_access") or []
         if result.insights_hub_group_id not in access:
@@ -282,8 +282,8 @@ class Workflows(Namespace):
             else:
                 c.insights_hub.add_groups(location_id, [result.insights_hub_group_id])
         cfg = unwrap(c.insights_hub.get_insights_hub_config(location_id)) or {}
-        if not cfg.get("monitor_all_numbers"):
-            c.insights_hub.update_insights_hub_config(location_id, {"monitor_all_numbers": True})
+        if cfg.get("monitor_all_numbers"):
+            c.insights_hub.update_insights_hub_config(location_id, {"monitor_all_numbers": False})
 
         # 8. SSO domain claim (optional): the customer publishes the TXT record, then verify
         if spec.sso_domain:
