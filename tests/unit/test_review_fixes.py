@@ -358,7 +358,7 @@ def test_sync_lines_never_strips_a_line_whose_owner_reads_as_other():
 def test_connector_timeout_stops_at_the_end_and_a_rerun_completes():
     api = FakeAPI(connector_outcome="connecting")
     c = api.client()
-    slow = ic.ConnectorSpec.netsapiens(CONN.config["api_url"], CONN.config["domain"], "KEY-123", timeout=0)
+    slow = ic.ConnectorSpec.netsapiens(CONN.config["api_url"], CONN.config["domain"], "test-key-123", timeout=0)
     with pytest.raises(ic.AccountError) as e:
         c.accounts.create_customer(spec(connector=slow))
     err = e.value

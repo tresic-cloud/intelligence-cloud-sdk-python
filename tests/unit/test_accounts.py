@@ -17,8 +17,8 @@ TEAM = ic.TeamSpec(name="Riverbend - Main", street="1 River Rd", city="Springfie
                    country="US", zipcode="62701", vertical="service-providers")
 EAST = ic.TeamSpec(name="Riverbend - East", street="9 Lake St", city="Springfield", state="IL",
                    country="US", zipcode="62702", vertical="service-providers")
-CONN = ic.ConnectorSpec.netsapiens("https://pbx.example.com/ns-api/v2", "riverbend.example.com", "KEY-123")
-EAST_CONN = ic.ConnectorSpec.netsapiens("https://pbx.example.com/ns-api/v2", "riverbend-east.example.com", "KEY-456")
+CONN = ic.ConnectorSpec.netsapiens("https://pbx.example.com/ns-api/v2", "riverbend.example.com", "test-key-123")
+EAST_CONN = ic.ConnectorSpec.netsapiens("https://pbx.example.com/ns-api/v2", "riverbend-east.example.com", "test-key-456")
 THREAT = ["example threat one", "example threat two"]
 UPSET = ["example upset one"]
 ALERTS = ic.AlertSettings(customer_threat=ic.AlertSetting(phrases=THREAT),
@@ -239,7 +239,7 @@ def test_connector_spec_hides_secrets():
     cs = ic.ConnectorSpec(type="examplepbx", config={"host": "pbx.example.com", "client_secret": "S3CRET",
                                                      "API_TOKEN": "T0KEN", "password": "PW"})
     text = repr(cs) + str(cs.config) + repr(CONN)
-    for secret in ("S3CRET", "T0KEN", "PW", "KEY-123"):
+    for secret in ("S3CRET", "T0KEN", "PW", "test-key-123"):
         assert secret not in text
     assert "pbx.example.com" in text and cs.config["client_secret"] == "S3CRET"
 
@@ -279,7 +279,7 @@ def test_connector_error_is_recorded_and_a_fixed_key_repairs_it(api):
     c = api.client()
     err = create_with_connector_stop(c, spec(sso_domain=None))
     assert isinstance(err.cause, ic.ConnectorError) and err.cause.state_reason == "invalid_permissions"
-    assert "KEY-123" not in str(err)
+    assert "test-key-123" not in str(err)
     first = err.result
     assert first.teams[0].connector_status == "error"
     assert first.teams[0].connector_state_reason == "invalid_permissions"
