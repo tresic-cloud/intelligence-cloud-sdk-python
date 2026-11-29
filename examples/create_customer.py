@@ -61,7 +61,7 @@ with client_from_env("admin") as admin:
         admin.accounts.add_base_user(customer, user, team=team, line="2101", invite=False)
         admin.accounts.add_base_manager(customer, manager, teams=[team], line="2001", invite=False)
         result = admin.accounts.activate_alerts(customer)
-        print("alerts switched on:", len(result["switched_on"]), "teams skipped:", len(result["skipped"]))
+        print("alerts switched on:", len(result["switched_on"]), "teams with no manager:", len(result["no_manager"]))
         print("invitations sent:", len(admin.accounts.send_invitations(customer)))
     except AccountError as exc:
         # Log the step and the error code, not the content. Run the script again to continue.

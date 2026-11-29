@@ -327,7 +327,7 @@ def test_add_base_user_mapping_success(admin, customer):
     assert FREE_EXT in admin.users.user_numbers(customer.company_id, STATE["manager"], team.connector_id)
     assert FREE_EXT in admin.accounts._fa_numbers(team) and FREE_EXT in admin.accounts._ih_numbers(team)
     out = admin.accounts.activate_alerts(customer)
-    assert out["skipped"] == []
+    assert out["no_manager"] == []
 
 
 def test_license_report(admin, customer):

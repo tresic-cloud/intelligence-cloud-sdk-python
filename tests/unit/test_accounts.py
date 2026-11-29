@@ -405,18 +405,18 @@ def test_add_base_manager(api, client, customer):
     invariants(api)
 
 
-def test_activate_alerts_needs_a_manager_in_each_group(api, client, customer):
+def test_activate_alerts_does_not_need_a_manager(api, client, customer):
     team = customer.teams[0]
-    out = client.accounts.activate_alerts(customer)
-    assert out["switched_on"] == [] and out["skipped"][0]["missing"] == list(ALERT_GROUPS)
+    out = client.accounts.activate_alerts(customer)  # a team with no manager: alerts go on, and it is reported
+    assert len(out["switched_on"]) == 3 and out["no_manager"][0]["missing"] == list(ALERT_GROUPS)
+    assert all(r["enabled"] for r in api.rules.values())
     mgr = client.accounts.add_base_manager(customer, person(2), teams=[team], invite=False)
     api.groups[team.groups.upset_customers]["members"].remove(mgr.user_id)
     out = client.accounts.activate_alerts(customer)
-    assert out["skipped"][0]["missing"] == ["Upset Customers"]
+    assert out["switched_on"] == [] and out["no_manager"][0]["missing"] == ["Upset Customers"]
     api.groups[team.groups.upset_customers]["members"].append(mgr.user_id)
     out = client.accounts.activate_alerts(customer)
-    assert len(out["switched_on"]) == 3 and out["skipped"] == []
-    assert all(r["enabled"] for r in api.rules.values())
+    assert out == {"switched_on": [], "no_manager": []}
     start = len(api.calls)
     assert client.accounts.activate_alerts(customer)["switched_on"] == [] and api.writes(start) == []
 
@@ -612,7 +612,7 @@ def test_acceptance_scenario(api, client):
     assert out["released_lines"] == ["3109"] and "3109" not in api.numbers(dee.user_id)
     # activate
     act = acc.activate_alerts(cust)
-    assert len(act["switched_on"]) == 6 and act["skipped"] == []
+    assert len(act["switched_on"]) == 6 and act["no_manager"] == []
     assert all(r["enabled"] for r in api.rules.values())
     # report
     rep = acc.license_report(cust)

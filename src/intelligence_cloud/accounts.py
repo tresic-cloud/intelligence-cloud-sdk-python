@@ -967,13 +967,13 @@ class Accounts(Namespace):
         return targets
 
     def activate_alerts(self, customer: CustomerRef, *, team: Optional[TeamRef] = None) -> Dict[str, Any]:
-        """Switch the rules on for teams that have at least one Base Manager in each alert group.
-        Teams that do not are skipped and reported.
+        """Switch the rules on for every team. A team does not need a manager: its alerts then show in the
+        app only, and the team is listed under ``no_manager`` with the alert groups that have none.
 
-        Returns ``{"switched_on": [rule ids], "skipped": [{"location_id", "team", "missing"}]}``."""
+        Returns ``{"switched_on": [rule ids], "no_manager": [{"location_id", "team", "missing"}]}``."""
         self._require_admin()
         cust = self._resolve(customer)
-        out: Dict[str, Any] = {"switched_on": [], "skipped": []}
+        out: Dict[str, Any] = {"switched_on": [], "no_manager": []}
         people = self._index(cust)
         managers = {p.id for p in people.values() if p.license == "base_manager"}
         run = self._run(out)
@@ -990,8 +990,7 @@ class Accounts(Namespace):
                     if not members & managers:
                         missing.append(TEAM_GROUPS[f])
                 if missing:
-                    out["skipped"].append({"location_id": t.location_id, "team": t.name, "missing": missing})
-                    continue
+                    out["no_manager"].append({"location_id": t.location_id, "team": t.name, "missing": missing})
                 for key in RULES:
                     rid = getattr(t.rules, key)
                     if not rid:
