@@ -184,19 +184,22 @@ def test_parse_first_alert_event_shapes():
     flat = {"alert_id": ALERT.upper(), "rule_name": "Customer Threat", "location_id": LOC, "call_id": CALL,
             "timestamp": "2026-11-02T16:46:12Z"}
     ev = ic.parse_first_alert_event(json.dumps(flat))
-    assert (ev.alert_id, ev.rule, ev.location_id, ev.call_id) == (ALERT, "Customer Threat", LOC, CALL)
+    assert (ev.alert_id, ev.rule, ev.location_id, ev.call_id) == (ALERT.upper(), "Customer Threat", LOC, CALL)
     assert ev.timestamp == datetime(2026, 11, 2, 16, 46, 12, tzinfo=timezone.utc)
-    assert repr(ev) == f"FirstAlertEvent(alert_id='{ALERT}', timestamp='2026-11-02T16:46:12+00:00')"
+    assert repr(ev) == f"FirstAlertEvent(alert_id='{ALERT.upper()}', timestamp='2026-11-02T16:46:12+00:00')"
+    assert ev.raw == flat  # the whole payload, as received
     nested = {"alert": {"id": ALERT}, "rule": {"name": "Upset Customer"}, "location": {"id": LOC},
               "call": {"id": CALL, "caller_number": "+15555550142"}, "fired_at": "2026-11-02T16:46:12Z"}
     ev2 = ic.Client(email="x@example.com", password="pw").conversations.parse_first_alert_event(json.dumps(nested).encode())
     assert (ev2.alert_id, ev2.rule, ev2.call_id) == (ALERT, "Upset Customer", CALL)
     assert "5555550142" not in repr(ev2)
     assert ic.parse_first_alert_event({"id": ALERT}).rule is None
+    # the payload is not final: any non-empty string id is accepted
+    assert ic.parse_first_alert_event(b'{"alert_id": "fa-12345"}').alert_id == "fa-12345"
 
 
 def test_parse_first_alert_event_refuses_bad_bodies():
-    for bad in (b"not json", b"[1]", b'{"alert_id": "not-a-uuid"}', b"{}"):
+    for bad in (b"not json", b"[1]", b'{"alert_id": ""}', b'{"alert_id": 5}', b"{}"):
         with pytest.raises(ic.WebhookPayloadError):
             ic.parse_first_alert_event(bad)
     with pytest.raises(ic.PayloadTooLargeError):

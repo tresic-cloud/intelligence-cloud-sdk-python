@@ -67,6 +67,7 @@ from .receiver import (
     UnknownEvent,
     parse_after_call_event,
     parse_first_alert_event,
+    upsert_key,
 )
 
 __all__ = [
@@ -77,7 +78,7 @@ __all__ = [
     "FrontlineRequiredError", "ConnectorError", "ConnectorTimeoutError", "ExtensionMappingError",
     "AccountError", "WrongLoginError", "WebhookPayloadError", "PayloadTooLargeError", "WebhookTestResult", "RecordingLink",
     "AfterCallEvent", "AfterCallCall", "AfterCallSummary", "AfterCallLocation", "UnknownEvent",
-    "parse_after_call_event", "MAX_EVENT_BYTES", "FirstAlertEvent", "parse_first_alert_event",
+    "parse_after_call_event", "MAX_EVENT_BYTES", "FirstAlertEvent", "parse_first_alert_event", "upsert_key",
     "Deduplicator", "DedupStore", "MemoryDedupStore",
     "CustomerSpec", "TeamSpec", "ConnectorSpec", "PersonSpec", "AlertSetting", "AlertSettings",
     "Customer", "Team", "TeamGroups", "TeamRules", "Member",

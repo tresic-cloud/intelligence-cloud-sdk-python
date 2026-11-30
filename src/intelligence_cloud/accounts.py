@@ -451,12 +451,10 @@ class Accounts(Namespace):
         raise InvalidRequestError(f"Unknown vertical {vertical!r}: use an id or key from list_verticals()")
 
     def _check_connector(self, cs: Optional[ConnectorSpec], required: bool = False) -> None:
+        """The local checks, then the type against the API's list (one request, cached)."""
+        _check_connector_local(cs, required)
         if cs is None:
-            if required:
-                raise InvalidRequestError("A connector is required: pass a ConnectorSpec")
             return
-        if not isinstance(cs, ConnectorSpec):
-            raise InvalidRequestError("connector must be a ConnectorSpec")
         if self._connector_types is None:
             rows = unwrap(self._c.connectors.list_connector_types()) or []
             self._connector_types = [r.get("key") for r in rows if isinstance(r, dict) and r.get("key")]
@@ -469,6 +467,7 @@ class Accounts(Namespace):
         """Read the customer's layout back: Management, teams, groups, rules, connectors and what is
         pending. A layout this SDK does not recognise (for example one built with 0.1.x) is returned with
         what is missing listed in ``pending``."""
+        _check_customer_ref(company_id)
         self._require_admin()
         c = self._c
         company = unwrap(c.companies.get_company(company_id)) or {}
@@ -547,13 +546,20 @@ class Accounts(Namespace):
         numbers" off. Alerts without phrases are listed in ``Customer.pending`` and follow with
         ``set_alerts``. Store ``company_id`` and pass it on later runs: a company is never adopted by
         its name alone."""
-        me = self._require_admin()
         c = self._c
         if not isinstance(spec, CustomerSpec):
             raise InvalidRequestError("spec must be a CustomerSpec")
-        if not spec.admin or not (spec.admin.phone_number or "").strip():
+        if not (spec.company_name or "").strip():
+            raise InvalidRequestError("company_name is required")
+        _check_person(spec.admin)
+        if not (spec.admin.phone_number or "").strip():
             raise InvalidRequestError("admin.phone_number is required for the primary contact")
+        _check_team_spec(spec.team)
         _check_alerts(spec.alerts)
+        _check_connector_local(spec.connector)
+        if spec.team.name == spec.company_name + MANAGEMENT_SUFFIX:
+            raise InvalidRequestError(f"{spec.team.name!r} is the Management location; name the team differently")
+        me = self._require_admin()
         self._check_connector(spec.connector)
         reseller_id = spec.reseller_id or me.get("reseller_id")
         if not reseller_id:
@@ -854,11 +860,12 @@ class Accounts(Namespace):
         """Add a further team: its location, connector (required; give the key in full each time),
         groups, rules (copying the phrases and levels of the first team's rules, except where
         ``alerts`` sets them) and Insights Hub setup. The rules are created switched off."""
-        self._require_admin()
-        if not isinstance(team, TeamSpec):
-            raise InvalidRequestError("team must be a TeamSpec")
-        self._check_connector(connector, required=True)
+        _check_customer_ref(customer)
+        _check_team_spec(team)
+        _check_connector_local(connector, required=True)
         _check_alerts(alerts)
+        self._require_admin()
+        self._check_connector(connector, required=True)
         cust = self._resolve(customer)
         if cust.management is not None and team.name == cust.management.name:
             raise InvalidRequestError("That name is the Management location; name the team differently")
@@ -906,10 +913,12 @@ class Accounts(Namespace):
         Anything left as None is kept. Existing rules keep their on or off state; a rule created here
         (one that was pending its phrases) starts switched off: ``activate_alerts`` switches it on.
         Returns the ids of the rules created or changed."""
-        self._require_admin()
-        _check_alerts(alerts)
+        _check_customer_ref(customer)
+        _check_team_ref(team, required=False)
         if alerts is None:
             raise InvalidRequestError("alerts is required")
+        _check_alerts(alerts)
+        self._require_admin()
         cust = self._resolve(customer)
         teams = self._teams(cust, team)
         settings = self._settings_from(alerts)
@@ -929,6 +938,9 @@ class Accounts(Namespace):
         """Attach a phone system to a customer created without one: the named team, or the first team
         and Management. Refuses (InvalidRequestError, before any write) where an active connector
         exists. Returns the teams it attached."""
+        _check_customer_ref(customer)
+        _check_team_ref(team, required=False)
+        _check_connector_local(connector, required=True)
         self._require_admin()
         self._check_connector(connector, required=True)
         cust = self._resolve(customer)
@@ -971,6 +983,8 @@ class Accounts(Namespace):
         app only, and the team is listed under ``no_manager`` with the alert groups that have none.
 
         Returns ``{"switched_on": [rule ids], "no_manager": [{"location_id", "team", "missing"}]}``."""
+        _check_customer_ref(customer)
+        _check_team_ref(team, required=False)
         self._require_admin()
         cust = self._resolve(customer)
         out: Dict[str, Any] = {"switched_on": [], "no_manager": []}
@@ -1154,9 +1168,11 @@ class Accounts(Namespace):
         on and their own line mapped; a Base Manager has all three products, is on Management and is in
         the alert groups of at least one team; an integration user is tagged as one; anyone else is
         "other", listed so it can be corrected."""
-        self._require_admin()
+        _check_customer_ref(customer)
+        _check_team_ref(team, required=False)
         if license is not None and license not in LICENSES:
             raise InvalidRequestError(f"license: one of {list(LICENSES)}")
+        self._require_admin()
         cust = self._resolve(customer)
         lid = self._team(cust, team).location_id if team is not None else None
         out = []
@@ -1170,6 +1186,8 @@ class Accounts(Namespace):
 
     def license_report(self, customer: CustomerRef) -> Dict[str, Any]:
         """People by license and the number of teams (Management not counted)."""
+        _check_customer_ref(customer)
+        self._require_admin()
         cust = self._resolve(customer)
         members = self.list_members(cust)
         by: Dict[str, List[Member]] = {k: [] for k in LICENSES}
@@ -1364,10 +1382,13 @@ class Accounts(Namespace):
         team's connector and added to the team's First Alert and Insights Hub lines and to every Base
         Manager and integration user of the team, then the invitation (if ``invite``). If the line
         cannot be mapped, AccountError (cause ExtensionMappingError) is raised and no invitation is sent."""
+        _check_customer_ref(customer)
+        _check_person(person)
+        _check_team_ref(team)
+        line = _line(line)
         self._require_admin()
         cust = self._resolve(customer)
         t = self._team(cust, team)
-        line = _line(line)
         self._need_connector(t)
         self._check_existing(cust, person.email, "base_user")
         result = Member(user_id="", email=person.email, license="base_user", teams=[t.location_id], lines=[line])
@@ -1398,14 +1419,18 @@ class Accounts(Namespace):
         Management (if ``line``); every Base User line of each team; the three alert groups, Insights
         Hub Access and Insights Hub Weekly Reports of each team (and the company-wide weekly reports
         group with ``company_reports=True``); alert email off. The invitation is sent last."""
-        self._require_admin()
-        cust = self._resolve(customer)
+        _check_customer_ref(customer)
+        _check_person(person)
         if isinstance(teams, (str, Team)) or not teams:
             raise InvalidRequestError("teams: a list of one or more teams")
+        for x in teams:
+            _check_team_ref(x)
+        own = _line(line) if line is not None else None
+        self._require_admin()
+        cust = self._resolve(customer)
         ts = _dedupe_teams([self._team(cust, x) for x in teams])
         if cust.management is None:
             raise InvalidRequestError("This customer has no Management location: run create_customer again")
-        own = _line(line) if line is not None else None
         if own:
             self._need_connector(cust.management)
         self._check_existing(cust, person.email, "base_manager")
@@ -1430,9 +1455,11 @@ class Accounts(Namespace):
         tagged ``department: "integration"``, all three products, the alert groups and Insights Hub
         Access, alert email off, every team's lines. Later Base Users' lines are added to it. The
         company needs MFA off (``CustomerSpec.mfa_off``) for it to sign in."""
-        self._require_admin()
+        _check_customer_ref(customer)
+        _check_person(person)
         if person.auth_method != "password":
             raise InvalidRequestError("An integration user signs in with a password: set auth_method='password'")
+        self._require_admin()
         cust = self._resolve(customer)
         if not cust.teams:
             raise InvalidRequestError("This customer has no team")
@@ -1485,9 +1512,18 @@ class Accounts(Namespace):
         Safe to run again, also after an AccountError: a person part-way through the change is
         recognised and the change continues. Until it completes, ``result.lines`` and ``result.teams``
         hold what the person had before."""
-        self._require_admin()
+        _check_customer_ref(customer)
+        _check_user_id(user_id)
         if to not in ("base_user", "base_manager"):
             raise InvalidRequestError('to: "base_user" or "base_manager"')
+        if teams is not None:
+            if isinstance(teams, (str, Team)) or not teams:
+                raise InvalidRequestError("teams: a list of one or more teams")
+            for x in teams:
+                _check_team_ref(x)
+        if line is not None:
+            _line(line)
+        self._require_admin()
         cust = self._resolve(customer)
         if cust.management is None:
             raise InvalidRequestError("This customer has no Management location: run create_customer again")
@@ -1598,6 +1634,12 @@ class Accounts(Namespace):
         """Move a Base User (membership and line) to another team, or swap one of a Base Manager's teams
         for another. Calls captured before the move stay with the old team (``Member.notes`` says so).
         Safe to run again, also after an AccountError: the move continues."""
+        _check_customer_ref(customer)
+        _check_user_id(user_id)
+        _check_team_ref(from_team)
+        _check_team_ref(to_team)
+        if isinstance(from_team, str) and from_team == to_team:
+            raise InvalidRequestError("from_team and to_team are the same team")
         self._require_admin()
         cust = self._resolve(customer)
         src, dst = self._team(cust, from_team), self._team(cust, to_team)
@@ -1685,8 +1727,12 @@ class Accounts(Namespace):
         ``old`` is released only when no other Base User of the team still holds it. A Base Manager:
         their own line at Management only; a team line belongs to the Base User who holds it, so
         ``old`` must be the manager's own line."""
-        self._require_admin()
+        _check_customer_ref(customer)
+        _check_user_id(user_id)
         old, new = _line(old, "old"), _line(new, "new")
+        if old == new:
+            raise InvalidRequestError("old and new are the same line")
+        self._require_admin()
         cust = self._resolve(customer)
         p, people = self._person(cust, user_id)
         result = self._member(p)
@@ -1746,6 +1792,8 @@ class Accounts(Namespace):
         when no other Base User of the team holds it), clear their lines, then deactivate them. Removing
         a Base Manager or an integration user never takes a line off anyone else. ``notes`` names any
         team whose alert groups are left with no Base Manager (its alerts are not changed)."""
+        _check_customer_ref(customer)
+        _check_user_id(user_id)
         self._require_admin()
         cust = self._resolve(customer)
         p, people = self._person(cust, user_id, include_inactive=True)
@@ -1785,6 +1833,12 @@ class Accounts(Namespace):
         """Email invitations to people who have not signed in. Without ``user_ids``: everyone who was
         never sent one, or whose invitation has expired. With ``user_ids``: re-send to those of them who
         have not signed in. Returns the ids invited."""
+        _check_customer_ref(customer)
+        if user_ids is not None:
+            if isinstance(user_ids, str):
+                raise InvalidRequestError("user_ids: a list of user ids")
+            for u in user_ids:
+                _check_user_id(u)
         self._require_admin()
         cust = self._resolve(customer)
         now = datetime.now(timezone.utc)
@@ -1820,6 +1874,7 @@ class Accounts(Namespace):
 
         Returns ``{"teams": {location_id: {"team", "lines", "other", "first_alert", "insights_hub",
         "holders"}}, "applied"}``."""
+        _check_customer_ref(customer)
         self._require_admin()
         cust = self._resolve(customer)
         people = self._index(cust)
@@ -1871,6 +1926,7 @@ class Accounts(Namespace):
         pause each After Call webhook (its address is kept; it can't be deleted), clear each First Alert
         webhook, stop each connector (ends the phone-system subscription), deactivate the integration
         users, then deactivate the company. Ask your Tresic contact about retention of the customer's data."""
+        _check_customer_ref(customer)
         self._require_admin()
         cust = self._resolve(customer)
         c = self._c
@@ -1938,6 +1994,55 @@ def _same_mappings(a: Sequence[Mapping[str, Any]], b: Sequence[Mapping[str, Any]
                 out.setdefault(m.get("connector_id") or "", []).extend(nums)
         return out
     return norm(a) == norm(b)
+
+
+def _check_connector_local(cs: Optional[ConnectorSpec], required: bool = False) -> None:
+    if cs is None:
+        if required:
+            raise InvalidRequestError("A connector is required: pass a ConnectorSpec")
+        return
+    if not isinstance(cs, ConnectorSpec):
+        raise InvalidRequestError("connector must be a ConnectorSpec")
+    if not isinstance(cs.type, str) or not cs.type.strip():
+        raise InvalidRequestError("connector.type is required")
+
+
+def _check_customer_ref(customer: Any) -> None:
+    if isinstance(customer, Customer):
+        return
+    if not isinstance(customer, str) or not customer.strip():
+        raise InvalidRequestError("customer: a Customer or a company id")
+
+
+def _check_team_ref(team: Any, required: bool = True) -> None:
+    if team is None and not required:
+        return
+    if isinstance(team, Team):
+        return
+    if not isinstance(team, str) or not team.strip():
+        raise InvalidRequestError("team: a Team, its location id or its name")
+
+
+def _check_person(person: Any) -> None:
+    if not isinstance(person, PersonSpec):
+        raise InvalidRequestError("person must be a PersonSpec")
+    if not (person.email or "").strip() or "@" not in person.email:
+        raise InvalidRequestError("person.email is required")
+    if person.auth_method not in ("password", "sso"):
+        raise InvalidRequestError('person.auth_method: "password" or "sso"')
+
+
+def _check_team_spec(team: Any) -> None:
+    if not isinstance(team, TeamSpec):
+        raise InvalidRequestError("team must be a TeamSpec")
+    for f in ("name", "street", "city", "state", "country", "zipcode", "vertical"):
+        if not str(getattr(team, f) or "").strip():
+            raise InvalidRequestError(f"team.{f} is required")
+
+
+def _check_user_id(user_id: Any) -> None:
+    if not isinstance(user_id, str) or not user_id.strip():
+        raise InvalidRequestError("user_id is required")
 
 
 def _dedupe_teams(teams: List[Team]) -> List[Team]:

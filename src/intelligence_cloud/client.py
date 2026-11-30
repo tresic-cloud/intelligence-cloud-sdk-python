@@ -56,6 +56,16 @@ def check_base_url(base_url: str) -> str:
     raise InvalidRequestError("base_url must be an https:// URL (http:// only for localhost)")
 
 
+def _retry_after_seconds(value: Optional[str]) -> Optional[float]:
+    """Retry-After in seconds, or None when absent or not a number of seconds."""
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        return None
+
+
 def check_app_url(app_url: str) -> str:
     """The app address for page links: https only, trailing slash removed."""
     parts = urlsplit(app_url or "")
@@ -79,12 +89,12 @@ class Client:
 
     def __init__(
         self,
-        base_url: str = DEFAULT_BASE_URL,
         email: Optional[str] = None,
         password: Optional[str] = None,
+        *,
+        base_url: str = DEFAULT_BASE_URL,
         token_store: Optional[TokenStore] = None,
         timeout: float = 30,
-        *,
         user_agent: Optional[str] = None,
         max_retries: int = 3,
         transport: Optional[httpx.BaseTransport] = None,
@@ -190,11 +200,15 @@ class Client:
         waited = False
         while True:
             resp = self._send_with_retries("POST", "/auth/login", op_id="login", json_body=body,
-                                           auth=False, retry_429=False)
+                                           auth=False, retry_429=False, retry_failures=True)
             if resp.status_code == 429 and not waited and self._login_wait > 0:
-                waited = True
-                self._sleep(self._login_wait)
-                continue
+                # Wait once, but only when the server's Retry-After fits the configured wait: a longer
+                # one fails at once with RateLimitError.retry_after instead of blocking first.
+                ra = _retry_after_seconds(resp.headers.get("Retry-After"))
+                if ra is None or ra <= self._login_wait:
+                    waited = True
+                    self._sleep(ra if ra is not None else self._login_wait)
+                    continue
             break
         if resp.status_code >= 400:
             self._raise(resp, "login")
@@ -254,7 +268,7 @@ class Client:
             try:
                 resp = self._send_with_retries("POST", "/auth/refresh", op_id="refresh",
                                                json_body={"refresh_token": refresh_token}, auth=False,
-                                               retry_429=False)
+                                               retry_429=False, retry_failures=True, only_unsent=True)
             except NetworkError:
                 resp = None
             if resp is None or resp.status_code != 429:
@@ -296,6 +310,7 @@ class Client:
         if tokens is not None:
             h["Authorization"] = f"Bearer {tokens.access_token}"
         failed = None
+        sent = True
         try:
             return self._http.request(method, self._url(path), params=params or None,
                                       json=json_body, headers=h)
@@ -304,15 +319,24 @@ class Client:
                     else "transport" if isinstance(exc, httpx.TransportError)
                     else "decoding" if isinstance(exc, httpx.DecodingError) else "transport")
             failed = (kind, type(exc).__name__)
+            sent = not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
         # Raised outside the except block so the HTTP library's error, which holds the request, is not kept
         # on this error as its context.
-        raise NetworkError(*failed)
+        raise NetworkError(*failed, request_sent=sent)
 
     def _send_with_retries(self, method: str, path: str, *, op_id: str, params=None, json_body=None,
                            headers: Optional[Dict[str, str]] = None, auth: bool = True,
-                           retry_429: bool = True) -> httpx.Response:
+                           retry_429: bool = True, retry_failures: Optional[bool] = None,
+                           only_unsent: bool = False) -> httpx.Response:
+        """Send with the retry policy (README "Retries"): network failures and 5xx are retried up to
+        ``max_retries`` with backoff for idempotent requests (reads, updates, deletes, user create with
+        its idempotency key) and for sign-in and token renewal (``retry_failures``; renewal retries a
+        network failure only when the request never left, ``only_unsent``, so a refresh token is never
+        sent twice). 429 honours Retry-After up to MAX_RETRY_AFTER; a longer one fails at once."""
         headers = dict(headers or {})
         idempotent = method in RETRY_METHODS or "Idempotency-Key" in headers
+        if retry_failures is not None:
+            idempotent = retry_failures
         attempt = 0
         refreshed = False
         while True:
@@ -323,7 +347,8 @@ class Client:
                 resp = self._send_raw(method, path, op_id=op_id, tokens=tokens, params=params,
                                       json_body=json_body, headers=headers)
             except NetworkError as exc:
-                if exc.kind != "decoding" and idempotent and attempt < self._max_retries:
+                if (exc.kind != "decoding" and idempotent and attempt < self._max_retries
+                        and not (only_unsent and exc.request_sent)):
                     self._sleep(self._backoff(attempt, None) or 0.0)
                     attempt += 1
                     continue
@@ -343,7 +368,7 @@ class Client:
             return resp
 
     @staticmethod
-    def _backoff(attempt: int, retry_after: Optional[str]) -> Optional[float]:
+    def _backoff(attempt: int, retry_after: Optional[str]) -> Optional[float]:  # noqa: D401
         """Seconds to wait before the next try, or None when Retry-After asks for more than
         MAX_RETRY_AFTER seconds."""
         if retry_after:
