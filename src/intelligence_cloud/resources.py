@@ -176,6 +176,7 @@ class ConnectorsAPI(g.ConnectorsAPI):
     def wait_for_status(self, location_id: str, connector_id: str, final: Sequence[str],
                         timeout: float = 600.0, raise_on_error: bool = True) -> Dict[str, Any]:
         start = time.monotonic()
+        checks = 0
         while True:
             conn = unwrap(self.get_connector(location_id, connector_id))
             status = conn.get("status")
@@ -183,10 +184,13 @@ class ConnectorsAPI(g.ConnectorsAPI):
                 raise ConnectorError(conn)
             if status in final:
                 return conn
-            waited = time.monotonic() - start
+            # The time waited: the clock, or the check intervals slept so far when the client's sleep is
+            # replaced (tests, the testing module), whichever is longer.
+            waited = max(time.monotonic() - start, checks * self.check_interval)
             if waited >= timeout:
                 raise ConnectorTimeoutError(conn, waited)
             self._c._sleep(self.check_interval)
+            checks += 1
 
     def create_connector(self, location_id: str, body: Mapping[str, Any], *, wait: bool = True,
                          timeout: float = 600.0) -> Any:

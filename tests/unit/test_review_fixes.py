@@ -60,7 +60,7 @@ def test_add_base_user_refuses_an_existing_manager_before_any_write():
     start = len(api.calls)
     with pytest.raises(ic.InvalidRequestError) as e:
         c.accounts.add_base_user(cust, person(9), team=t, line="299")
-    assert "change_license" in str(e.value) and api.writes(start) == []
+    assert "change_license" in str(e.value) and api.writes_since(start) == []
     assert sorted(api.numbers(m.user_id)) == ["201", "202", "900"]
 
 
@@ -73,7 +73,7 @@ def test_add_base_manager_refuses_an_existing_base_user_and_integration_refuses_
         c.accounts.add_base_manager(cust, person(1), teams=[t], line="901")
     with pytest.raises(ic.InvalidRequestError):
         c.accounts.add_integration_user(cust, person(1))
-    assert api.writes(start) == [] and api.numbers(u.user_id) == ["201"]
+    assert api.writes_since(start) == [] and api.numbers(u.user_id) == ["201"]
     assert api.fa_numbers(t.location_id) == ["201"]
 
 
@@ -102,7 +102,7 @@ def test_change_line_keeps_a_line_another_base_user_still_holds():
     assert sorted(api.numbers(m.user_id, t.connector_id)) == ["201", "211"]
     start = len(api.calls)
     c.accounts.change_line(cust, u1.user_id, "201", "211")
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     c.accounts.change_line(cust, u2.user_id, "201", "212")  # the last holder: 201 is released now
     assert sorted(api.fa_numbers(t.location_id)) == ["211", "212"]
     assert sorted(api.numbers(m.user_id, t.connector_id)) == ["211", "212"]
@@ -117,7 +117,7 @@ def test_change_line_for_a_manager_touches_only_their_own_line():
     start = len(api.calls)
     with pytest.raises(ic.InvalidRequestError):
         c.accounts.change_line(cust, m.user_id, "201", "777")
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     c.accounts.change_line(cust, m.user_id, "900", "901")
     assert api.numbers(m.user_id, cust.management.connector_id) == ["901"]
     assert api.numbers(m.user_id, t.connector_id) == ["201"] and api.numbers(m2.user_id, t.connector_id) == ["201"]
@@ -132,7 +132,7 @@ def _writes_of(setup, action):
     ctx = setup(c)
     start = len(api.calls)
     action(c, ctx)
-    return len(api.writes(start))
+    return len(api.writes_since(start))
 
 
 def _resume_every_step(setup, action, check):
@@ -150,7 +150,7 @@ def _resume_every_step(setup, action, check):
         check(api, ctx)
         start = len(api.calls)
         action(c, ctx)
-        assert api.writes(start) == [], f"write {k}: the third run wrote"
+        assert api.writes_since(start) == [], f"write {k}: the third run wrote"
 
 
 def test_change_license_to_base_user_resumes_after_any_step():
@@ -313,7 +313,7 @@ def test_re_running_every_people_helper_writes_nothing():
     everyone()
     start = len(api.calls)
     everyone()
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
 
 
 # ---------------------------------------------------------------------- S1: nested secrets

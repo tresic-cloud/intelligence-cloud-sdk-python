@@ -74,7 +74,7 @@ def test_create_follows_the_setup_flow(api, client):
              ("POST", r"/companies/[^/]+/domains"), ("POST", r"/companies/[^/]+/locations"),
              ("POST", r"/locations/[^/]+/connectors"), ("POST", r"/locations/[^/]+/user-groups"),
              ("POST", r"/locations/[^/]+/first-alert/rules"), ("POST", r"/locations/[^/]+/insights-hub/setup")]
-    seq = api.writes()
+    seq = api.writes_since()
     pos = -1
     for m, pat in order:
         pos = next(i for i, (mm, pp) in enumerate(seq) if mm == m and re.match("^" + pat + "$", pp) and i > pos)
@@ -119,7 +119,7 @@ def test_create_follows_the_setup_flow(api, client):
 def test_rerun_writes_nothing(api, client, customer):
     start = len(api.calls)
     again = client.accounts.create_customer(spec(company_id=customer.company_id))
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     assert again.company_id == customer.company_id and again.teams[0].location_id == customer.teams[0].location_id
     assert again.teams[0].rules == customer.teams[0].rules and again.management.groups == customer.management.groups
     assert not again.created and again.existing
@@ -143,7 +143,7 @@ def test_create_without_phrases_leaves_them_pending(api, client):
     assert rule(api, team.location_id, "Customer Threat")["triggers"][1]["config"]["keywords"] == THREAT
     assert client.accounts.get_customer(cust.company_id).pending == []
     start = len(api.calls)
-    assert client.accounts.set_alerts(cust, ALERTS) == [] and api.writes(start) == []
+    assert client.accounts.set_alerts(cust, ALERTS) == [] and api.writes_since(start) == []
 
 
 def test_alert_levels_and_phrases_change_independently(api, client, customer):
@@ -167,7 +167,7 @@ def test_bad_alert_settings_are_refused_before_any_write(api, client, bad):
     with pytest.raises(ic.InvalidRequestError):
         client.accounts.create_customer(spec(alerts=ic.AlertSettings(
             low_sentiment=ic.AlertSetting(phrases=["x"]))))
-    assert api.writes() == []
+    assert api.writes_since() == []
 
 
 def test_set_alerts_keeps_on_off_state(api, client, customer):
@@ -189,14 +189,14 @@ def test_inactive_company_needs_reactivate(api, client, customer):
 def test_management_name_is_reserved(api, client):
     with pytest.raises(ic.InvalidRequestError):
         client.accounts.create_customer(spec(team=ic.TeamSpec(**{**vars(TEAM), "name": MGMT})))
-    assert api.writes() == []
+    assert api.writes_since() == []
 
 
 def test_user_login_is_refused(api):
     api.role = "frontline_user"
     with pytest.raises(ic.WrongLoginError) as e:
         api.client().accounts.create_customer(spec())
-    assert "administrator" in str(e.value) and api.writes() == []
+    assert "administrator" in str(e.value) and api.writes_since() == []
 
 
 # ---------------------------------------------------------------------- company matching
@@ -215,7 +215,7 @@ def test_same_name_other_contact_is_refused_before_any_write(api, client):
     with pytest.raises(ic.ConflictError) as e:
         client.accounts.create_customer(spec())
     assert e.value.code == "company_name_conflict" and "company_id" in str(e.value)
-    assert api.writes() == []
+    assert api.writes_since() == []
 
 
 def test_same_name_and_contact_is_reused(api, client):
@@ -256,14 +256,14 @@ def test_connector_of_another_type_from_type_and_config(api, caplog):
     assert "T0KEN-SECRET" not in repr(cust) + caplog.text
     start = len(api.calls)
     c.accounts.create_customer(spec(connector=other, company_id=cust.company_id))
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
 
 
 def test_unknown_connector_type_is_refused_before_any_write(api, client):
     bad = ic.ConnectorSpec(type="nosuchpbx", config={"api_key": "K-SECRET"})
     with pytest.raises(ic.InvalidRequestError) as e:
         client.accounts.create_customer(spec(connector=bad))
-    assert "K-SECRET" not in str(e.value) and api.writes() == []
+    assert "K-SECRET" not in str(e.value) and api.writes_since() == []
 
 
 def create_with_connector_stop(c, s):
@@ -308,10 +308,10 @@ def test_set_connector_attaches_one_later_and_refuses_an_active_one(api, client)
     assert [t.kind for t in teams] == ["team", "management"] and all(t.connector_status == "active" for t in teams)
     start = len(api.calls)
     client.accounts.set_connector(cust, CONN)
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     with pytest.raises(ic.InvalidRequestError):
         client.accounts.set_connector(cust, EAST_CONN)
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
 
 
 # ---------------------------------------------------------------------- teams
@@ -327,7 +327,7 @@ def test_add_team_copies_the_first_teams_alerts(api, client, customer):
     assert len([g for g in api.groups.values() if g["location_id"] == east.location_id]) == 5
     start = len(api.calls)
     again = client.accounts.add_team(customer.company_id, EAST, EAST_CONN)
-    assert again.location_id == east.location_id and api.writes(start) == []
+    assert again.location_id == east.location_id and api.writes_since(start) == []
     with pytest.raises(ic.InvalidRequestError):
         client.accounts.add_team(customer, EAST, None)  # type: ignore[arg-type]
     other = client.accounts.add_team(customer, ic.TeamSpec(**{**vars(EAST), "name": "Riverbend - West"}),
@@ -366,7 +366,7 @@ def test_add_base_user(api, client, customer):
     mgr = client.accounts.add_base_manager(customer, person(2), teams=[team], line="2001", invite=False)
     start = len(api.calls)
     bu = client.accounts.add_base_user(customer, person(1), team=team, line="2101")
-    writes = api.writes(start)
+    writes = api.writes_since(start)
     assert writes[0][1].endswith("/users") and writes[-1][1].endswith(f"/{bu.user_id}/resend-invitation")
     create = next(b for m, p, b in api.bodies if m == "POST" and p.endswith("/users") and b["email"] == "user1@example.com")
     assert create["send_invitation"] is False and create["location_ids"] == [team.location_id]
@@ -379,7 +379,7 @@ def test_add_base_user(api, client, customer):
     start = len(api.calls)
     again = client.accounts.add_base_user(customer, person(1), team=team, line="2101")
     assert again.user_id == bu.user_id and not again.created and not again.invited
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     invariants(api)
 
 
@@ -418,7 +418,7 @@ def test_activate_alerts_does_not_need_a_manager(api, client, customer):
     out = client.accounts.activate_alerts(customer)
     assert out == {"switched_on": [], "no_manager": []}
     start = len(api.calls)
-    assert client.accounts.activate_alerts(customer)["switched_on"] == [] and api.writes(start) == []
+    assert client.accounts.activate_alerts(customer)["switched_on"] == [] and api.writes_since(start) == []
 
 
 def test_mapping_failure_raises_account_error_and_rerun_continues(api):
@@ -469,7 +469,7 @@ def test_remove_user_releases_only_a_line_no_one_else_holds(api, client, custome
     assert api.fa_numbers(team.location_id) == ["2103"] and api.ih_numbers(team.location_id) == ["2103"]
     start = len(api.calls)
     client.accounts.remove_user(customer, a.user_id)
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     out = client.accounts.remove_user(customer, mgr.user_id)
     assert out["license"] == "base_manager" and out["released_lines"] == []
     assert api.fa_numbers(team.location_id) == ["2103"]
@@ -491,7 +491,7 @@ def test_sync_lines(api, client, customer):
     client.users.set_numbers(customer.company_id, mgr.user_id, team.connector_id, ["2199"])
     start = len(api.calls)
     diff = client.accounts.sync_lines(customer, dry_run=True)
-    assert api.writes(start) == [] and not diff["applied"]
+    assert api.writes_since(start) == [] and not diff["applied"]
     d = diff["teams"][team.location_id]
     assert d["first_alert"] == {"add": ["2101"], "remove": ["2199"]} and d["insights_hub"] == {"add": [], "remove": []}
     assert d["holders"][mgr.user_id] == {"add": ["2101"], "remove": ["2199"]}
@@ -501,7 +501,7 @@ def test_sync_lines(api, client, customer):
     assert api.numbers(mgr.user_id, customer.management.connector_id) == ["2001"]  # own line kept
     start = len(api.calls)
     client.accounts.sync_lines(customer)
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
 
 
 def test_send_invitations(api, client, customer):
@@ -525,7 +525,7 @@ def test_offboard_customer(api, client, customer):
     out = client.accounts.offboard_customer(customer)
     kinds = [("automation" in p and "hook") or ("first-alert/config" in p and "fa") or
              ("/connectors/" in p and "conn") or ("/users/" in p and "user") or ("/deactivate" in p and "company")
-             for _, p in api.writes(start)]
+             for _, p in api.writes_since(start)]
     assert kinds == ["hook", "fa", "conn", "conn", "user", "company"]
     assert api.after_call_hooks[team.location_id]["enabled"] is False
     assert api.fa_config[team.location_id]["webhook_url"] is None and api.fa_numbers(team.location_id) == ["2101"]
@@ -534,7 +534,7 @@ def test_offboard_customer(api, client, customer):
     assert api.users[mgr.user_id]["status"] != "deactivated" and not api.companies[customer.company_id]["is_active"]
     start = len(api.calls)
     again = client.accounts.offboard_customer(customer)
-    assert not again["company_deactivated"] and again["connectors_deactivated"] == [] and api.writes(start) == []
+    assert not again["company_deactivated"] and again["connectors_deactivated"] == [] and api.writes_since(start) == []
 
 
 # ---------------------------------------------------------------------- the acceptance scenario
@@ -551,7 +551,7 @@ def test_acceptance_scenario(api, client):
     # re-run: no writes
     start = len(api.calls)
     acc.create_customer(spec(company_id=cust.company_id))
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     # add team
     east = acc.add_team(cust, EAST, EAST_CONN)
     assert [t.name for t in cust.teams] == ["Riverbend - Main", "Riverbend - East"]
@@ -573,7 +573,7 @@ def test_acceptance_scenario(api, client):
     assert ben.user_id in api.group_members(main.location_id, "Customer Threats")
     start = len(api.calls)
     acc.change_license(cust, ben.user_id, "base_manager", teams=[main])
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     # change license: Base Manager -> Base User (keeps one team and their own line)
     down = acc.change_license(cust, ben.user_id, "base_user", teams=[main])
     assert down.license == "base_user" and down.lines == ["2103"]
@@ -592,7 +592,7 @@ def test_acceptance_scenario(api, client):
     assert sorted(api.numbers(dee.user_id, east.connector_id)) == ["2101", "3101"]
     start = len(api.calls)
     acc.move_user(cust, ana.user_id, from_team=main, to_team=east)
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     # move: swap one of a Base Manager's teams
     eve = acc.add_base_manager(cust, person(6), teams=[main], invite=False)
     acc.move_user(cust, eve.user_id, from_team=main, to_team=east)
@@ -606,7 +606,7 @@ def test_acceptance_scenario(api, client):
     assert "3109" in api.numbers(dee.user_id, east.connector_id) and "3101" not in api.numbers(dee.user_id)
     start = len(api.calls)
     acc.change_line(cust, cy.user_id, "3101", "3109")
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     # remove
     out = acc.remove_user(cust, cy.user_id)
     assert out["released_lines"] == ["3109"] and "3109" not in api.numbers(dee.user_id)
