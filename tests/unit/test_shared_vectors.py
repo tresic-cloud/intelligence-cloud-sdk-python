@@ -2,6 +2,7 @@
 rule, free-text arguments, masked request logs and stale Customer objects."""
 from __future__ import annotations
 
+import os
 import json
 import math
 from datetime import datetime, timezone
@@ -109,10 +110,12 @@ def test_fake_strictness_vectors(v):
         assert set(r.json()["error"]) >= {"code", "message"}
 
 
-def test_vector_copies_match_the_shared_folder_when_present():
-    shared = Path("/private/tmp/claude-501/-Users-robertgalop-Dev/7ebbbd38-ce89-42da-b25d-ac8d3f58f6de/scratchpad/shared-vectors")
-    if not shared.exists():
-        pytest.skip("the shared folder is not on this machine")
+def test_vector_copies_match_the_shared_folder_when_given():
+    """The three SDKs carry identical copies. Set IC_SHARED_VECTORS_DIR to a folder holding the reference copies."""
+    folder = os.environ.get("IC_SHARED_VECTORS_DIR")
+    if not folder:
+        pytest.skip("IC_SHARED_VECTORS_DIR is not set")
+    shared = Path(folder)
     for f in FIX.glob("*.json"):
         assert (shared / f.name).read_bytes() == f.read_bytes(), f.name
 
