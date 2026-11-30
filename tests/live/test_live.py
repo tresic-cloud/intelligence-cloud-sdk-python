@@ -32,7 +32,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -523,8 +522,8 @@ def test_conversation_layer_on_real_data(frontline):
         with pytest.raises(ic.InvalidRequestError):
             conv.calls(**bad)
     steps["refused inputs"] = 4
-    # Counts and step names only, straight to the terminal (pytest captures ordinary output).
-    print("steps: " + ", ".join(f"{k}: {v}" for k, v in steps.items()), file=sys.__stderr__)
+    # Counts and step names only. Run pytest with -s to see the line.
+    print("\nsteps: " + ", ".join(f"{k}: {v}" for k, v in steps.items()))
 
 
 def test_frontline_calls(frontline):
