@@ -1,0 +1,147 @@
+[
+ {
+  "value": "..",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": ".",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a/b",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a%2Fb",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a?b",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a#b",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a\\b",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": " a",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a ",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a\n",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a\r",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a\tb",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "accepted": true,
+  "trimmed_first": false
+ },
+ {
+  "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "0193b6c2-6b29-7a51-b0e4-1c8f3d5e7a02",
+  "accepted": true,
+  "trimmed_first": false
+ },
+ {
+  "value": "ab",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "﻿a",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a b",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a b",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "a　b",
+  "accepted": false,
+  "trimmed_first": false
+ },
+ {
+  "value": "😀",
+  "accepted": true,
+  "trimmed_first": false
+ },
+ {
+  "value": "x😀y",
+  "accepted": true,
+  "trimmed_first": false
+ },
+ {
+  "value": "..a",
+  "accepted": true,
+  "trimmed_first": false
+ },
+ {
+  "value": "a.b",
+  "accepted": true,
+  "trimmed_first": false
+ },
+ {
+  "value": "user_1-2",
+  "accepted": true,
+  "trimmed_first": false
+ },
+ {
+  "value": "é",
+  "accepted": true,
+  "trimmed_first": false
+ },
+ {
+  "value": "a:b",
+  "accepted": true,
+  "trimmed_first": false
+ },
+ {
+  "value": "a@b",
+  "accepted": true,
+  "trimmed_first": false
+ }
+]

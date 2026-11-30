@@ -147,6 +147,7 @@ def parse_after_call_event(body: Union[bytes, str, Mapping[str, Any]],
             raise WebhookPayloadError("body is not JSON") from None
     if not isinstance(body, Mapping):
         raise WebhookPayloadError("body is not a JSON object")
+    check_depth(body)
     if body.get("type") != AFTER_CALL_EVENT_TYPE:
         typ, ver = body.get("type"), body.get("version")
         return UnknownEvent(type=typ if isinstance(typ, str) else None,
@@ -154,11 +155,11 @@ def parse_after_call_event(body: Union[bytes, str, Mapping[str, Any]],
     data = _spec.project(dict(body), _spec.schema_by_name("AfterCallSummaryEvent"))
     version = _req(data, "version", str, "event")
     is_test = _req(data, "is_test", bool, "event")
-    location_id = _req(data, "location_id", str, "event")
+    location_id = _plain_req(_req(data, "location_id", str, "event"), "location_id")
     stamp = _req(data, "timestamp", str, "event")
     call = _req(data, "call", dict, "event")
     loc = _req(data, "location", dict, "event")
-    call_id = _req(call, "id", str, "call")
+    call_id = _plain_req(_req(call, "id", str, "call"), "call.id")
     call_type = _req(call, "call_type", str, "call")
     duration = _req(call, "duration_seconds", int, "call")
     call_date_text = _req(call, "call_date", str, "call")
@@ -241,10 +242,49 @@ def _no_constant(name: str) -> Any:
     raise WebhookPayloadError(f"body has {name}, which is not JSON")
 
 
+MAX_DEPTH = 64  # the same in every SDK: an event nested deeper is refused
+
+
+def _check_text_depth(text: str) -> None:
+    """Refuse JSON text nested deeper than MAX_DEPTH, scanning without recursion (so a hostile body
+    cannot exhaust the stack). The top-level object or array is depth 1."""
+    depth, in_string, escaped = 0, False, False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                raise WebhookPayloadError(f"body is nested deeper than {MAX_DEPTH} levels")
+        elif ch in "]}":
+            depth -= 1
+
+
+def check_depth(value: Any) -> None:
+    """Refuse a parsed value nested deeper than MAX_DEPTH, without recursion."""
+    stack = [(value, 1)]
+    while stack:
+        v, d = stack.pop()
+        if isinstance(v, (Mapping, list, tuple)):
+            if d > MAX_DEPTH:
+                raise WebhookPayloadError(f"body is nested deeper than {MAX_DEPTH} levels")
+            children = v.values() if isinstance(v, Mapping) else v
+            stack.extend((c, d + 1) for c in children if isinstance(c, (Mapping, list, tuple)))
+
+
 def loads_ijson(raw: Union[bytes, str]) -> Any:
     """Parse a delivery body as I-JSON: UTF-8 (a leading byte-order mark is ignored), no duplicate object
-    keys, no NaN or Infinity. Lone surrogates are refused when the value is canonicalised."""
+    keys, no NaN or Infinity, nested at most 64 levels. Lone surrogates are refused when the value is
+    canonicalised."""
     text = raw.decode("utf-8-sig") if isinstance(raw, (bytes, bytearray)) else raw.lstrip("\ufeff")
+    _check_text_depth(text)
     return json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
 
 
@@ -347,8 +387,15 @@ def canonical_json(value: Any) -> bytes:
     return "".join(out).encode("utf-8")
 
 
+def _plain_req(value: str, where: str) -> str:
+    """An id used as a key (call.id, location_id): the plain-id rule, whole value, nothing trimmed."""
+    if not ID_RE.fullmatch(value):
+        raise WebhookPayloadError(f"{where} is not a plain id (letters, digits, '-' and '_', at most 128)")
+    return value
+
+
 def _plain_id(value: Optional[str]) -> Optional[str]:
-    return value if value is not None and ID_RE.match(value) else None
+    return value if value is not None and ID_RE.fullmatch(value) else None
 
 
 def _load(body: Union[bytes, str, Mapping[str, Any]], max_bytes: int) -> Mapping[str, Any]:
@@ -365,6 +412,7 @@ def _load(body: Union[bytes, str, Mapping[str, Any]], max_bytes: int) -> Mapping
             raise WebhookPayloadError("body is not JSON") from None
     if not isinstance(body, Mapping):
         raise WebhookPayloadError("body is not a JSON object")
+    check_depth(body)
     return body
 
 
@@ -389,8 +437,8 @@ def parse_first_alert_event(body: Union[bytes, str, Mapping[str, Any]],
         raw_id = alert.get("id")
     else:
         raw_id = data.get("id")
-    alert_id = raw_id.strip() if isinstance(raw_id, str) else None
-    if not alert_id or not ID_RE.match(alert_id):
+    alert_id = raw_id if isinstance(raw_id, str) else None  # nothing trimmed
+    if not alert_id or not ID_RE.fullmatch(alert_id):
         raise WebhookPayloadError("event has no valid alert id (letters, digits, '-' and '_', at most 128)")
     stamp = _first_str(data.get("timestamp"), data.get("fired_at"), data.get("created_at"), alert.get("created_at"))
     try:
@@ -452,6 +500,8 @@ def _as_event(item: Any) -> Any:
     body = _load(item, MAX_EVENT_BYTES)
     ev = parse_after_call_event(body)
     if isinstance(ev, UnknownEvent):
+        if "alert_id" in body or isinstance(body.get("alert"), Mapping):
+            return parse_first_alert_event(body)  # a First Alert body: an invalid id is refused, not "unknown"
         try:
             return parse_first_alert_event(body)
         except WebhookPayloadError:
@@ -482,7 +532,8 @@ def delivery_key(event: Any) -> str:
         return f"{ev.type}:{ev.location_id}:{ev.call.id}:{_canonical_hash(ev.raw)}"
     if isinstance(ev, FirstAlertEvent):
         return f"first_alert:{ev.alert_id}:{_canonical_hash(ev.raw)}"
-    return f"{ev.type}:{_canonical_hash(ev.raw)}"
+    prefix = ev.type if isinstance(ev.type, str) else "unknown"  # the same literal in every SDK
+    return f"{prefix}:{_canonical_hash(ev.raw)}"
 
 
 class Deduplicator:

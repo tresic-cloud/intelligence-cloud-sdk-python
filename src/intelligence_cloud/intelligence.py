@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Sequence,
 
 from . import _spec
 from ._base import Namespace, Page, unwrap
+from ._redact import RedactedDict, SecretURL
 from .errors import FrontlineRequiredError, InvalidRequestError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -178,7 +179,7 @@ class Intelligence(Namespace):
     def get_alert(self, alert_id: str, with_call: bool = False) -> Optional[Dict[str, Any]]:
         """One alert by id (searched by id, no date window). With ``with_call`` the call detail is
         added under ``call``. Returns None when the alert is not visible."""
-        aid = _spec.check_path_value(_spec.check_text(alert_id, "alert_id"), "alert_id").lower()
+        aid = _spec.check_path_value(alert_id, "alert_id").lower()
         self.require_frontline()
         page = self._c.alerts.list_alerts(search=aid, limit=10)
         alert = next((a for a in page.items if a.get("id") == aid), None)
@@ -268,8 +269,13 @@ class Intelligence(Namespace):
     def set_after_call_webhook(self, location_id: str, url: str, enabled: bool = True) -> Dict[str, Any]:
         """Set the After Call webhook (HTTPS). It receives every call at the location. Pause with
         ``enabled=False``; there is no delete."""
+        _spec.check_path_value(location_id, "location_id")
         _https(url)
-        return unwrap(self._c.webhooks.save_after_call_webhook(location_id, {"webhook_url": url, "enabled": enabled}))
+        if not isinstance(enabled, bool):
+            raise InvalidRequestError("enabled: True or False")
+        url = SecretURL(url)  # its path is the secret: printed (and in tracebacks) with the path hidden
+        return unwrap(self._c.webhooks.save_after_call_webhook(
+            location_id, RedactedDict(webhook_url=url, enabled=enabled)))
 
     def test_after_call_webhook(self, location_id: str) -> WebhookTestResult:
         """Send the test payload to the saved URL."""
@@ -282,15 +288,17 @@ class Intelligence(Namespace):
 
     def set_first_alert_webhook(self, location_id: str, url: Optional[str]) -> Dict[str, Any]:
         """Set (or clear with None) the First Alert location webhook. Monitored numbers are kept."""
+        _spec.check_path_value(location_id, "location_id")
         if url is not None:
             _https(url)
+            url = SecretURL(url)
         fa = self._c.first_alert
         cfg = unwrap(fa.get_first_alert_config(location_id)) or {}
         from .resources import merge_mappings
         mappings: List[Dict[str, Any]] = []
         for m in cfg.get("connector_mappings") or []:
             mappings = merge_mappings(mappings, m["connector_id"], add=m.get("monitored_numbers") or [])
-        return unwrap(fa.save_first_alert_config(location_id, {"webhook_url": url, "connector_mappings": mappings}))
+        return unwrap(fa.save_first_alert_config(location_id, RedactedDict(webhook_url=url, connector_mappings=mappings)))
 
     def test_first_alert_webhook(self, location_id: str, url: Optional[str] = None) -> WebhookTestResult:
         """Send a test to ``url`` (default: the saved URL)."""
@@ -298,7 +306,8 @@ class Intelligence(Namespace):
         if not target:
             raise InvalidRequestError("No First Alert webhook URL is set for this location")
         _https(target)
-        data = unwrap(self._c.first_alert.test_first_alert_webhook(location_id, {"url": target})) or {}
+        target = SecretURL(target)
+        data = unwrap(self._c.first_alert.test_first_alert_webhook(location_id, RedactedDict(url=target))) or {}
         return WebhookTestResult(bool(data.get("success")), data.get("status_code"))
 
 

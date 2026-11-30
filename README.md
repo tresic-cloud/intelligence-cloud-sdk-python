@@ -253,7 +253,8 @@ Module level: `parse_after_call_event`, `parse_first_alert_event`, `UnknownEvent
 - **Responses** carry only the fields in the published reference. Anything else is dropped. With `Client(keep_unknown_fields=True)` new fields the reference does not list yet are kept on the customer-lifecycle (admin) reads; `get_me`, sign-in and every conversation-data read (calls, transcripts, alerts, tasks, insights) always keep only the documented fields. Either way, the one-time sign-in link a user create can return is never passed through or logged.
 - **Test endpoints** (connector dry run, webhook tests) report only success and the HTTP status.
 - **Retries:** see "Retries" below.
-- **Path arguments:** every value placed in a URL path (ids) must be 1 to 128 characters, not `.` or `..`, with no `/`, `\`, `?`, `#`, `%`, whitespace or control characters; anything else raises `InvalidRequestError` before any request. What remains is percent-encoded.
+- **Path arguments:** every value placed in a URL path (ids) must be the whole value, 1 to 128 Unicode code points, not `.` or `..`, with no `/`, `\`, `?`, `#`, `%`, control character (U+0000–U+001F, U+007F–U+009F) or whitespace (including U+00A0, U+2028, U+2029, U+3000 and U+FEFF); nothing is trimmed first, so `" a"` is refused. Anything else raises `InvalidRequestError` before any request. What remains is percent-encoded.
+- **Body types:** the JSON type of every top-level body field is checked against the spec before sending (a boolean must be `true`/`false`, a number a number). Allowed values are not checked: the platform decides them and adds new ones (a connector type it does not have is refused by the platform).
 - **Free text:** search terms, numbers and alert names must be real strings, trimmed, at most 200 characters (search terms at least 2).
 - **Checks first:** every helper of both layers checks its arguments before it signs in or sends anything. Bad input raises `InvalidRequestError` with no request made, so it costs no sign-in (sign-in is limited to 5 a minute).
 
@@ -264,7 +265,7 @@ One policy, the same in every SDK:
 | Situation | What the client does |
 |---|---|
 | Network failure (no connection, timeout) or 5xx on a read, update, delete, or user create (which carries an idempotency key, reused on every try) | Retries up to `max_retries` (3) times with exponential backoff and jitter: about 0.5, 1 and 2 seconds plus up to half again |
-| The same on sign-in | Retried the same way |
+| Sign-in | Retried after a failure that provably never left (no connection made, no free pooled connection, a request that could not be written), after a 5xx, and after a 429 within the wait limit. **Not** retried after a timeout or reset once the request was sent |
 | Token renewal | The refresh token is sent again **only** after a 429 (the server did not use it) or after a network failure that provably never left this machine (no connection made, no free connection in the pool, a request that could not be written). Any other outcome (a 5xx, a timeout after the request left, an unreadable answer) may have used it: it is never resent, and the client signs in instead. Sending a used refresh token ends every session of that login |
 | Network failure or 5xx on any other create | Not retried: the error is raised, so nothing is created twice |
 | 429 with `Retry-After` within the limit (60 s; for sign-in, `login_rate_limit_wait`, default 60 s) | Waits `Retry-After` (backoff when absent), then retries; sign-in waits once. `Retry-After` counts only as decimal seconds (`[0-9]+(.[0-9]+)?`, at most 9 digits before the point); an HTTP date, `INF`, `NaN`, `1e2`, a negative or empty value is treated as absent (backoff applies). `RateLimitError.retry_after` is a float or None |
@@ -497,7 +498,7 @@ def test_resumes_after_a_stop():
 | `requests`, `writes`, `writes_since(start)`, `count(method, path_regex)`, `reset_log()`, `auth_log` | The request log (sign-in and renewal are in `auth_log`: "login", "refresh", and "refresh_reused" when a used refresh token was sent again, which ends every session of that login, as on the platform) |
 | `products(uid, lid)`, `numbers(uid, connector_id=None)`, `fa_numbers(lid)`, `ih_numbers(lid)`, `group_members(lid, name)` | State to assert on |
 
-That table is the whole supported surface; anything else on `FakeAPI` starts with an underscore and may change. `client(transport=...)` is refused.
+That table is the whole supported surface; anything else on `FakeAPI` starts with an underscore and may change. `client(transport=...)` is refused. The request log masks secret-named values and shows URL fields (`url`, `webhook_url`, any `*_url`) with their path hidden (`https://hooks.example.com/***`), as the SDK does in its own printed forms and tracebacks.
 
 **Strict mode** (`strict=True`) answers with the API's error shape when a request is not what the published spec defines: an unknown path or method (404); an unknown query parameter, or a query value of the wrong type, outside its enum or range, or not in its format (400); a body missing a required top-level field, carrying a top-level field the spec does not define, or with a top-level value of the wrong JSON type, outside its enum or not in its format, including each item of a top-level list (422). Formats use explicit patterns, the same in every SDK: whole number `-?(0|[1-9][0-9]*)`; date `YYYY-MM-DD` on a real calendar day; date-time RFC 3339 with seconds, `T`, and `Z` or `±HH:MM`; uuid hyphenated, all lower or all upper case. Body enums and formats come from the bundled spec. It does **not** check nested objects, rules that join several fields, or how the platform searches and sorts, and it can only refuse what the spec states (for example the spec gives no list of user roles). Code that passes against it still needs one run against a test company before release.
 
@@ -516,14 +517,25 @@ def with_customer_lock(company_id, fn):
 with_customer_lock(company_id, lambda: admin.accounts.add_base_user(company_id, person, team=team, line="2101"))
 ```
 
-Across several machines, use your database. With PostgreSQL, an advisory lock held for the length of a transaction:
+Across several machines, use your database: a row per customer, locked for the length of a transaction. This works in any SQL database with row locks:
+
+```sql
+CREATE TABLE customer_locks (company_id VARCHAR(128) PRIMARY KEY);
+```
 
 ```python
 def with_customer_lock(conn, company_id, fn):
-    with conn.transaction():
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("ic-customer:" + company_id,))
-        return fn()                                       # released when the transaction ends
+    with conn:                                            # one transaction around the helper call
+        cur = conn.cursor()
+        try:
+            cur.execute("INSERT INTO customer_locks (company_id) VALUES (%s)", (company_id,))
+        except IntegrityError:                            # the row exists already: fine
+            conn.rollback()
+        cur.execute("SELECT company_id FROM customer_locks WHERE company_id = %s FOR UPDATE", (company_id,))
+        return fn()                                       # others wait here; the lock ends with the transaction
 ```
+
+Use your driver's parameter style and its unique-violation error (or the database's insert-if-missing form).
 
 For a new customer, lock on a key you already have (your own account id) until `create_customer` returns and you have stored `company_id`.
 
@@ -533,16 +545,18 @@ Measured against `intelligence_cloud.testing` with a fresh client (one `GET /me`
 
 | Helper | 1-team customer | 10-team customer |
 |---|---|---|
-| `create_customer` (first run, one team) | 35 | 35 |
-| `add_team` (the 2nd team; the 10th team) | n/a | 25; 25 (260 for all ten teams) |
-| `create_customer`, re-run | 19 | 19 |
+| `create_customer` (first run, one team) | 34 | 34 |
+| `add_team` (the 2nd team; the 10th team) | n/a | 23; 23 (241 for all ten teams) |
+| `create_customer`, re-run | 18 | 18 |
 | `add_base_user` (customer passed as a company id) | 36 | 90 |
-| `add_base_manager` (on every team) | 33 | 168 |
-| `activate_alerts` | 18 | 117 |
+| `add_base_manager` (on every team, Customer object) | 32 | 158 |
+| `activate_alerts` (Customer object; company id) | 17; 21 | 107; 120 |
+| `sync_lines` (Customer object; company id) | 11; 19 | 65; 100 |
+| `license_report` (Customer object; company id) | 8; 16 | 35; 70 |
 | `calls` (one page) | 2 | 2 |
 | `brief` | 3 | 3 |
 
-A helper given a `Customer` object adds one request (the location list it checks the object against) and two per team whose group and rule ids it uses (live listings). The counts assume two Base Users per team and one manager, a connector that settles at its first check, and the customer passed as an object to `add_team`. **Each further 10 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a 10-team `add_base_manager` takes about 30 seconds; the client's retries absorb short 429 bursts.
+A helper given a company id reads the whole layout first (for a 1-team customer 9 requests: the company, its locations, and each location's groups, rules and connectors, plus the domains); given a `Customer` object it reads only the location list it checks the object against (1 request), plus the groups and rules of each team whose ids it uses (2 per team), so passing the object saves 8 requests on a 1-team customer and 35 on a 10-team one for `sync_lines` and `license_report`. The counts assume two Base Users per team and one manager, a connector that settles at its first check, and the customer passed as an object to `add_team`. **Each further 10 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a 10-team `add_base_manager` takes about 30 seconds; the client's retries absorb short 429 bursts.
 
 ## Examples
 

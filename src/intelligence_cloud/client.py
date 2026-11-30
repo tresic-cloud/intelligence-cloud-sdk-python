@@ -16,6 +16,7 @@ import httpx
 from . import _spec
 from ._base import Page
 from ._version import __version__
+from ._redact import RedactedDict
 from .auth import MemoryTokenStore, Tokens, TokenStore
 from .errors import (
     NetworkError,
@@ -78,7 +79,7 @@ def parse_retry_after(value: Optional[str]) -> Optional[float]:
     (``[0-9]+(.[0-9]+)?``, at most 9 digits before the point) count. Anything else (an HTTP date, "INF",
     "NaN", "1e2", a negative number, an empty value) is treated as if the header were absent (None),
     so the client's own backoff applies."""
-    if value is None or not _RETRY_AFTER_RE.match(value):
+    if value is None or not _RETRY_AFTER_RE.fullmatch(value):
         return None
     return float(value)
 
@@ -229,11 +230,12 @@ class Client:
         if not self._email or not self._password:
             text = "No credentials: pass email and password to Client"
             raise AuthError(401, None, text, public_message=text)
-        body = {"email": self._email, "password": self._password}
+        body = RedactedDict(email=self._email, password=self._password)  # prints with the password hidden
         waited = False
         while True:
             resp = self._send_with_retries("POST", "/auth/login", op_id="login", json_body=body,
-                                           auth=False, retry_429=False, retry_failures=True)
+                                           auth=False, retry_429=False, retry_failures=True, only_unsent=True,
+                                           retry_5xx=True)
             if resp.status_code == 429 and not waited and self._login_wait > 0:
                 # Wait once, but only when the server's Retry-After fits the configured wait: a longer
                 # one fails at once with RateLimitError.retry_after instead of blocking first.
@@ -295,15 +297,15 @@ class Client:
         request left, an unreadable response) may have used it: it is never sent again, and the client
         signs in instead. Sending a used refresh token ends every session of the login.
         """
-        refresh_token = tokens.refresh_token
-        if refresh_token in self._spent_refresh_tokens:
+        # The refresh token stays inside ``tokens`` (whose printed form hides it), never in a bare local.
+        if tokens.refresh_token in self._spent_refresh_tokens:
             self._login_locked()
             return
         attempt = 0
         while True:
             try:
                 resp = self._send_with_retries("POST", "/auth/refresh", op_id="refresh",
-                                               json_body={"refresh_token": refresh_token}, auth=False,
+                                               json_body=RedactedDict(refresh_token=tokens.refresh_token), auth=False,
                                                retry_429=False, retry_failures=True, only_unsent=True)
             except NetworkError:
                 resp = None
@@ -313,7 +315,7 @@ class Client:
             if attempt >= self._max_retries or wait is None or not self._wait(wait):
                 self._raise(resp, "refresh")
             attempt += 1
-        self._spent_refresh_tokens.add(refresh_token)
+        self._spent_refresh_tokens.add(tokens.refresh_token)
         if resp is not None and resp.status_code == 200:
             data = _spec.project_response("refresh", 200, self._json(resp))
             if isinstance(data, dict) and data.get("access_token") and data.get("refresh_token"):
@@ -339,7 +341,7 @@ class Client:
     def _send_raw(self, method: str, path: str, *, op_id: str, tokens: Optional[Tokens] = None,
                   params: Optional[Mapping[str, str]] = None, json_body: Any = None,
                   headers: Optional[Mapping[str, str]] = None) -> httpx.Response:
-        h = {"Accept": "application/json", "X-Request-ID": str(uuid.uuid4())}
+        h = RedactedDict({"Accept": "application/json", "X-Request-ID": str(uuid.uuid4())})  # Authorization hidden
         if headers:
             h.update(headers)
         if tokens is not None:
@@ -365,7 +367,7 @@ class Client:
     def _send_with_retries(self, method: str, path: str, *, op_id: str, params=None, json_body=None,
                            headers: Optional[Dict[str, str]] = None, auth: bool = True,
                            retry_429: bool = True, retry_failures: Optional[bool] = None,
-                           only_unsent: bool = False) -> httpx.Response:
+                           only_unsent: bool = False, retry_5xx: Optional[bool] = None) -> httpx.Response:
         """Send with the retry policy (README "Retries"): network failures and 5xx are retried up to
         ``max_retries`` with backoff for idempotent requests (reads, updates, deletes, user create with
         its idempotency key) and for sign-in and token renewal (``retry_failures``; renewal retries a
@@ -397,8 +399,8 @@ class Client:
                 self._renew(tokens)  # type: ignore[arg-type]
                 continue
             # only_unsent (token renewal): a 5xx may come after the server used the request, so never resend
-            retryable = ((resp.status_code == 429 and retry_429)
-                         or (resp.status_code >= 500 and idempotent and not only_unsent))
+            five = (idempotent and not only_unsent) if retry_5xx is None else retry_5xx
+            retryable = (resp.status_code == 429 and retry_429) or (resp.status_code >= 500 and five)
             if retryable and attempt < self._max_retries:
                 wait = self._backoff(attempt, resp.headers.get("Retry-After"))
                 if wait is None or not self._wait(wait):
@@ -517,7 +519,8 @@ class Client:
             self._writes += 1
         with self._budget():
             resp = self._send_with_retries(op["method"], url_path, op_id=op_id, params=params,
-                                           json_body=dict(body) if body is not None else None, headers=headers)
+                                           json_body=RedactedDict(body) if body is not None else None,
+                                           headers=headers)
         if resp.status_code >= 400:
             self._raise(resp, op_id)
         return resp

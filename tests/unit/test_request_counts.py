@@ -9,13 +9,18 @@ from intelligence_cloud.testing import FakeAPI
 
 # helper -> (1-team customer, 10-team customer); each measured with a fresh client, so GET /me is included
 EXPECTED = {
-    "create_customer": (35, 35),
-    "add_team (2nd team)": (None, 25),
-    "add_team (10th team)": (None, 25),
-    "create_customer, re-run": (19, 19),
+    "create_customer": (34, 34),
+    "add_team (2nd team)": (None, 23),
+    "add_team (10th team)": (None, 23),
+    "create_customer, re-run": (18, 18),
     "add_base_user": (36, 90),
-    "add_base_manager (every team)": (33, 168),
-    "activate_alerts": (18, 117),
+    "add_base_manager (every team)": (32, 158),
+    "activate_alerts (Customer)": (17, 107),
+    "activate_alerts (company id)": (21, 120),
+    "sync_lines (Customer)": (11, 65),
+    "sync_lines (company id)": (19, 100),
+    "license_report (Customer)": (8, 35),
+    "license_report (company id)": (16, 70),
     "calls (one page)": (2, 2),
     "brief": (3, 3),
 }
@@ -64,7 +69,19 @@ def measure(teams: int) -> dict:
     out["add_base_manager (every team)"] = len(api.requests) - start
     start = len(api.requests)
     api.client(role="admin").accounts.activate_alerts(seeded.customer)
-    out["activate_alerts"] = len(api.requests) - start
+    out["activate_alerts (Customer)"] = len(api.requests) - start
+
+    for label, call in (
+            ("activate_alerts (company id)", lambda a, sc: a.activate_alerts(sc.company_id)),
+            ("sync_lines (Customer)", lambda a, sc: a.sync_lines(sc.customer)),
+            ("sync_lines (company id)", lambda a, sc: a.sync_lines(sc.company_id)),
+            ("license_report (Customer)", lambda a, sc: a.license_report(sc.customer)),
+            ("license_report (company id)", lambda a, sc: a.license_report(sc.company_id))):
+        fresh = FakeAPI()
+        sc = fresh.seed_customer(teams=teams)
+        start = len(fresh.requests)
+        call(fresh.client(role="admin").accounts, sc)
+        out[label] = len(fresh.requests) - start
 
     ids = api.seed_calls(3)
     start = len(api.requests)

@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
+import threading
+
 import httpx
 
 from ._base import Namespace, unwrap
@@ -125,7 +127,8 @@ class _Config(dict):
         super().__setitem__(key, _wrap(value))
 
     def __repr__(self) -> str:
-        return "{" + ", ".join(f"{k!r}: {'***' if _is_secret(k) else repr(v)}" for k, v in self.items()) + "}"
+        from ._redact import redact
+        return repr(redact(dict(self)))
 
     __str__ = __repr__
 
@@ -425,6 +428,7 @@ class Accounts(Namespace):
         self._me: Optional[Dict[str, Any]] = None
         self._verticals: Optional[List[Dict[str, Any]]] = None
         self._connector_types: Optional[List[str]] = None
+        self._local = threading.local()  # which helper call is running (for "read live in this call")
 
     # ------------------------------------------------------------------ plumbing
 
@@ -445,6 +449,8 @@ class Accounts(Namespace):
         raise AccountError(run.step, run.result, exc) from exc
 
     def _resolve(self, customer: CustomerRef) -> Customer:
+        """The customer for this helper call. Starts a new call: teams read from here on count as live."""
+        self._local.call = object()  # a token unique to this call
         if isinstance(customer, Customer):
             return self._sync(customer)
         if isinstance(customer, str) and customer.strip():
@@ -476,8 +482,11 @@ class Accounts(Namespace):
     def _live(self, team: Team, need: Iterable[str] = ()) -> Team:
         """Read the team's groups and rules now and put their ids on ``team``. Raises InvalidRequestError
         when a group in ``need`` (Team.groups field names) is missing."""
-        fresh = self._read_team(team.location_id, team.name, team.kind)
-        team.groups, team.rules = fresh.groups, fresh.rules
+        call = getattr(self._local, "call", None)
+        if call is None or getattr(team, "_read_in_call", None) is not call:
+            groups, rules = self._read_groups_rules(team.location_id)
+            team.groups, team.rules = groups, rules
+            team._read_in_call = getattr(self._local, "call", None)  # type: ignore[attr-defined]
         missing = [TEAM_GROUPS[f] for f in need if getattr(team.groups, f) is None]
         if missing:
             raise InvalidRequestError(f"{team.name}: group {', '.join(missing)} is missing; run create_customer "
@@ -515,15 +524,9 @@ class Accounts(Namespace):
         raise InvalidRequestError(f"Unknown vertical {vertical!r}: use an id or key from list_verticals()")
 
     def _check_connector(self, cs: Optional[ConnectorSpec], required: bool = False) -> None:
-        """The local checks, then the type against the API's list (one request, cached)."""
+        """The local checks only. The type's value is the platform's to judge: it refuses a type it does
+        not have (the SDK passes any type through, with no list read first)."""
         _check_connector_local(cs, required)
-        if cs is None:
-            return
-        if self._connector_types is None:
-            rows = unwrap(self._c.connectors.list_connector_types()) or []
-            self._connector_types = [r.get("key") for r in rows if isinstance(r, dict) and r.get("key")]
-        if cs.type not in self._connector_types:
-            raise InvalidRequestError(f"Unknown connector type {cs.type!r}: one of {self._connector_types}")
 
     # ------------------------------------------------------------------ reading the layout
 
@@ -556,16 +559,22 @@ class Accounts(Namespace):
             break
         return cust
 
-    def _read_team(self, location_id: str, name: str, kind: str) -> Team:
+    def _read_groups_rules(self, location_id: str) -> Tuple[TeamGroups, TeamRules]:
         c = self._c
-        team = Team(location_id=location_id, name=name, kind=kind)
+        groups, rules = TeamGroups(), TeamRules()
         by_name = {g.get("group_name"): g["id"] for g in c.groups.iter_user_groups(location_id)}
         for f, gname in TEAM_GROUPS.items():
-            setattr(team.groups, f, by_name.get(gname))
-        rules = {r.get("name"): r["id"] for r in c.first_alert.iter_alert_rules(location_id)}
+            setattr(groups, f, by_name.get(gname))
+        found = {r.get("name"): r["id"] for r in c.first_alert.iter_alert_rules(location_id)}
         for key, d in RULES.items():
-            setattr(team.rules, key, rules.get(d.name))
+            setattr(rules, key, found.get(d.name))
+        return groups, rules
+
+    def _read_team(self, location_id: str, name: str, kind: str) -> Team:
+        team = Team(location_id=location_id, name=name, kind=kind)
+        team.groups, team.rules = self._read_groups_rules(location_id)
         self._read_connector(team)
+        team._read_in_call = getattr(self._local, "call", None)  # type: ignore[attr-defined]
         return team
 
     def _read_connector(self, team: Team) -> None:
@@ -622,7 +631,7 @@ class Accounts(Namespace):
         _check_connector_local(spec.connector)
         for f in ("reseller_id", "company_code", "company_id", "sso_domain"):
             if _str(getattr(spec, f), f, required=False) and f in ("reseller_id", "company_id"):
-                check_path_value(getattr(spec, f).strip(), f)
+                check_path_value(getattr(spec, f), f)
         for f in ("mfa_off", "reactivate"):
             if not isinstance(getattr(spec, f), bool):
                 raise InvalidRequestError(f"{f}: True or False")
@@ -877,7 +886,7 @@ class Accounts(Namespace):
         the end, once everything else is built), else None."""
         name = cs.name or f"{team.name} phone system"
         conns = self._c.connectors
-        config = dict(cs.config)
+        config = _Config(cs.config)  # sent as given; printed (and in tracebacks) with its secrets hidden
         found = self._find_connector(team.location_id, cs, name)
         label = f"connector:{team.name}"
         if found is not None:
@@ -1255,7 +1264,9 @@ class Accounts(Namespace):
         if isinstance(customer, Customer) and team is not None:
             self._team(customer, team)
         self._require_admin()
-        cust = self._resolve(customer)
+        return self._members(self._resolve(customer), license, team)
+
+    def _members(self, cust: Customer, license: Optional[str], team: Optional[TeamRef]) -> List[Member]:
         lid = self._team(cust, team).location_id if team is not None else None
         out = []
         for p in self._index(cust).values():
@@ -1271,7 +1282,7 @@ class Accounts(Namespace):
         _check_customer_ref(customer)
         self._require_admin()
         cust = self._resolve(customer)
-        members = self.list_members(cust)
+        members = self._members(cust, None, None)  # the customer is read once
         by: Dict[str, List[Member]] = {k: [] for k in LICENSES}
         for m in members:
             by[m.license].append(m)
@@ -2119,7 +2130,7 @@ def _check_connector_local(cs: Optional[ConnectorSpec], required: bool = False) 
         return
     if not isinstance(cs, ConnectorSpec):
         raise InvalidRequestError("connector must be a ConnectorSpec")
-    _str(cs.type, "connector.type")
+    _str(cs.type, "connector.type")  # its value is checked by the API's own type list, not the spec
     _str(cs.name, "connector.name", required=False)
     if isinstance(cs.timeout, bool) or not isinstance(cs.timeout, (int, float)) or cs.timeout < 0:
         raise InvalidRequestError("connector.timeout: a number of seconds")
@@ -2132,9 +2143,9 @@ def _check_customer_ref(customer: Any) -> None:
     if isinstance(customer, Customer):
         check_path_value(customer.company_id, "customer.company_id")
         return
-    if not isinstance(customer, str) or not customer.strip():
+    if not isinstance(customer, str):
         raise InvalidRequestError("customer: a Customer or a company id")
-    check_path_value(customer.strip(), "customer")
+    check_path_value(customer, "customer")  # nothing trimmed
 
 
 def _check_team_ref(team: Any, required: bool = True) -> None:
@@ -2175,7 +2186,7 @@ def _check_invite(invite: Any) -> None:
 
 
 def _check_user_id(user_id: Any) -> None:
-    check_path_value(_str(user_id, "user_id"), "user_id")
+    check_path_value(user_id, "user_id")  # nothing trimmed
 
 
 def _dedupe_teams(teams: List[Team]) -> List[Team]:

@@ -103,7 +103,30 @@ def delivery_vectors():
              fa({"ｱ": "half-width katakana", "a": "ascii", "דּ": "hebrew presentation form",
                  "alert_id": "fa-keys", "\U0001F600": "emoji (surrogates D83D DE00)"}))
     assert k1 == k2
-    for name, raw in (("lone surrogate (refused)", '{"alert_id": "fa-bad", "text": "\\ud800"}'),
+    add("an event with no type: prefix \"unknown\"", '{"version": "2.0", "data": {"a": 1}}')
+    assert v[-1]["key"].startswith("unknown:")
+    add("an event whose type is not a string: prefix \"unknown\"", '{"type": 5, "data": 1}')
+    assert v[-1]["key"].startswith("unknown:")
+
+    def depth(n):  # a First Alert body nested exactly n levels (the top-level object is level 1)
+        inner = "{}"
+        for _ in range(n - 2):
+            inner = '{"x": ' + inner + "}"
+        return '{"alert_id": "fa-depth", "p": ' + inner + "}"
+    add("nested 64 levels (accepted)", depth(64))
+    assert not v[-1]["error"]
+    for bad in ("", "..", "a/b", "a\n", " a"):
+        raw = ac(lambda e, bad=bad: e["call"].update(id=bad))
+        assert key_of(raw)[1], bad
+        v.append({"name": f"call.id {bad!r} (refused: not a plain id)", "raw": raw, "key": None, "error": True})
+    raw = ac(lambda e: e.update(location_id="a/b"))
+    assert key_of(raw)[1]
+    v.append({"name": "location_id 'a/b' (refused: not a plain id)", "raw": raw, "key": None, "error": True})
+    for name, raw in (("nested 65 levels (refused)", depth(65)),
+                      ("nested 5000 levels (refused, without a recursion error)",
+                       '{"alert_id": "fa-deep", "p": ' + "[" * 5000 + "]" * 5000 + "}"),
+                      ("First Alert id with a trailing newline (refused)", '{"alert_id": "fa-1\\n"}'),
+                      ("lone surrogate (refused)", '{"alert_id": "fa-bad", "text": "\\ud800"}'),
                       ("lone low surrogate in an After Call field (refused)",
                        ac(lambda e: e["summary"].update(text="x")).replace('"x"', '"\\udc00"')),
                       ("duplicate object keys (refused)", '{"alert_id": "fa-dup", "alert_id": "fa-dup2"}'),
@@ -154,7 +177,7 @@ def canonical_vectors():
 
 
 def retry_after_vectors():
-    headers = ["0", "5", "1.5", "120", "007", "999999999", "999999999.25", "1234567890", "-1", "", " 5", "5 ", "1e2",
+    headers = ["0", "5", "5\n", "1.5", "120", "007", "999999999", "999999999.25", "1234567890", "-1", "", " 5", "5 ", "1e2",
                "INF", "NaN", "Infinity", "Wed, 21 Oct 2015 07:28:00 GMT", "1.", ".5", "+5", "0x10", "1,5", "5s"]
     return [{"header": h, "seconds": parse_retry_after(h)} for h in headers]
 
@@ -205,6 +228,16 @@ def parse_vectors():
     assert add("an unknown field", lambda e: e.update(extra=1), reason="unknown fields are dropped") == "ok"
     assert add("another event type", lambda e: e.update(type="something_new"), reason="UnknownEvent: answer 2xx") == "unknown"
     assert add("type missing", lambda e: e.pop("type"), reason="UnknownEvent: answer 2xx") == "unknown"
+    for bad in ("", "..", "a/b", "a\n", " a"):
+        assert add(f"call.id {bad!r}", lambda e, bad=bad: e["call"].update(id=bad),
+                   reason="call.id must be a plain id: [A-Za-z0-9_-]{1,128}, whole value, not trimmed") == "refused"
+    assert add("location_id 'a/b'", lambda e: e.update(location_id="a/b"), reason="location_id must be a plain id") == "refused"
+    deep = copy.deepcopy(s)
+    inner: dict = {}
+    for _ in range(64):
+        inner = {"x": inner}
+    deep["summary"]["text"] = inner
+    assert add("nested deeper than 64 levels", raw=dumps(deep), reason="at most 64 levels") == "refused"
     assert add("a JSON array", raw="[1, 2]", reason="not an object") == "refused"
     assert add("not JSON", raw="{", reason="not JSON") == "refused"
     return out
@@ -247,6 +280,28 @@ def strictness_vectors():
     return [{"name": n, "method": m, "path": p, "query": qq, "body": b, "status": st} for n, m, p, qq, b, st in q]
 
 
+def path_vectors():
+    from intelligence_cloud._spec import check_path_value
+    from intelligence_cloud.errors import InvalidRequestError
+    values = ["..", ".", "a/b", "a%2Fb", "a?b", "a#b", "a\\b", " a", "a ", "a\n", "a\r", "a\tb", "", "a" * 128,
+              "a" * 129, "0193b6c2-6b29-7a51-b0e4-1c8f3d5e7a02", "a\u0085b", "\ufeffa", "a\u00a0b", "a\u2028b",
+              "a\u3000b", "\U0001F600", "x\U0001F600y", "..a", "a.b", "user_1-2", "é", "a:b", "a@b"]
+    out = []
+    for value in values:
+        try:
+            check_path_value(value, "id")
+            accepted = True
+        except InvalidRequestError:
+            accepted = False
+        out.append({"value": value, "accepted": accepted, "trimmed_first": False})
+    expect_refused = {"..", ".", "a/b", "a%2Fb", "a?b", "a#b", "a\\b", " a", "a ", "a\n", "a\r", "a\tb", "", "a" * 129,
+                      "a\u0085b", "\ufeffa", "a\u00a0b", "a\u2028b", "a\u3000b"}
+    for e in out:
+        if (e["value"] in expect_refused) == e["accepted"]:
+            raise SystemExit(f"path rule mismatch for {e['value']!r}")
+    return out
+
+
 def main() -> None:
     files = {
         "delivery_key_vectors.json": delivery_vectors(),
@@ -254,12 +309,17 @@ def main() -> None:
         "retry_after_vectors.json": retry_after_vectors(),
         "after_call_parse_vectors.json": parse_vectors(),
         "fake_strictness_vectors.json": strictness_vectors(),
+        "path_argument_vectors.json": path_vectors(),
     }
     dirs = [OUT] + [pathlib.Path(a) for a in sys.argv[1:]]
     for d in dirs:
         d.mkdir(parents=True, exist_ok=True)
         for name, data in files.items():
             (d / name).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    counts = (HERE / "tests" / "unit" / "test_request_counts.py").read_text().split("\n\n\ndef _spec")[0]
+    for d in dirs[1:]:
+        (d / "request_counts_reference.py.txt").write_text(counts + "\n", encoding="utf-8")
+        (d / "SHARED_VECTORS_VERSION").write_text("3\n", encoding="utf-8")
     for name, data in files.items():
         print(f"{name}: {len(data)} entries")
 

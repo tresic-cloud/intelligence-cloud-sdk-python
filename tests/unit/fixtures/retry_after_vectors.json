@@ -8,6 +8,10 @@
   "seconds": 5.0
  },
  {
+  "header": "5\n",
+  "seconds": null
+ },
+ {
   "header": "1.5",
   "seconds": 1.5
  },

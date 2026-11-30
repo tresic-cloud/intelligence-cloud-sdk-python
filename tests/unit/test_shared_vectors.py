@@ -252,3 +252,14 @@ def test_a_hand_built_customer_with_another_companys_ids_is_refused():
     with pytest.raises(ic.InvalidRequestError):
         api.client(role="admin").accounts.activate_alerts(forged)
     assert api.writes_since(start) == []
+
+
+@pytest.mark.parametrize("v", load("path_argument_vectors.json"), ids=lambda v: repr(v["value"]))
+def test_path_argument_vectors(v):
+    from intelligence_cloud._spec import check_path_value
+    assert v["trimmed_first"] is False
+    if v["accepted"]:
+        assert check_path_value(v["value"], "id") == v["value"]
+    else:
+        with pytest.raises(ic.InvalidRequestError):
+            check_path_value(v["value"], "id")

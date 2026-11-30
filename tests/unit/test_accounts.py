@@ -244,29 +244,40 @@ def test_connector_spec_hides_secrets():
     assert "pbx.example.com" in text and cs.config["client_secret"] == "S3CRET"
 
 
-def test_connector_of_another_type_from_type_and_config(caplog):
-    # The published spec lists only "netsapiens", so strict mode would refuse another type: this test is
-    # about the SDK's generic path (a type the API adds later), so the fake runs without strictness.
-    api = FakeAPI(strict=False)
+def test_connector_config_is_sent_as_given_and_its_secrets_stay_hidden(caplog):
+    api = FakeAPI()
     caplog.set_level(logging.DEBUG)
-    other = ic.ConnectorSpec(type="examplepbx", config={"host": "pbx.example.com", "domain": "rb.example",
-                                                        "api_token": "T0KEN-SECRET"})
+    spec_with_extra = ic.ConnectorSpec(type="netsapiens", config={
+        "api_url": "https://pbx.example.com/ns-api/v2", "domain": "rb.example", "api_key": "T0KEN-SECRET",
+        "region": "us-central"})
     c = api.client()
-    cust = c.accounts.create_customer(spec(connector=other))
-    assert {x["type"] for x in api._connectors.values()} == {"examplepbx"}
-    assert all(x["config"]["host"] == "pbx.example.com" for x in api._connectors.values())
-    assert api._secrets_sent[0] == {"host": "pbx.example.com", "domain": "rb.example", "api_token": "T0KEN-SECRET"}
-    assert "T0KEN-SECRET" not in repr(cust) + caplog.text
+    cust = c.accounts.create_customer(spec(connector=spec_with_extra))
+    assert all(x["config"]["region"] == "us-central" for x in api._connectors.values())
+    assert api._secrets_sent[0]["api_key"] == "T0KEN-SECRET" and api._secrets_sent[0]["region"] == "us-central"
+    assert "T0KEN-SECRET" not in repr(cust) + caplog.text + repr(api.requests)
     start = len(api._calls)
-    c.accounts.create_customer(spec(connector=other, company_id=cust.company_id))
+    c.accounts.create_customer(spec(connector=spec_with_extra, company_id=cust.company_id))
     assert api.writes_since(start) == []
 
 
-def test_unknown_connector_type_is_refused_before_any_write(api, client):
+def test_a_connector_type_the_spec_does_not_list_still_reaches_the_request():
+    # The platform decides which types exist (the API's /connector-types list); the SDK passes any other
+    # type through as type plus settings. Only the testing module's strict mode checks the spec's enum.
+    api = FakeAPI(strict=False)
+    other = ic.ConnectorSpec(type="examplepbx", config={"host": "pbx.example.com", "api_token": "T0KEN-SECRET"})
+    cust = api.client().accounts.create_customer(spec(connector=other))
+    assert {x["type"] for x in api._connectors.values()} == {"examplepbx"}
+    assert api._secrets_sent[0] == {"host": "pbx.example.com", "api_token": "T0KEN-SECRET"}
+    assert "T0KEN-SECRET" not in repr(cust) + repr(api.requests)
+
+
+def test_an_unknown_connector_type_is_refused_by_the_platform_not_the_sdk():
+    api = FakeAPI(strict=False)  # the fake, like the platform, answers 422 for a type it does not have
     bad = ic.ConnectorSpec(type="nosuchpbx", config={"api_key": "K-SECRET"})
-    with pytest.raises(ic.InvalidRequestError) as e:
-        client.accounts.create_customer(spec(connector=bad))
-    assert "K-SECRET" not in str(e.value) and api.writes_since() == []
+    with pytest.raises(ic.AccountError) as e:
+        api.client().accounts.create_customer(spec(connector=bad))
+    assert isinstance(e.value.find(ic.ValidationError), ic.ValidationError) and "K-SECRET" not in str(e.value)
+    assert api.count("GET", "/connector-types") == 0
 
 
 def create_with_connector_stop(c, s):

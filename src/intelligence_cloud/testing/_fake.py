@@ -13,6 +13,7 @@ import httpx
 
 from .. import _spec
 from ..client import Client
+from .._redact import redact
 from ..errors import InvalidRequestError
 
 RESELLER = "00000000-0000-4000-8000-0000000000aa"
@@ -191,7 +192,7 @@ class FakeAPI:
     def count(self, method: str, pattern: str) -> int:
         """How many requests matched ``method`` and the path regex ``pattern`` (without /api/v1)."""
         rx = re.compile("^" + pattern + "$")
-        return sum(1 for r in self.requests if r.method == method and rx.match(r.path))
+        return sum(1 for r in self.requests if r.method == method and rx.fullmatch(r.path))
 
     def reset_log(self) -> None:
         """Forget the request log and the auth log (state is kept)."""
@@ -248,7 +249,7 @@ class FakeAPI:
 
     def _operation(self, method: str, path: str) -> Optional[str]:
         for m, rx, op_id in self._ops:
-            if m == method and rx.match(path):
+            if m == method and rx.fullmatch(path):
                 return op_id
         return None
 
@@ -311,7 +312,7 @@ class FakeAPI:
 
     def _take_failure(self, method: str, path: str) -> Optional[Dict[str, Any]]:
         for i, f in enumerate(self._next_failures):
-            if (f["method"] is None or f["method"] == method) and (f["path"] is None or f["path"].match(path)):
+            if (f["method"] is None or f["method"] == method) and (f["path"] is None or f["path"].fullmatch(path)):
                 return self._next_failures.pop(i)
         return None
 
@@ -391,7 +392,7 @@ class FakeAPI:
                 return _error(status, "FAKE_FAILURE", "Failed on purpose by FakeAPI.fail_write")
             self._fail = (left - 1, status)
         for method, rx, fn in self._routes:
-            m = rx.match(full)
+            m = rx.fullmatch(full)
             if m and method == request.method:
                 try:
                     out = fn(request, body, *m.groups())
@@ -958,16 +959,10 @@ class FakeAPI:
                            if g["location_id"] == lid and u["id"] in g["members"]]}
 
 
-_MASK_WORDS = ("key", "secret", "token", "password", "passwd", "pwd", "credential", "auth")
-
-
 def _masked(value: Any) -> Any:
-    """A copy with the values of secret-named fields replaced by "***", at any depth."""
-    if isinstance(value, dict):
-        return {k: ("***" if any(w in str(k).lower() for w in _MASK_WORDS) else _masked(v)) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_masked(v) for v in value]
-    return value
+    """A copy safe to log: secret-named values as "***" and URL fields with their path hidden, at any
+    depth (the SDK's own redaction rule)."""
+    return redact(value)
 
 
 NETWORK_FAILURES = ("connect", "read_timeout", "write_timeout", "undecodable")
@@ -992,15 +987,15 @@ def _real_date(y: str, m: str, d: str) -> bool:
 
 
 def _format_problem(fmt: Optional[str], value: str) -> Optional[str]:
-    if fmt == "uuid" and not UUID_RE.match(value):
+    if fmt == "uuid" and not UUID_RE.fullmatch(value):
         return "not a UUID (hyphenated, all lower or all upper case)"
     if fmt == "date-time":
-        m = DATE_TIME_RE.match(value)
+        m = DATE_TIME_RE.fullmatch(value)
         if (not m or not _real_date(*m.group(1, 2, 3)) or int(m.group(4)) > 23 or int(m.group(5)) > 59
                 or int(m.group(6)) > 59 or (m.group(9) and (int(m.group(9)) > 23 or int(m.group(10)) > 59))):
             return "not an RFC 3339 date-time (YYYY-MM-DDTHH:MM:SS, then Z or +HH:MM)"
     if fmt == "date":
-        m = DATE_RE.match(value)
+        m = DATE_RE.fullmatch(value)
         if not m or not _real_date(*m.groups()):
             return "not a date (YYYY-MM-DD)"
     return None
@@ -1049,7 +1044,7 @@ def _query_problem(q: Mapping[str, Any], raw: str) -> Optional[str]:
     for v in values:
         it = item.get("type")
         if it == "integer":
-            if not INTEGER_RE.match(v):
+            if not INTEGER_RE.fullmatch(v):
                 return "must be a whole number"
             n = int(v)
             if "minimum" in item and n < item["minimum"] or "maximum" in item and n > item["maximum"]:

@@ -19,6 +19,12 @@
 - **One Retry-After rule:** only decimal seconds count; anything else means the client's own backoff. `RateLimitError.retry_after` is a float or None.
 - **A passed `Customer` is kept current:** helpers check it against the live location list (one request) and re-read it when it differs; group and rule ids are read live for the teams they touch; a Customer carrying another company's locations is refused. `Customer.refreshed_at` is new.
 - Testing module: `fail_next(..., after_processing=False)` fails before the platform acts by default (a renewal's 429 keeps its token); strict mode uses explicit patterns for numbers, dates, date-times and uuids and checks body enums and formats (the generator now keeps them in the bundled spec); secret-named values are masked in the request log.
+- **Whole-value checks and one path rule:** every pattern validates the whole value (a trailing newline no longer passes); a path argument is 1-128 code points with no `/ \ ? #` `%`, control characters or whitespace, never trimmed.
+- **Event safety:** bodies nested deeper than 64 levels are refused (`WebhookPayloadError`) without recursion; `call.id`, `location_id` and First Alert ids must be plain ids (`[A-Za-z0-9_-]{1,128}`); an event with no string `type` has the delivery-key prefix `unknown`.
+- **Top-level body types are checked before sending** for every generated method and helper; allowed values (enums) are left to the platform, so a connector type the spec does not list still reaches the API. The account layer no longer reads the connector-type list before a connector write.
+- **Sign-in is not retried after a timeout or reset once the request was sent** (still after a failure that never left, a 5xx, or a 429 within the wait limit).
+- **Secrets stay out of tracebacks:** request bodies, headers and webhook addresses travel in types whose printed form hides secret-named values and URL paths; the refresh token stays inside `Tokens`.
+- `license_report` reads the customer once; a team read earlier in the same helper call is not read again.
 - Connector waits count the check intervals as well as the clock, so a replaced `sleep` (tests) cannot spin for the whole timeout.
 - README: "Retries" with worst-case blocking time, "Testing your code", "Running helpers from more than one process", "How many requests" (pinned by a test), the error tree. SDK documentation links now point to the SDK pages (https://docs.intelligence.cloud/sdk/, /sdk/quick-start, /sdk/reference, /sdk/events, /sdk/configuration, /sdk/downloads); API links stay https://docs.intelligence.cloud/api and https://docs.intelligence.cloud/reference. The examples ship in the source distribution, not the wheel, and the README says so. Package metadata links to the SDK pages, with "Changelog" on https://docs.intelligence.cloud/sdk/downloads.
 - Examples use one fictional customer, Riverbend Auto Group, and the variables `IC_ADMIN_EMAIL` / `IC_ADMIN_PASSWORD` and `IC_USER_EMAIL` / `IC_USER_PASSWORD` (`IC_DATA_*` still read by the examples as a fallback).
@@ -39,6 +45,9 @@
 | `AfterCallCall.call_date` and `AfterCallEvent.timestamp` were always set | Optional (None when the text is not a date) |
 | Retry-After values such as `" 5"` or `"1e2"` were honoured | Treated as absent: backoff applies |
 | Bodies with duplicate keys or NaN were parsed | Refused with `WebhookPayloadError` |
+| Ids such as `" a"` were trimmed, and `"a\n"` passed | Refused, never trimmed |
+| A body value of the wrong JSON type was sent | Refused before sending |
+| Event `call.id` / `location_id` could be any string | Plain ids only; deeper than 64 levels refused |
 | An id inside an app link could be any string | Links carry only ids of letters, digits, `-` and `_`; `reference()` refuses others and briefs with such an id get `link=None` |
 | `parse_first_alert_event` refused non-UUID ids and lower-cased ids | Ids of letters, digits, `-` and `_` (at most 128), kept as sent |
 | A sign-in 429 always waited `login_rate_limit_wait` once | It waits only when `Retry-After` fits in that limit; otherwise raises at once |
