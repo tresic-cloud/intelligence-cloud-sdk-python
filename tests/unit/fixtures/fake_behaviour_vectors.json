@@ -1,0 +1,807 @@
+[
+ {
+  "name": "connect failure during sign-in: retried, then succeeds",
+  "setup": {
+   "seed": "none"
+  },
+  "steps": [
+   {
+    "knob": "fail_next",
+    "args": {
+     "network": "connect",
+     "path": "/auth/login"
+    }
+   },
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   }
+  ],
+  "expect": {
+   "requests": 1,
+   "auth_log": [
+    "login",
+    "login"
+   ]
+  }
+ },
+ {
+  "name": "connect failure on a read: retried up to max_retries, then NetworkError (never sent)",
+  "setup": {
+   "seed": "none",
+   "clients": {
+    "a": {
+     "role": "user",
+     "max_retries": 3
+    }
+   }
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   },
+   {
+    "knob": "network_down",
+    "args": {}
+   },
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "error": "NetworkError",
+     "request_sent": false
+    }
+   }
+  ],
+  "expect": {
+   "requests": 5,
+   "auth_log": [
+    "login"
+   ],
+   "counts": [
+    {
+     "method": "GET",
+     "path": "/me",
+     "count": 5
+    }
+   ]
+  }
+ },
+ {
+  "name": "503 four times on a read: four requests, then the 503",
+  "setup": {
+   "seed": "none",
+   "clients": {
+    "a": {
+     "role": "user",
+     "max_retries": 3
+    }
+   }
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   },
+   {
+    "knob": "fail_next",
+    "args": {
+     "status": 503,
+     "path": "/me"
+    }
+   },
+   {
+    "knob": "fail_next",
+    "args": {
+     "status": 503,
+     "path": "/me"
+    }
+   },
+   {
+    "knob": "fail_next",
+    "args": {
+     "status": 503,
+     "path": "/me"
+    }
+   },
+   {
+    "knob": "fail_next",
+    "args": {
+     "status": 503,
+     "path": "/me"
+    }
+   },
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "error": "ApiError",
+     "status": 503
+    }
+   }
+  ],
+  "expect": {
+   "requests": 5,
+   "counts": [
+    {
+     "method": "GET",
+     "path": "/me",
+     "count": 5
+    }
+   ]
+  }
+ },
+ {
+  "name": "429 with Retry-After within the limit: waited, then retried",
+  "setup": {
+   "seed": "none"
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   },
+   {
+    "knob": "fail_next",
+    "args": {
+     "status": 429,
+     "retry_after": 1,
+     "path": "/me"
+    }
+   },
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   }
+  ],
+  "expect": {
+   "requests": 3
+  }
+ },
+ {
+  "name": "429 with Retry-After beyond the limit: RateLimitError at once",
+  "setup": {
+   "seed": "none"
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   },
+   {
+    "knob": "fail_next",
+    "args": {
+     "status": 429,
+     "retry_after": 120,
+     "path": "/me"
+    }
+   },
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "error": "RateLimitError",
+     "status": 429
+    }
+   }
+  ],
+  "expect": {
+   "requests": 2
+  }
+ },
+ {
+  "name": "connect failure on token renewal: the same refresh token is sent again",
+  "setup": {
+   "seed": "none"
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   },
+   {
+    "knob": "expire_access_tokens",
+    "args": {}
+   },
+   {
+    "knob": "fail_next",
+    "args": {
+     "network": "connect",
+     "path": "/auth/refresh"
+    }
+   },
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   }
+  ],
+  "expect": {
+   "auth_log": [
+    "login",
+    "refresh",
+    "refresh"
+   ],
+   "requests": 3
+  }
+ },
+ {
+  "name": "5xx on renewal before processing: not resent; the client signs in",
+  "setup": {
+   "seed": "none"
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   },
+   {
+    "knob": "expire_access_tokens",
+    "args": {}
+   },
+   {
+    "knob": "fail_next",
+    "args": {
+     "status": 502,
+     "path": "/auth/refresh"
+    }
+   },
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   }
+  ],
+  "expect": {
+   "auth_log": [
+    "login",
+    "refresh",
+    "login"
+   ],
+   "requests": 3
+  }
+ },
+ {
+  "name": "5xx on renewal after processing (token rotated): not resent, no reuse; the client signs in",
+  "setup": {
+   "seed": "none"
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   },
+   {
+    "knob": "expire_access_tokens",
+    "args": {}
+   },
+   {
+    "knob": "fail_next",
+    "args": {
+     "status": 502,
+     "path": "/auth/refresh",
+     "after_processing": true
+    }
+   },
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   }
+  ],
+  "expect": {
+   "auth_log": [
+    "login",
+    "refresh",
+    "login"
+   ],
+   "requests": 3
+  }
+ },
+ {
+  "name": "refresh-token reuse from a second client of the same login ends every session of that login",
+  "setup": {
+   "seed": "customer",
+   "clients": {
+    "a": {
+     "role": "user",
+     "as_user": "{email:base.user11}"
+    },
+    "b": {
+     "role": "user",
+     "as_user": "{email:base.user11}"
+    }
+   }
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   },
+   {
+    "knob": "copy_tokens",
+    "from": "a",
+    "to": "b"
+   },
+   {
+    "knob": "expire_access_tokens",
+    "args": {}
+   },
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   },
+   {
+    "client": "b",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   },
+   {
+    "client": "a",
+    "call": "account.get_me",
+    "args": {},
+    "expect": {
+     "ok": true
+    }
+   }
+  ],
+  "expect": {
+   "auth_log": [
+    "login",
+    "refresh",
+    "refresh_reused",
+    "login",
+    "refresh",
+    "login"
+   ]
+  }
+ },
+ {
+  "name": "a create after a connect failure is not retried: one request, NetworkError (never sent)",
+  "setup": {
+   "seed": "customer",
+   "clients": {
+    "a": {
+     "role": "admin"
+    }
+   }
+  },
+  "steps": [
+   {
+    "knob": "fail_next",
+    "args": {
+     "network": "connect",
+     "method": "POST",
+     "path": "/locations/[^/]+/user-groups"
+    }
+   },
+   {
+    "client": "a",
+    "call": "groups.create_user_group",
+    "args": {
+     "location_id": "{location_id}",
+     "body": {
+      "group_name": "Night Shift"
+     }
+    },
+    "expect": {
+     "error": "NetworkError",
+     "request_sent": false
+    }
+   }
+  ],
+  "expect": {
+   "counts": [
+    {
+     "method": "POST",
+     "path": "/locations/[^/]+/user-groups",
+     "count": 1
+    }
+   ]
+  }
+ },
+ {
+  "name": "strict: a connector type the spec does not list is refused (422)",
+  "setup": {
+   "seed": "customer",
+   "clients": {
+    "a": {
+     "role": "admin"
+    }
+   }
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "connectors.create_connector",
+    "args": {
+     "location_id": "{location_id}",
+     "wait": false,
+     "body": {
+      "name": "x",
+      "type": "examplepbx",
+      "config": {
+       "host": "pbx.example.com"
+      }
+     }
+    },
+    "expect": {
+     "error": "ValidationError",
+     "status": 422
+    }
+   }
+  ]
+ },
+ {
+  "name": "non-strict: a connector type the spec does not list goes through",
+  "setup": {
+   "seed": "customer",
+   "strict": false,
+   "clients": {
+    "a": {
+     "role": "admin"
+    }
+   }
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "connectors.create_connector",
+    "args": {
+     "location_id": "{location_id}",
+     "wait": false,
+     "body": {
+      "name": "x",
+      "type": "examplepbx",
+      "config": {
+       "host": "pbx.example.com"
+      }
+     }
+    },
+    "expect": {
+     "ok": true
+    }
+   }
+  ]
+ },
+ {
+  "name": "strict: an unknown query parameter is refused (400)",
+  "setup": {
+   "seed": "customer"
+  },
+  "steps": [
+   {
+    "call": "raw",
+    "args": {
+     "method": "GET",
+     "path": "/calls",
+     "query": {
+      "page_size": "10"
+     }
+    },
+    "expect": {
+     "status": 400
+    }
+   }
+  ]
+ },
+ {
+  "name": "non-strict: an unknown query parameter is ignored",
+  "setup": {
+   "seed": "customer",
+   "strict": false
+  },
+  "steps": [
+   {
+    "call": "raw",
+    "args": {
+     "method": "GET",
+     "path": "/calls",
+     "query": {
+      "page_size": "10"
+     }
+    },
+    "expect": {
+     "status": 200
+    }
+   }
+  ]
+ },
+ {
+  "name": "strict: an unknown body field is refused (422)",
+  "setup": {
+   "seed": "customer"
+  },
+  "steps": [
+   {
+    "call": "raw",
+    "args": {
+     "method": "PATCH",
+     "path": "/locations/{location_id}/insights-hub/config",
+     "body": {
+      "monitor_all_numbers": false,
+      "zzz": 1
+     }
+    },
+    "expect": {
+     "status": 422
+    }
+   }
+  ]
+ },
+ {
+  "name": "non-strict: an unknown body field is ignored",
+  "setup": {
+   "seed": "customer",
+   "strict": false
+  },
+  "steps": [
+   {
+    "call": "raw",
+    "args": {
+     "method": "PATCH",
+     "path": "/locations/{location_id}/insights-hub/config",
+     "body": {
+      "monitor_all_numbers": false,
+      "zzz": 1
+     }
+    },
+    "expect": {
+     "status": 200
+    }
+   }
+  ]
+ },
+ {
+  "name": "connector ends in error, then a re-run with the outcome active completes",
+  "setup": {
+   "seed": "customer",
+   "clients": {
+    "a": {
+     "role": "admin"
+    }
+   }
+  },
+  "steps": [
+   {
+    "knob": "connector_outcome",
+    "args": {
+     "value": "error"
+    }
+   },
+   {
+    "client": "a",
+    "call": "accounts.add_team",
+    "args": {
+     "company_id": "{company_id}",
+     "team": {
+      "name": "Riverbend - East",
+      "street": "9 Lake St",
+      "city": "Springfield",
+      "state": "IL",
+      "country": "US",
+      "zipcode": "62702",
+      "vertical": "service-providers"
+     },
+     "connector": {
+      "type": "netsapiens",
+      "config": {
+       "api_url": "https://pbx.example.com/ns-api/v2",
+       "domain": "east.example.com",
+       "api_key": "example-key"
+      },
+      "timeout": 60
+     }
+    },
+    "expect": {
+     "error": "AccountError",
+     "cause": "ConnectorError"
+    }
+   },
+   {
+    "knob": "connector_outcome",
+    "args": {
+     "value": "active"
+    }
+   },
+   {
+    "client": "a",
+    "call": "accounts.add_team",
+    "args": {
+     "company_id": "{company_id}",
+     "team": {
+      "name": "Riverbend - East",
+      "street": "9 Lake St",
+      "city": "Springfield",
+      "state": "IL",
+      "country": "US",
+      "zipcode": "62702",
+      "vertical": "service-providers"
+     },
+     "connector": {
+      "type": "netsapiens",
+      "config": {
+       "api_url": "https://pbx.example.com/ns-api/v2",
+       "domain": "east.example.com",
+       "api_key": "example-key"
+      },
+      "timeout": 60
+     }
+    },
+    "expect": {
+     "ok": true,
+     "connector_status": "active"
+    }
+   }
+  ]
+ },
+ {
+  "name": "sign-in answers mfa_required",
+  "setup": {
+   "seed": "none"
+  },
+  "steps": [
+   {
+    "knob": "fail_next",
+    "args": {
+     "sign_in": "mfa_required"
+    }
+   },
+   {
+    "client": "a",
+    "call": "login",
+    "args": {},
+    "expect": {
+     "error": "MfaRequiredError"
+    }
+   }
+  ],
+  "expect": {
+   "auth_log": [
+    "login"
+   ],
+   "requests": 0
+  }
+ },
+ {
+  "name": "sign-in answers password_expired",
+  "setup": {
+   "seed": "none"
+  },
+  "steps": [
+   {
+    "knob": "fail_next",
+    "args": {
+     "sign_in": "password_expired"
+    }
+   },
+   {
+    "client": "a",
+    "call": "login",
+    "args": {},
+    "expect": {
+     "error": "PasswordExpiredError"
+    }
+   }
+  ]
+ },
+ {
+  "name": "sign-in answers invalid_credentials (401)",
+  "setup": {
+   "seed": "none"
+  },
+  "steps": [
+   {
+    "knob": "fail_next",
+    "args": {
+     "sign_in": "invalid_credentials"
+    }
+   },
+   {
+    "client": "a",
+    "call": "login",
+    "args": {},
+    "expect": {
+     "error": "AuthError",
+     "status": 401
+    }
+   }
+  ]
+ },
+ {
+  "name": "a person sees only their own calls; a manager sees the team's",
+  "setup": {
+   "seed": "customer+calls",
+   "clients": {
+    "a": {
+     "role": "user",
+     "as_user": "{email:base.user11}"
+    },
+    "b": {
+     "role": "user",
+     "as_user": "{email:dana.cho}"
+    }
+   }
+  },
+  "steps": [
+   {
+    "client": "a",
+    "call": "conversations.calls",
+    "args": {},
+    "expect": {
+     "ok": true,
+     "count": 1
+    }
+   },
+   {
+    "client": "b",
+    "call": "conversations.calls",
+    "args": {},
+    "expect": {
+     "ok": true,
+     "count": 2
+    }
+   }
+  ]
+ }
+]

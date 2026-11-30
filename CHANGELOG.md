@@ -25,6 +25,12 @@
 - **Sign-in is not retried after a timeout or reset once the request was sent** (still after a failure that never left, a 5xx, or a 429 within the wait limit).
 - **Secrets stay out of tracebacks:** request bodies, headers and webhook addresses travel in types whose printed form hides secret-named values and URL paths; the refresh token stays inside `Tokens`.
 - `license_report` reads the customer once; a team read earlier in the same helper call is not read again.
+- **Typed account results:** `license_report`, `activate_alerts`, `sync_lines`, `remove_user` and `offboard_customer` return frozen dataclasses (`LicenseReport`, `AlertActivation` with `NoManagerTeam`, `LineSyncReport` with `TeamLines` and `LineDiff`, `RemovalSummary`, `OffboardSummary`) with the same field names in every SDK; they still support `result["key"]`, `"key" in result`, `.get()` and equality with a dict, and `to_dict()`.
+- **Lines** must be the whole value `+?[0-9*#]{1,32}`; anything else (a space, a dash) raises `InvalidRequestError` before any request.
+- **Out-of-order deliveries:** `is_older(event, stored)` compares the events' own timestamps; the receiver flow is parse, seen, compare with what is stored, upsert, remember. When two deliveries carry the same timestamp, the later arrival wins.
+- `Member.teams` lists every team the person is on after the call; `conversations.teams()` lists teams first (in name order) and Management last; error messages name the parameters as the caller wrote them (`number`/`search` for `calls`).
+- A connector found still settling when a helper runs again is checked again and restarted once if it does not settle.
+- Testing module: `requests` logs every request with what answered it (`answer`); `auth_log` logs every sign-in and renewal attempt; `connector_outcome` applies to connection attempts made after it is set, and `settle_connector` settles a waiting one; `client(as_user=...)` signs in as a seeded person (`seed_customer` returns `people`); `seed_calls(recording=..., topics=...)`; `fail_next(sign_in=...)`; strict mode off lets an unlisted connector type through. Shared behaviour scenarios in `fake_behaviour_vectors.json`.
 - Connector waits count the check intervals as well as the clock, so a replaced `sleep` (tests) cannot spin for the whole timeout.
 - README: "Retries" with worst-case blocking time, "Testing your code", "Running helpers from more than one process", "How many requests" (pinned by a test), the error tree. SDK documentation links now point to the SDK pages (https://docs.intelligence.cloud/sdk/, /sdk/quick-start, /sdk/reference, /sdk/events, /sdk/configuration, /sdk/downloads); API links stay https://docs.intelligence.cloud/api and https://docs.intelligence.cloud/reference. The examples ship in the source distribution, not the wheel, and the README says so. Package metadata links to the SDK pages, with "Changelog" on https://docs.intelligence.cloud/sdk/downloads.
 - Examples use one fictional customer, Riverbend Auto Group, and the variables `IC_ADMIN_EMAIL` / `IC_ADMIN_PASSWORD` and `IC_USER_EMAIL` / `IC_USER_PASSWORD` (`IC_DATA_*` still read by the examples as a fallback).
@@ -37,6 +43,9 @@
 | `MfaRequiredError` derived from `IntelligenceCloudError` only | It is an `AuthError` (status 200, code `mfa_required`): an `except AuthError` now catches it |
 | `ConnectorTimeoutError` was not a `ConnectorError` | It is: an `except ConnectorError` now catches timeouts too (put `except ConnectorTimeoutError` first to tell them apart) |
 | `FrontlineRequiredError` derived from `IntelligenceCloudError` only | It is a `WrongLoginError` |
+| `activate_alerts`, `license_report`, `sync_lines`, `remove_user` and `offboard_customer` returned dicts | Typed results; reading them by key still works, but code that mutates them or checks `isinstance(result, dict)` breaks |
+| A line with a space or a dash was sent | Refused before sending |
+| `conversations.teams()` listed Management first | Teams first, Management last |
 | `Deduplicator.is_duplicate(event_or_call_id)` checked and recorded in one call, keyed on the call id | Removed, with no alias: `seen(event)` checks, `remember(event)` records after your write. A plain id raises `InvalidRequestError` |
 | A custom `DedupStore` needed `add(key) -> bool` | It needs `has(key) -> bool` and `add(key)` |
 | No overall time limit | `deadline=120` seconds per API request (sign-in, renewal, retries and waits included); raise it for long Retry-After waits |

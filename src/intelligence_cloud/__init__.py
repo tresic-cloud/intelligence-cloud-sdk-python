@@ -7,6 +7,14 @@ Customers with an administrator login (``client.accounts``, and ``client.compani
 from ._base import Page, unwrap
 from ._version import __version__
 from .accounts import (
+    AlertActivation,
+    LicenseReport,
+    LineDiff,
+    LineSyncReport,
+    NoManagerTeam,
+    OffboardSummary,
+    RemovalSummary,
+    TeamLines,
     AlertSetting,
     AlertSettings,
     ConnectorSpec,
@@ -68,6 +76,7 @@ from .receiver import (
     parse_after_call_event,
     parse_first_alert_event,
     upsert_key,
+    is_older,
 )
 
 __all__ = [
@@ -78,9 +87,11 @@ __all__ = [
     "FrontlineRequiredError", "ConnectorError", "ConnectorTimeoutError", "ExtensionMappingError",
     "AccountError", "WrongLoginError", "WebhookPayloadError", "PayloadTooLargeError", "WebhookTestResult", "RecordingLink",
     "AfterCallEvent", "AfterCallCall", "AfterCallSummary", "AfterCallLocation", "UnknownEvent",
-    "parse_after_call_event", "MAX_EVENT_BYTES", "FirstAlertEvent", "parse_first_alert_event", "upsert_key",
+    "parse_after_call_event", "MAX_EVENT_BYTES", "FirstAlertEvent", "parse_first_alert_event", "upsert_key", "is_older",
     "Deduplicator", "DedupStore", "MemoryDedupStore",
     "CustomerSpec", "TeamSpec", "ConnectorSpec", "PersonSpec", "AlertSetting", "AlertSettings",
     "Customer", "Team", "TeamGroups", "TeamRules", "Member",
+    "AlertActivation", "NoManagerTeam", "LineSyncReport", "TeamLines", "LineDiff", "LicenseReport",
+    "RemovalSummary", "OffboardSummary",
     "CallBrief", "AlertBrief", "TaskBrief", "TeamRef", "TeamView", "TopicsView", "Reference", "Me", "mask_number",
 ]

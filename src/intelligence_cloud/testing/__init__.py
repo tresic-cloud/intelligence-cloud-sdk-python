@@ -16,6 +16,6 @@
 fake keeps its state in memory, refuses requests the published spec does not define, and has knobs for
 the failures your code must handle. It is supported: its names follow the SDK's version.
 """
-from ._fake import CONNECTOR_OUTCOMES, FakeAPI, FakeRequest, SeededCustomer, new_id
+from ._fake import CONNECTOR_OUTCOMES, FakeAPI, FakeRequest, SeededCustomer, SeededPerson, new_id
 
-__all__ = ["FakeAPI", "FakeRequest", "SeededCustomer", "CONNECTOR_OUTCOMES", "new_id"]
+__all__ = ["FakeAPI", "FakeRequest", "SeededCustomer", "SeededPerson", "CONNECTOR_OUTCOMES", "new_id"]

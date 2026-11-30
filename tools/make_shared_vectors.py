@@ -280,6 +280,26 @@ def strictness_vectors():
     return [{"name": n, "method": m, "path": p, "query": qq, "body": b, "status": st} for n, m, p, qq, b, st in q]
 
 
+def line_vectors():
+    from intelligence_cloud.accounts import _line
+    from intelligence_cloud.errors import InvalidRequestError
+    values = ["2101", "+15555550142", "*72", "#9", "0", "9" * 32, "9" * 33, "21 10", " 2101", "2101 ", "21-10",
+              "+", "++1", "1+2", "", "x2101", "2101\n", "\uff12\uff11", "٢١"]
+    out = []
+    for v in values:
+        try:
+            _line(v)
+            accepted = True
+        except InvalidRequestError:
+            accepted = False
+        out.append({"value": v, "accepted": accepted})
+    want = {"2101", "+15555550142", "*72", "#9", "0", "9" * 32}
+    for e in out:
+        if (e["value"] in want) != e["accepted"]:
+            raise SystemExit(f"line rule mismatch for {e['value']!r}")
+    return out
+
+
 def path_vectors():
     from intelligence_cloud._spec import check_path_value
     from intelligence_cloud.errors import InvalidRequestError
@@ -302,6 +322,134 @@ def path_vectors():
     return out
 
 
+def behaviour_vectors():
+    """Scenarios of the testing module's behaviour, in the neutral form tests/unit/behaviour_runner.py reads."""
+    me = {"client": "a", "call": "account.get_me", "args": {}}
+    team = {"name": "Riverbend - East", "street": "9 Lake St", "city": "Springfield", "state": "IL",
+            "country": "US", "zipcode": "62702", "vertical": "service-providers"}
+    conn = {"type": "netsapiens", "config": {"api_url": "https://pbx.example.com/ns-api/v2", "domain": "east.example.com",
+                                             "api_key": "example-key"}, "timeout": 60}
+    admin = {"a": {"role": "admin"}}
+
+    def ok(step):
+        return dict(step, expect={"ok": True})
+    scenarios = [
+        {"name": "connect failure during sign-in: retried, then succeeds",
+         "setup": {"seed": "none"},
+         "steps": [{"knob": "fail_next", "args": {"network": "connect", "path": "/auth/login"}}, ok(me)],
+         "expect": {"requests": 1, "auth_log": ["login", "login"]}},
+        {"name": "connect failure on a read: retried up to max_retries, then NetworkError (never sent)",
+         "setup": {"seed": "none", "clients": {"a": {"role": "user", "max_retries": 3}}},
+         "steps": [ok(me), {"knob": "network_down", "args": {}},
+                   dict(me, expect={"error": "NetworkError", "request_sent": False})],
+         "expect": {"requests": 5, "auth_log": ["login"], "counts": [{"method": "GET", "path": "/me", "count": 5}]}},
+        {"name": "503 four times on a read: four requests, then the 503",
+         "setup": {"seed": "none", "clients": {"a": {"role": "user", "max_retries": 3}}},
+         "steps": [ok(me)] + [{"knob": "fail_next", "args": {"status": 503, "path": "/me"}}] * 4
+                  + [dict(me, expect={"error": "ApiError", "status": 503})],
+         "expect": {"requests": 5, "counts": [{"method": "GET", "path": "/me", "count": 5}]}},
+        {"name": "429 with Retry-After within the limit: waited, then retried",
+         "setup": {"seed": "none"},
+         "steps": [ok(me), {"knob": "fail_next", "args": {"status": 429, "retry_after": 1, "path": "/me"}}, ok(me)],
+         "expect": {"requests": 3}},
+        {"name": "429 with Retry-After beyond the limit: RateLimitError at once",
+         "setup": {"seed": "none"},
+         "steps": [ok(me), {"knob": "fail_next", "args": {"status": 429, "retry_after": 120, "path": "/me"}},
+                   dict(me, expect={"error": "RateLimitError", "status": 429})],
+         "expect": {"requests": 2}},
+        {"name": "connect failure on token renewal: the same refresh token is sent again",
+         "setup": {"seed": "none"},
+         "steps": [ok(me), {"knob": "expire_access_tokens", "args": {}},
+                   {"knob": "fail_next", "args": {"network": "connect", "path": "/auth/refresh"}}, ok(me)],
+         "expect": {"auth_log": ["login", "refresh", "refresh"], "requests": 3}},
+        {"name": "5xx on renewal before processing: not resent; the client signs in",
+         "setup": {"seed": "none"},
+         "steps": [ok(me), {"knob": "expire_access_tokens", "args": {}},
+                   {"knob": "fail_next", "args": {"status": 502, "path": "/auth/refresh"}}, ok(me)],
+         "expect": {"auth_log": ["login", "refresh", "login"], "requests": 3}},
+        {"name": "5xx on renewal after processing (token rotated): not resent, no reuse; the client signs in",
+         "setup": {"seed": "none"},
+         "steps": [ok(me), {"knob": "expire_access_tokens", "args": {}},
+                   {"knob": "fail_next", "args": {"status": 502, "path": "/auth/refresh", "after_processing": True}},
+                   ok(me)],
+         "expect": {"auth_log": ["login", "refresh", "login"], "requests": 3}},
+        {"name": "refresh-token reuse from a second client of the same login ends every session of that login",
+         "setup": {"seed": "customer", "clients": {"a": {"role": "user", "as_user": "{email:base.user11}"},
+                                                   "b": {"role": "user", "as_user": "{email:base.user11}"}}},
+         "steps": [ok(me), {"knob": "copy_tokens", "from": "a", "to": "b"}, {"knob": "expire_access_tokens", "args": {}},
+                   ok(me), dict(me, client="b", expect={"ok": True}), dict(me, expect={"ok": True})],
+         "expect": {"auth_log": ["login", "refresh", "refresh_reused", "login", "refresh", "login"]}},
+        {"name": "a create after a connect failure is not retried: one request, NetworkError (never sent)",
+         "setup": {"seed": "customer", "clients": admin},
+         "steps": [{"knob": "fail_next", "args": {"network": "connect", "method": "POST",
+                                                  "path": "/locations/[^/]+/user-groups"}},
+                   {"client": "a", "call": "groups.create_user_group",
+                    "args": {"location_id": "{location_id}", "body": {"group_name": "Night Shift"}},
+                    "expect": {"error": "NetworkError", "request_sent": False}}],
+         "expect": {"counts": [{"method": "POST", "path": "/locations/[^/]+/user-groups", "count": 1}]}},
+        {"name": "strict: a connector type the spec does not list is refused (422)",
+         "setup": {"seed": "customer", "clients": admin},
+         "steps": [{"client": "a", "call": "connectors.create_connector",
+                    "args": {"location_id": "{location_id}", "wait": False,
+                             "body": {"name": "x", "type": "examplepbx", "config": {"host": "pbx.example.com"}}},
+                    "expect": {"error": "ValidationError", "status": 422}}]},
+        {"name": "non-strict: a connector type the spec does not list goes through",
+         "setup": {"seed": "customer", "strict": False, "clients": admin},
+         "steps": [{"client": "a", "call": "connectors.create_connector",
+                    "args": {"location_id": "{location_id}", "wait": False,
+                             "body": {"name": "x", "type": "examplepbx", "config": {"host": "pbx.example.com"}}},
+                    "expect": {"ok": True}}]},
+        {"name": "strict: an unknown query parameter is refused (400)",
+         "setup": {"seed": "customer"},
+         "steps": [{"call": "raw", "args": {"method": "GET", "path": "/calls", "query": {"page_size": "10"}},
+                    "expect": {"status": 400}}]},
+        {"name": "non-strict: an unknown query parameter is ignored",
+         "setup": {"seed": "customer", "strict": False},
+         "steps": [{"call": "raw", "args": {"method": "GET", "path": "/calls", "query": {"page_size": "10"}},
+                    "expect": {"status": 200}}]},
+        {"name": "strict: an unknown body field is refused (422)",
+         "setup": {"seed": "customer"},
+         "steps": [{"call": "raw", "args": {"method": "PATCH", "path": "/locations/{location_id}/insights-hub/config",
+                                            "body": {"monitor_all_numbers": False, "zzz": 1}}, "expect": {"status": 422}}]},
+        {"name": "non-strict: an unknown body field is ignored",
+         "setup": {"seed": "customer", "strict": False},
+         "steps": [{"call": "raw", "args": {"method": "PATCH", "path": "/locations/{location_id}/insights-hub/config",
+                                            "body": {"monitor_all_numbers": False, "zzz": 1}}, "expect": {"status": 200}}]},
+        {"name": "connector ends in error, then a re-run with the outcome active completes",
+         "setup": {"seed": "customer", "clients": admin},
+         "steps": [{"knob": "connector_outcome", "args": {"value": "error"}},
+                   {"client": "a", "call": "accounts.add_team", "args": {"company_id": "{company_id}", "team": team, "connector": conn},
+                    "expect": {"error": "AccountError", "cause": "ConnectorError"}},
+                   {"knob": "connector_outcome", "args": {"value": "active"}},
+                   {"client": "a", "call": "accounts.add_team", "args": {"company_id": "{company_id}", "team": team, "connector": conn},
+                    "expect": {"ok": True, "connector_status": "active"}}]},
+        {"name": "sign-in answers mfa_required",
+         "setup": {"seed": "none"},
+         "steps": [{"knob": "fail_next", "args": {"sign_in": "mfa_required"}},
+                   {"client": "a", "call": "login", "args": {}, "expect": {"error": "MfaRequiredError"}}],
+         "expect": {"auth_log": ["login"], "requests": 0}},
+        {"name": "sign-in answers password_expired",
+         "setup": {"seed": "none"},
+         "steps": [{"knob": "fail_next", "args": {"sign_in": "password_expired"}},
+                   {"client": "a", "call": "login", "args": {}, "expect": {"error": "PasswordExpiredError"}}]},
+        {"name": "sign-in answers invalid_credentials (401)",
+         "setup": {"seed": "none"},
+         "steps": [{"knob": "fail_next", "args": {"sign_in": "invalid_credentials"}},
+                   {"client": "a", "call": "login", "args": {}, "expect": {"error": "AuthError", "status": 401}}]},
+        {"name": "a person sees only their own calls; a manager sees the team's",
+         "setup": {"seed": "customer+calls", "clients": {"a": {"role": "user", "as_user": "{email:base.user11}"},
+                                                         "b": {"role": "user", "as_user": "{email:dana.cho}"}}},
+         "steps": [{"client": "a", "call": "conversations.calls", "args": {}, "expect": {"ok": True, "count": 1}},
+                   {"client": "b", "call": "conversations.calls", "args": {}, "expect": {"ok": True, "count": 2}}]},
+    ]
+    import sys as _sys
+    _sys.path.insert(0, str(HERE / "tests" / "unit"))
+    from behaviour_runner import check  # noqa: E402
+    for sc in scenarios:
+        check(sc)
+    return scenarios
+
+
 def main() -> None:
     files = {
         "delivery_key_vectors.json": delivery_vectors(),
@@ -310,6 +458,8 @@ def main() -> None:
         "after_call_parse_vectors.json": parse_vectors(),
         "fake_strictness_vectors.json": strictness_vectors(),
         "path_argument_vectors.json": path_vectors(),
+        "line_vectors.json": line_vectors(),
+        "fake_behaviour_vectors.json": behaviour_vectors(),
     }
     dirs = [OUT] + [pathlib.Path(a) for a in sys.argv[1:]]
     for d in dirs:
@@ -319,7 +469,7 @@ def main() -> None:
     counts = (HERE / "tests" / "unit" / "test_request_counts.py").read_text().split("\n\n\ndef _spec")[0]
     for d in dirs[1:]:
         (d / "request_counts_reference.py.txt").write_text(counts + "\n", encoding="utf-8")
-        (d / "SHARED_VECTORS_VERSION").write_text("3\n", encoding="utf-8")
+        (d / "SHARED_VECTORS_VERSION").write_text("4\n", encoding="utf-8")
     for name, data in files.items():
         print(f"{name}: {len(data)} entries")
 

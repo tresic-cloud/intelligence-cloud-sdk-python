@@ -294,9 +294,9 @@ class Conversations(Namespace):
         else:
             start = _local_midnight(end.astimezone().date())
         if end <= start:
-            raise InvalidRequestError("until must be after since")
+            raise InvalidRequestError("until: must be after since")
         if end - start > timedelta(days=MAX_WINDOW_DAYS):
-            raise InvalidRequestError(f"The window is at most {MAX_WINDOW_DAYS} days")
+            raise InvalidRequestError(f"since/until: the window is at most {MAX_WINDOW_DAYS} days")
         return start, end
 
     def _team_id(self, team: Optional[Union[str, TeamRef]]) -> Optional[str]:
@@ -376,14 +376,15 @@ class Conversations(Namespace):
                   company_id=me.get("company_id"), teams=self.teams())
 
     def teams(self) -> List[TeamRef]:
-        """The teams (locations) this person can see. Management is listed with ``kind="management"``."""
+        """The teams (locations) this person can see: those with ``kind == "team"`` first, in name order, then
+        Management (``kind == "management"``) last. Pick "my team" by ``kind == "team"``."""
         self._require_user()
         out = []
         for loc in self._c.account.iter_visible_locations():
             name = loc.get("location_name") or ""
             out.append(TeamRef(location_id=loc.get("id") or "", name=name,
                                kind="management" if name.endswith(" - Management") else "team"))
-        return out
+        return sorted(out, key=lambda t: (t.kind != "team", t.name))
 
     # ------------------------------------------------------------------ calls
 
@@ -394,7 +395,7 @@ class Conversations(Namespace):
         most 200. ``number`` and ``search`` share the API's one search field: pass one or the other."""
         limit = self._limit(limit, MAX_LIMIT)
         start, end = self._window(day, since, until)
-        term = _search_term(number, search)
+        term = _search_term(number, search, ("number", "search"))
         _check_team(team)
         self._require_user()
         lid = self._team_id(team)
@@ -445,7 +446,7 @@ class Conversations(Namespace):
     def caller_history(self, number: str, *, limit: int = 10) -> List[CallBrief]:
         """Recent briefs for one caller (the last 31 days), for use before a callback. ``limit`` at most 50."""
         limit = self._limit(limit, MAX_HISTORY)
-        term = _search_term(check_text(number, "number", min_len=2), None)
+        term = _search_term(check_text(number, "number", min_len=2), None, ("number", "search"))
         start, end = self._window(None, None, None, default_days=MAX_WINDOW_DAYS)
         self._require_user()
         rows = self._pages(lambda n, cur: self._c.calls.list_calls(
@@ -556,9 +557,9 @@ class Conversations(Namespace):
         elif isinstance(call_or_alert, str) and call_or_alert:
             kind, item = "call", call_or_alert
         else:
-            raise InvalidRequestError("reference: a CallBrief, an AlertBrief, a FirstAlertEvent or a call id")
+            raise InvalidRequestError("call_or_alert: a CallBrief, an AlertBrief, a FirstAlertEvent or a call id")
         if not ID_RE.fullmatch(item):
-            raise InvalidRequestError("reference: an id of letters, digits, '-' and '_' (at most 128)")
+            raise InvalidRequestError("call_or_alert: an id of letters, digits, '-' and '_' (at most 128)")
         return Reference(kind=kind, id=item, link=self._link(kind, item))
 
     @staticmethod

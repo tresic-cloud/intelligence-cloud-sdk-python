@@ -520,6 +520,32 @@ def upsert_key(event: Union[AfterCallEvent, FirstAlertEvent, bytes, str, Mapping
     raise WebhookPayloadError("not an After Call or First Alert event")
 
 
+def _event_time(value: Any) -> Optional[datetime]:
+    """The event's own ``timestamp`` (as the schema defines it), from an event, a parsed body, raw bytes,
+    a datetime or an RFC 3339 string; None when there is none."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else None
+    if isinstance(value, (AfterCallEvent, FirstAlertEvent)):
+        return value.timestamp
+    if isinstance(value, str) and not value.lstrip("\ufeff \t\r\n").startswith("{"):
+        return _ts(value, "timestamp") if value.strip() else None
+    try:
+        ev = _as_event(value)
+    except WebhookPayloadError:
+        return None
+    return ev.timestamp if isinstance(ev, (AfterCallEvent, FirstAlertEvent)) else None
+
+
+def is_older(event: Any, stored: Any) -> bool:
+    """True when ``event`` is older than what you stored for the same key (``stored``: the stored event, its
+    body, or its timestamp). Compares the events' own ``timestamp`` fields; False when either has none,
+    and False when they are equal (the later arrival wins)."""
+    new, old = _event_time(event), _event_time(stored)
+    return new is not None and old is not None and new < old
+
+
 def delivery_key(event: Any) -> str:
     """The identity of one exact delivery: event type, location, call (or alert) id, and a SHA-256 of the
     canonical JSON body. A re-delivery of the same content has the same key; a later delivery with

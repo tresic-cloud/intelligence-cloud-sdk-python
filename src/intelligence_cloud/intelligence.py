@@ -34,19 +34,21 @@ class WebhookTestResult:
     http_status: Optional[int]
 
 
-def _search_term(phone: Optional[str], text: Optional[str]) -> Optional[str]:
+def _search_term(phone: Optional[str], text: Optional[str], names: tuple = ("phone", "text")) -> Optional[str]:
+    """One search term from two arguments (``names`` as the caller wrote them)."""
     if phone is not None and text is not None:
-        raise InvalidRequestError("Pass phone or text, not both: the API has one search field")
+        raise InvalidRequestError(f"Pass {names[0]} or {names[1]}, not both: the API has one search field")
     term = phone if phone is not None else text
     if term is None:
         return None
+    name = names[0] if phone is not None else names[1]
     if not isinstance(term, str):
-        raise InvalidRequestError("search terms must be strings")
+        raise InvalidRequestError(f"{name}: a string")
     term = term.strip()
     if len(term) < 2:
-        raise InvalidRequestError("search terms need at least 2 characters (shorter ones are ignored by the API)")
+        raise InvalidRequestError(f"{name}: at least 2 characters (shorter ones are ignored by the API)")
     if len(term) > _spec.MAX_TEXT:
-        raise InvalidRequestError(f"search terms: at most {_spec.MAX_TEXT} characters")
+        raise InvalidRequestError(f"{name}: at most {_spec.MAX_TEXT} characters")
     return term
 
 
@@ -210,7 +212,7 @@ class Intelligence(Namespace):
                    limit: Optional[int] = None, cursor: Optional[str] = None) -> Page:
         """One page of follow-up tasks. ``date_from``/``date_to`` filter on creation time; no default window."""
         f = self._task_filters(dict(status=status, call_id=call_id, task_id=task_id, due_on=due_on,
-                                    date_from=date_from, date_to=date_to, search=_search_term(None, search),
+                                    date_from=date_from, date_to=date_to, search=_search_term(None, search, ("search", "search")),
                                     location_ids=location_ids, today_start=today_start, company_id=company_id))
         return self._c.tasks.list_tasks(limit=limit, cursor=cursor, **f)
 
@@ -221,7 +223,7 @@ class Intelligence(Namespace):
                    today_start: Optional[When] = None,
                    company_id: Optional[str] = None) -> Iterator[Dict[str, Any]]:
         f = self._task_filters(dict(status=status, call_id=call_id, task_id=task_id, due_on=due_on,
-                                    date_from=date_from, date_to=date_to, search=_search_term(None, search),
+                                    date_from=date_from, date_to=date_to, search=_search_term(None, search, ("search", "search")),
                                     location_ids=location_ids, today_start=today_start, company_id=company_id))
         return self._c.tasks.iter_tasks(**f)
 
@@ -246,7 +248,7 @@ class Intelligence(Namespace):
         _spec.check_path_value(slug, 'slug')
         self.require_frontline()
         return self._c.insights.list_topic_calls(slug, date_from=date_from, date_to=date_to, sentiment=sentiment,
-                                                 outcome=outcome, search=_search_term(None, search),
+                                                 outcome=outcome, search=_search_term(None, search, ("search", "search")),
                                                  location_id=location_ids, company_id=company_id, limit=limit,
                                                  cursor=cursor)
 
@@ -257,7 +259,7 @@ class Intelligence(Namespace):
         _spec.check_path_value(slug, 'slug')
         self.require_frontline()
         return self._c.insights.iter_topic_calls(slug, date_from=date_from, date_to=date_to, sentiment=sentiment,
-                                                 outcome=outcome, search=_search_term(None, search),
+                                                 outcome=outcome, search=_search_term(None, search, ("search", "search")),
                                                  location_id=location_ids, company_id=company_id)
 
     # ------------------------------------------------------------------ webhook configuration (admin)

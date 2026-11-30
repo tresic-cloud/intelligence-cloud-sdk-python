@@ -272,7 +272,7 @@ def test_a_connector_type_the_spec_does_not_list_still_reaches_the_request():
 
 
 def test_an_unknown_connector_type_is_refused_by_the_platform_not_the_sdk():
-    api = FakeAPI(strict=False)  # the fake, like the platform, answers 422 for a type it does not have
+    api = FakeAPI()  # strict mode answers 422 for a type the published spec does not list, as the platform does
     bad = ic.ConnectorSpec(type="nosuchpbx", config={"api_key": "K-SECRET"})
     with pytest.raises(ic.AccountError) as e:
         api.client().accounts.create_customer(spec(connector=bad))

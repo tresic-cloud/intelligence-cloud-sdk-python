@@ -365,9 +365,24 @@ def test_connector_timeout_stops_at_the_end_and_a_rerun_completes():
     assert err.step == "connectors" and isinstance(err.cause, ic.ConnectorTimeoutError)
     assert err.result.teams[0].rules.low_sentiment and err.result.management.groups.weekly_reports
     assert err.result.teams[0].connector_status == "connecting"
-    api.connector_outcome = "active"
-    done = c.accounts.create_customer(spec(connector=slow, company_id=err.result.company_id))
+    api.connector_outcome = "active"  # applies to new connection attempts, not to the waiting ones
+    normal = ic.ConnectorSpec.netsapiens(CONN.config["api_url"], CONN.config["domain"], "test-key-123", timeout=60)
+    done = c.accounts.create_customer(spec(connector=normal, company_id=err.result.company_id))
     assert done.teams[0].connector_status == "active" and done.management.connector_status == "active"
+    assert api.count("POST", r"/locations/[^/]+/connectors/[^/]+/reactivate") == 2  # each waiting one restarted once
+
+
+def test_connector_outcome_applies_to_new_connectors_and_settle_connector_settles_one():
+    api = FakeAPI(connector_outcome="stuck")
+    c = api.client()
+    with pytest.raises(ic.AccountError):
+        c.accounts.create_customer(spec(connector=ic.ConnectorSpec.netsapiens(
+            CONN.config["api_url"], CONN.config["domain"], "test-key-123", timeout=30)))
+    api.connector_outcome = "active"
+    waiting = [x for x in api._connectors.values()]
+    assert all(x["status"] == "connecting" for x in waiting)  # not flipped by the knob
+    assert api.settle_connector(waiting[0]["id"]) == 1 and api.settle_connector(waiting[1]["location_id"], "error") == 1
+    assert [x["status"] for x in waiting] == ["active", "error"]
 
 
 def test_add_team_and_set_connector_stop_on_a_connector_error():

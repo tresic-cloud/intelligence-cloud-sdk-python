@@ -43,13 +43,26 @@ def _error(status: int, code: str, message: str) -> httpx.Response:
 
 @dataclass
 class FakeRequest:
-    """One request the fake received (sign-in and token renewal are not logged)."""
+    """One request the fake received, whatever answered it (sign-in and token renewal are in
+    ``auth_log`` instead). Secret-named body values and URL paths are masked."""
 
     method: str
     path: str  # without the /api/v1 prefix
     query: Dict[str, str]
     body: Any
-    operation: Optional[str]  # the operationId it matched in the published spec
+    operation: Optional[str]  # the operationId it matched in the published spec, or None
+    answer: Any = None  # the HTTP status it got, or "network:connect" | "network:read_timeout" | ...
+
+
+@dataclass(frozen=True)
+class SeededPerson:
+    """One person ``seed_customer`` created: sign in as them with ``client(role="user", as_user=...)``."""
+
+    user_id: str
+    email: str
+    license: str  # "base_user" or "base_manager"
+    teams: List[str]  # location ids of their teams (Management not listed)
+    lines: List[str]
 
 
 @dataclass
@@ -57,8 +70,9 @@ class SeededCustomer:
     """What ``FakeAPI.seed_customer`` built: the customer and the people's ids by email."""
 
     customer: Any  # intelligence_cloud.Customer
-    base_users: Dict[str, str] = field(default_factory=dict)
-    managers: Dict[str, str] = field(default_factory=dict)
+    base_users: Dict[str, str] = field(default_factory=dict)  # email -> user id
+    managers: Dict[str, str] = field(default_factory=dict)  # email -> user id
+    people: List[SeededPerson] = field(default_factory=list)
 
     @property
     def company_id(self) -> str:
@@ -103,8 +117,8 @@ class FakeAPI:
     and sorts; its data is simpler than the platform's. Run once against a test company before release.
 
     **Supported surface** (everything else is internal and may change): the constructor, :meth:`client`,
-    :meth:`seed_customer`, :meth:`seed_calls`, ``connector_outcome``, :meth:`fail_next`,
-    :meth:`fail_write`, :meth:`network_down`, :meth:`rate_limit`, :meth:`expire_access_tokens`, the
+    :meth:`seed_customer`, :meth:`seed_calls`, ``connector_outcome``, :meth:`settle_connector`,
+    :meth:`fail_next`, :meth:`fail_write`, :meth:`network_down`, :meth:`rate_limit`, :meth:`expire_access_tokens`, the
     request log (:attr:`requests`, :attr:`writes`, :meth:`writes_since`, :meth:`count`,
     :meth:`reset_log`, :attr:`auth_log`) and the readers :meth:`products`, :meth:`numbers`,
     :meth:`fa_numbers`, :meth:`ih_numbers`, :meth:`group_members`.
@@ -150,6 +164,7 @@ class FakeAPI:
         self._logins: Dict[str, str] = {}  # email -> role
         self._token_n = 0
         self._request_role = self._role
+        self._request_email: Optional[str] = None
         self._fail: Optional[Tuple[int, int]] = None  # (writes left before the failing one, status)
         self._next_failures: List[Dict[str, Any]] = []
         self._down = False
@@ -160,16 +175,27 @@ class FakeAPI:
 
     # ------------------------------------------------------------------ public surface
 
-    def client(self, role: Optional[str] = None, **client_options: Any) -> Client:
+    def client(self, role: Optional[str] = None, *, as_user: Optional[str] = None, **client_options: Any) -> Client:
         """A real Client wired to this fake. ``role``: "admin" (an administrator login) or "user" (a
-        person's own login); default the role given to FakeAPI. Other options go to Client, for example
-        ``mask_numbers=False``. Waits (retries, connector checks) do not sleep unless you pass ``sleep``."""
+        person's own login); default the role given to FakeAPI. ``as_user`` (with role "user"): the user id
+        or email of a person ``seed_customer`` created; the client signs in as them, so the calls, alerts,
+        tasks and Insights Hub it sees follow their license and teams. Clients for the same person share
+        that login's sessions. Other options go to Client, for example ``mask_numbers=False``. Waits
+        (retries, connector checks) do not sleep unless you pass ``sleep``."""
         if "transport" in client_options:
             raise InvalidRequestError("FakeAPI.client() wires the fake as the transport: do not pass transport=")
         if role is not None and role not in ROLES and role not in ROLES.values():
             raise InvalidRequestError('role: "admin" or "user"')
         r = ROLES.get(role, role) if role else self._role
-        email = f"{'admin' if r == 'reseller_admin' else 'user'}.{len(self._logins) + 1}@example.com"
+        if as_user is not None:
+            if r != "frontline_user":
+                raise InvalidRequestError('as_user needs role="user"')
+            user = next((u for u in self._users.values() if as_user in (u["id"], u["email"])), None)
+            if user is None:
+                raise InvalidRequestError("as_user: the user id or email of a person seed_customer created")
+            email = user["email"]
+        else:
+            email = f"{'admin' if r == 'reseller_admin' else 'user'}.{len(self._logins) + 1}@example.com"
         self._logins[email] = r
         client_options.setdefault("sleep", lambda s: None)
         return Client(email, "fake-password", transport=httpx.MockTransport(self), **client_options)
@@ -185,8 +211,9 @@ class FakeAPI:
 
     @property
     def auth_log(self) -> List[Tuple[str, str]]:
-        """Sign-in and token renewal, oldest first: ("login" | "refresh" | "refresh_reused", email).
-        "refresh_reused" means a used refresh token was sent again and every session of that login ended."""
+        """Every sign-in and renewal request the fake received, whatever answered it, oldest first:
+        ("login" | "refresh" | "refresh_reused", email). "refresh_reused" is a renewal that sent a used
+        refresh token: every session of that login ended."""
         return list(self._auth_log)
 
     def count(self, method: str, pattern: str) -> int:
@@ -208,8 +235,8 @@ class FakeAPI:
         self._fail = (nth - 1, status)
 
     def fail_next(self, status: Optional[int] = None, *, network: Optional[str] = None,
-                  method: Optional[str] = None, path: Optional[str] = None, retry_after: Optional[float] = None,
-                  after_processing: bool = False) -> None:
+                  sign_in: Optional[str] = None, method: Optional[str] = None, path: Optional[str] = None,
+                  retry_after: Optional[float] = None, after_processing: bool = False) -> None:
         """Make the next request that matches ``method`` and the path regex ``path`` (without /api/v1;
         sign-in is "/auth/login", renewal "/auth/refresh") fail once: with HTTP ``status``, or with a
         ``network`` failure: "connect" (never left), "read_timeout" or "write_timeout" (left, no answer),
@@ -218,13 +245,20 @@ class FakeAPI:
         By default the failure comes **before** the platform acts on the request: nothing changes and a
         renewal's refresh token is still unused. With ``after_processing=True`` the platform has acted
         first (a write is applied, a refresh token is rotated) and the answer is lost, as with a gateway
-        error after the server. "connect" is always before."""
-        if (status is None) == (network is None):
-            raise ValueError("fail_next: give status or network")
+        error after the server. "connect" is always before.
+
+        ``sign_in``: the next sign-in answers "mfa_required" (MfaRequiredError), "password_expired"
+        (PasswordExpiredError) or "invalid_credentials" (AuthError, 401)."""
+        if sum(x is not None for x in (status, network, sign_in)) != 1:
+            raise ValueError("fail_next: give one of status, network or sign_in")
         if network is not None and network not in NETWORK_FAILURES:
             raise ValueError(f"network: one of {NETWORK_FAILURES}")
-        self._next_failures.append({"status": status, "network": network, "method": method,
-                                    "path": re.compile("^" + path + "$") if path else None,
+        if sign_in is not None:
+            if sign_in not in SIGN_IN_OUTCOMES:
+                raise ValueError(f"sign_in: one of {SIGN_IN_OUTCOMES}")
+            method, path = "POST", "/auth/login"
+        self._next_failures.append({"status": status, "network": network, "sign_in": sign_in, "method": method,
+                                    "path": re.compile(path) if path else None,
                                     "retry_after": retry_after, "after": bool(after_processing)})
 
     def network_down(self, down: bool = True) -> None:
@@ -234,6 +268,21 @@ class FakeAPI:
     def rate_limit(self, count: int = 1, retry_after: float = 1) -> None:
         """The next ``count`` requests (sign-in included) answer 429 with ``Retry-After``."""
         self._limited = (count, retry_after)
+
+    def settle_connector(self, connector_or_location: str, outcome: str = "active") -> int:
+        """Settle connectors that are waiting ("connecting"): the one with this id, or every waiting one at
+        this location. ``outcome``: "active", "connected" or "error". Returns how many were settled."""
+        if outcome not in ("active", "connected", "error"):
+            raise ValueError('outcome: "active", "connected" or "error"')
+        n = 0
+        for c in self._connectors.values():
+            if connector_or_location in (c["id"], c["location_id"]) and c["status"] == "connecting":
+                c["status"] = outcome
+                c["_outcome"] = outcome
+                if outcome == "error":
+                    c["state_reason"] = "invalid_permissions"
+                n += 1
+        return n
 
     def expire_access_tokens(self) -> None:
         """Every access token stops working, as when they expire: the next call renews its token."""
@@ -305,9 +354,7 @@ class FakeAPI:
             self._used_refresh[token] = owner[1]
             return owner
         if token in self._used_refresh:
-            email = self._used_refresh[token]
-            self._auth_log.append(("refresh_reused", email))
-            self._end_sessions(email)
+            self._end_sessions(self._used_refresh[token])
         return None
 
     def _take_failure(self, method: str, path: str) -> Optional[Dict[str, Any]]:
@@ -316,80 +363,105 @@ class FakeAPI:
                 return self._next_failures.pop(i)
         return None
 
-    @staticmethod
-    def _failure_response(f: Dict[str, Any], request: httpx.Request) -> httpx.Response:
-        net = f["network"]
-        if net == "connect":
-            raise httpx.ConnectError("connection refused (FakeAPI.fail_next)", request=request)
-        if net == "read_timeout":
-            raise httpx.ReadTimeout("read timed out (FakeAPI.fail_next)", request=request)
-        if net == "write_timeout":
-            raise httpx.WriteTimeout("write timed out (FakeAPI.fail_next)", request=request)
-        if net == "undecodable":
+    def _done(self, rec: Optional[FakeRequest], resp: httpx.Response) -> httpx.Response:
+        if rec is not None:
+            rec.answer = resp.status_code
+        return resp
+
+    def _net(self, rec: Optional[FakeRequest], kind: str, request: httpx.Request) -> httpx.Response:
+        if rec is not None:
+            rec.answer = f"network:{kind}"
+        if kind == "undecodable":
             return httpx.Response(200, headers={"Content-Encoding": "gzip", "Content-Type": "application/json"},
                                   content=b"this is not gzip")
+        exc = {"connect": httpx.ConnectError, "read_timeout": httpx.ReadTimeout,
+               "write_timeout": httpx.WriteTimeout}[kind]
+        raise exc(f"{kind} (FakeAPI)", request=request)
+
+    def _fail_response(self, rec: Optional[FakeRequest], f: Dict[str, Any], request: httpx.Request) -> httpx.Response:
+        if f["network"] is not None:
+            return self._net(rec, f["network"], request)
+        if f["sign_in"] == "mfa_required":
+            return self._done(rec, httpx.Response(200, json={"status": "mfa_required"}))
+        if f["sign_in"] == "password_expired":
+            body = self._issue(self._role, "expired@example.com")
+            return self._done(rec, httpx.Response(200, json=dict(body, password_expired=True)))
+        if f["sign_in"] == "invalid_credentials":
+            return self._done(rec, _error(401, "UNAUTHORIZED", "Invalid email or password"))
         headers = {"Retry-After": str(f["retry_after"])} if f["retry_after"] is not None else {}
-        return httpx.Response(f["status"], headers=headers,
-                              json={"error": {"code": "FAKE_FAILURE", "message": "Failed on purpose by FakeAPI.fail_next",
-                                              "request_id": "req-fake"}})
+        return self._done(rec, httpx.Response(f["status"], headers=headers, json={"error": {
+            "code": "FAKE_FAILURE", "message": "Failed on purpose by FakeAPI.fail_next", "request_id": "req-fake"}}))
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        full = request.url.path
+        path = full[len("/api/v1"):] if full.startswith("/api/v1") else full
+        try:
+            body = json.loads(request.content) if request.content else None
+            bad_json = False
+        except ValueError:
+            body, bad_json = None, True
+        op_id = self._operation(request.method, path)
+        auth = path in ("/auth/login", "/auth/refresh")
+        rec: Optional[FakeRequest] = None
+        if auth:
+            who = (body or {}).get("email") if path == "/auth/login" else None
+            if path == "/auth/refresh":
+                owner = self._refresh.get((body or {}).get("refresh_token"))
+                who = owner[1] if owner else self._used_refresh.get((body or {}).get("refresh_token"))
+            auth_entry = ["login" if path == "/auth/login" else "refresh", str(who)]
+            self._auth_log.append(tuple(auth_entry))  # type: ignore[arg-type]
+        elif path != "/auth/logout":
+            logged = _masked(body)
+            rec = FakeRequest(request.method, path, dict(request.url.params), logged, op_id)
+            self.requests.append(rec)
+            self._calls.append((request.method, full))
+            self._bodies.append((request.method, full, logged))
         if self._down:
-            raise httpx.ConnectError("the fake network is down", request=request)
+            return self._net(rec, "connect", request)
         count, retry_after = self._limited
         if count > 0:
             self._limited = (count - 1, retry_after)
-            return httpx.Response(429, headers={"Retry-After": str(retry_after)},
-                                  json={"error": {"code": "RATE_LIMITED", "message": "Too many requests"}})
-        full = request.url.path
-        path = full[len("/api/v1"):] if full.startswith("/api/v1") else full
+            return self._done(rec, httpx.Response(429, headers={"Retry-After": str(retry_after)},
+                                                  json={"error": {"code": "RATE_LIMITED", "message": "Too many requests"}}))
         failure = self._take_failure(request.method, path)
         if failure is not None and failure["network"] == "connect":
-            return self._failure_response(failure, request)  # never left: nothing happens on the server
-        try:
-            body = json.loads(request.content) if request.content else None
-        except ValueError:
-            return _error(400, "VALIDATION_ERROR", "The body is not JSON")
-        op_id = self._operation(request.method, path)
+            return self._net(rec, "connect", request)  # never left: nothing happens on the server
+        if bad_json:
+            return self._done(rec, _error(400, "VALIDATION_ERROR", "The body is not JSON"))
         if self._strict:
             refused = self._check_strict(op_id, request, path, body)
             if refused is not None:
-                return refused
+                return self._done(rec, refused)
         elif op_id is None:
-            return _error(501, "NOT_IMPLEMENTED", f"{request.method} {path} is not served by this fake")
-        before = failure is not None and not failure["after"]
-        if before:
-            return self._failure_response(failure, request)  # nothing happens on the server
+            return self._done(rec, _error(501, "NOT_IMPLEMENTED", f"{request.method} {path} is not served by this fake"))
+        if failure is not None and not failure["after"]:
+            return self._fail_response(rec, failure, request)  # nothing happens on the server
         if path == "/auth/login":
-            email = (body or {}).get("email")
-            role = self._logins.get(email, self._role)
-            self._auth_log.append(("login", str(email)))
-            return httpx.Response(200, json=self._issue(role, str(email)))
+            email = str((body or {}).get("email"))
+            return httpx.Response(200, json=self._issue(self._logins.get(email, self._role), email))
         if path == "/auth/refresh":
-            owner = self._use_refresh((body or {}).get("refresh_token"))
-            if owner is not None:
-                self._auth_log.append(("refresh", owner[1]))
-                issued = self._issue(*owner)
+            token = (body or {}).get("refresh_token")
+            reused = token in self._used_refresh
+            owner = self._use_refresh(token)
+            if reused:  # a used refresh token sent again: every session of that login has ended
+                self._auth_log[-1] = ("refresh_reused", self._used_refresh[token])
+            issued = self._issue(*owner) if owner is not None else None
             if failure is not None:
-                return self._failure_response(failure, request)  # after processing: the token is used already
-            if owner is None:
+                return self._fail_response(None, failure, request)  # after processing: the token is used already
+            if issued is None:
                 return _error(401, "UNAUTHORIZED", "Invalid refresh token")
             return httpx.Response(200, json=issued)
         if path == "/auth/logout":
             return httpx.Response(204)
         token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
         if token not in self._access:
-            return _error(401, "UNAUTHORIZED", "The access token is not valid")
-        self._request_role = self._access[token][0]
-        logged = _masked(body)
-        self.requests.append(FakeRequest(request.method, path, dict(request.url.params), logged, op_id))
-        self._calls.append((request.method, full))
-        self._bodies.append((request.method, full, logged))
+            return self._done(rec, _error(401, "UNAUTHORIZED", "The access token is not valid"))
+        self._request_role, self._request_email = self._access[token]
         if request.method != "GET" and self._fail is not None:
             left, status = self._fail
             if left == 0:
                 self._fail = None
-                return _error(status, "FAKE_FAILURE", "Failed on purpose by FakeAPI.fail_write")
+                return self._done(rec, _error(status, "FAKE_FAILURE", "Failed on purpose by FakeAPI.fail_write"))
             self._fail = (left - 1, status)
         for method, rx, fn in self._routes:
             m = rx.fullmatch(full)
@@ -397,15 +469,16 @@ class FakeAPI:
                 try:
                     out = fn(request, body, *m.groups())
                 except KeyError:
-                    return _error(404, "NOT_FOUND", "Not found")
+                    return self._done(rec, _error(404, "NOT_FOUND", "Not found"))
                 if failure is not None:  # after processing: applied, but the answer is lost
-                    return self._failure_response(failure, request)
+                    return self._fail_response(rec, failure, request)
                 if isinstance(out, httpx.Response):
-                    return out
+                    return self._done(rec, out)
                 status, payload = out
-                return httpx.Response(status, json=payload) if payload is not None else httpx.Response(status)
-        return _error(501, "NOT_IMPLEMENTED", f"{op_id or path} is published but this fake does not serve it yet")
-
+                return self._done(rec, httpx.Response(status, json=payload) if payload is not None
+                                  else httpx.Response(status))
+        return self._done(rec, _error(501, "NOT_IMPLEMENTED",
+                                      f"{op_id or path} is published but this fake does not serve it yet"))
 
     # ------------------------------------------------------------------ seed data (fictional)
 
@@ -438,12 +511,16 @@ class FakeAPI:
                 for i, t in enumerate(cust.teams):
                     for j in (1, 2):
                         email = f"base.user{i + 1}{j}@example.com"
+                        line = f"2{i + 1:02d}{j}"
                         m = acc.add_base_user(cust, PersonSpec(email, "Base", f"User {i + 1}{j}"), team=t,
-                                              line=f"2{i + 1:02d}{j}", invite=False)
+                                              line=line, invite=False)
                         seeded.base_users[email] = m.user_id
+                        seeded.people.append(SeededPerson(m.user_id, email, "base_user", [t.location_id], [line]))
                 mgr = acc.add_base_manager(cust, PersonSpec("dana.cho@example.com", "Dana", "Cho"),
                                            teams=list(cust.teams), line="2001", invite=False)
                 seeded.managers["dana.cho@example.com"] = mgr.user_id
+                seeded.people.append(SeededPerson(mgr.user_id, "dana.cho@example.com", "base_manager",
+                                                  [t.location_id for t in cust.teams], ["2001"]))
             self._visible_locations = [{"id": t.location_id, "location_name": t.name}
                                       for t in ([cust.management] if cust.management else []) + cust.teams]
         finally:
@@ -452,10 +529,13 @@ class FakeAPI:
         return seeded
 
     def seed_calls(self, n: int = 3, *, location_id: Optional[str] = None, day: Optional[Any] = None,
-                   alerts: bool = True, tasks: bool = True) -> List[str]:
+                   alerts: bool = True, tasks: bool = True, recording: bool = False, topics: bool = False) -> List[str]:
         """Add ``n`` fictional calls (today, or on ``day``) for user logins to read, each with a detail
         record, an open task and, for every other call, an "Upset Customer" alert. Callers use 555-01xx
-        numbers. Returns the call ids, newest first."""
+        numbers; each call reaches a seeded Base User's line at that location in turn (so a person signed in
+        with ``as_user`` sees their own). ``recording``: each call has a recording link (an example.com
+        https address that expires in two hours). ``topics``: topic volumes and rising topics for
+        ``topics()`` and the Insights Hub dashboard. Returns the call ids, newest first."""
         names = ["Morgan Diaz", "Riley Park", "Avery Lane", "Jamie Fox", "Quinn Hale"]
         lid = location_id or (self._visible_locations[-1]["id"] if self._visible_locations else new_id())
         if not self._visible_locations:
@@ -464,6 +544,11 @@ class FakeAPI:
             base = datetime.now(timezone.utc) - timedelta(minutes=5)
         else:
             base = datetime.combine(day, dtime(12, 0)).astimezone().astimezone(timezone.utc)
+        lines = [n for u in self._users.values() if lid in u["_locations"]
+                 for m in self._mappings.get(u["id"], []) for n in m["monitored_numbers"]
+                 if self._connectors.get(m["connector_id"], {}).get("location_id") == lid
+                 and self._users[u["id"]]["_products"].get(lid) == {"after-call-copilot"}] or ["2101"]
+        expires = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
         ids: List[str] = []
         new_calls: List[Dict[str, Any]] = []
         new_tasks: List[Dict[str, Any]] = []
@@ -473,7 +558,7 @@ class FakeAPI:
             when = (base - timedelta(minutes=i)).strftime("%Y-%m-%dT%H:%M:%SZ")
             row = {"id": cid, "call_date": when, "call_type": "inbound", "status": "completed", "duration": 120 + i,
                    "caller_name": names[i % len(names)], "caller_number": f"+1555555{100 + i % 100:04d}",
-                   "callee_name": "Riverbend front desk", "callee_number": "2101", "location_id": lid,
+                   "callee_name": "Riverbend front desk", "callee_number": lines[i % len(lines)], "location_id": lid,
                    "summary": "The caller asked about a service appointment.", "sentiment": "neutral",
                    "sentiment_score": 0, "task_count": 1 if tasks else 0}
             new_calls.append(row)
@@ -481,6 +566,9 @@ class FakeAPI:
                                                      "action_items": ["Call back"]},
                                          "sentiment": {"overall": "neutral"}, "topics": [{"name": "Service"}]},
                           tasks=[{"id": new_id(), "title": "Call back", "status": "pending", "due_date": None}] if tasks else [])
+            if recording:
+                detail["vcon"] = {"recording_url": f"https://media.example.com/recordings/{cid}.wav?sig=example",
+                                  "recording_url_expires_at": expires, "recording_mime_type": "audio/wav"}
             self._call_details[cid] = detail
             if tasks:
                 new_tasks.append({"id": new_id(), "title": "Call back", "status": "pending", "due_date": None,
@@ -493,6 +581,15 @@ class FakeAPI:
                                            "keywords": ["Upset Customer"], "topics": []})
             ids.append(cid)
         self._call_rows[:0] = new_calls  # newest first, as the API lists them
+        if topics:
+            self._insights = {
+                "stats": {"total_calls": len(self._call_rows), "answered_calls": len(self._call_rows), "unanswered_calls": 0},
+                "topic_call_volumes": [{"name": "Service", "slug": "service", "call_count": n},
+                                       {"name": "Billing", "slug": "billing", "call_count": max(1, n // 2)}],
+                "trending_topics": [{"name": "Service", "slug": "service", "call_count": n, "previous_call_count": 1,
+                                     "percentage_change": 100, "trend_data": []},
+                                    {"name": "Hours", "slug": "hours", "call_count": 1, "previous_call_count": 2,
+                                     "percentage_change": -50, "trend_data": []}]}
         self._task_rows[:0] = new_tasks
         self._alert_rows[:0] = new_alerts
         return ids
@@ -534,6 +631,13 @@ class FakeAPI:
         @self._route("GET", r"/me")
         def me(req, body):
             role = api._request_role
+            viewer = api._viewer()
+            if viewer is not None:
+                return 200, {"data": {"id": viewer["id"], "role": role, "email": viewer["email"],
+                                      "first_name": viewer.get("first_name"), "last_name": viewer.get("last_name"),
+                                      "company_id": viewer["company_id"], "location_ids": list(viewer["_locations"]),
+                                      "enabled_products": sorted(set().union(*viewer["_products"].values()))
+                                      if viewer["_products"] else [], "user_type": "company_user"}}
             return 200, {"data": dict({"id": new_id(), "role": role,
                                        "reseller_id": RESELLER if role != "frontline_user" else None,
                                        "user_type": "reseller_user" if role != "frontline_user" else "company_user",
@@ -695,13 +799,11 @@ class FakeAPI:
 
         @self._route("POST", r"/locations/([^/]+)/connectors")
         def create_conn(req, body, lid):
-            if body["type"] not in [t["key"] for t in CONNECTOR_TYPES]:
-                return 422, {"error": {"code": "VALIDATION_ERROR", "message": "unknown connector type"}}
             cid = new_id()
             api._secrets_sent.append(dict(body["config"]))
             public = {k: v for k, v in body["config"].items() if not any(w in k.lower() for w in SECRET_WORDS)}
             api._connectors[cid] = {"id": cid, "location_id": lid, "name": body["name"], "type": body["type"],
-                                   "status": "connecting", "_polls": 0,
+                                   "status": "connecting", "_polls": 0, "_outcome": api.connector_outcome,
                                    "config": dict(public, unexpected_field="redacted")}
             return 202, {"data": api._connectors[cid]}
 
@@ -709,8 +811,9 @@ class FakeAPI:
         def get_conn(req, body, lid, cid):
             c = api._connectors[cid]
             c["_polls"] += 1
-            if c["status"] == "connecting" and c["_polls"] >= 2 and api.connector_outcome not in ("stuck", "connecting"):
-                c["status"] = api.connector_outcome
+            outcome = c.get("_outcome", api.connector_outcome)  # fixed when the connector was created
+            if c["status"] == "connecting" and c["_polls"] >= 2 and outcome not in ("stuck", "connecting"):
+                c["status"] = outcome
                 if c["status"] == "error":
                     c["state_reason"] = "invalid_permissions"
                     c["status_message"] = "The key was refused."
@@ -737,7 +840,7 @@ class FakeAPI:
 
         @self._route("POST", r"/locations/([^/]+)/connectors/([^/]+)/reactivate")
         def react_conn(req, body, lid, cid):
-            api._connectors[cid].update(status="connecting", _polls=0)
+            api._connectors[cid].update(status="connecting", _polls=0, _outcome=api.connector_outcome)  # a new attempt
             return 202, {"data": api._connectors[cid]}
 
         # Insights Hub
@@ -795,6 +898,7 @@ class FakeAPI:
                 return 409, {"error": {"code": "CONFLICT", "message": "A user with this email already exists"}}
             uid = new_id()
             api._users[uid] = {"id": uid, "company_id": cid, "email": body["email"], "role": body["role"],
+                               "first_name": body.get("first_name"), "last_name": body.get("last_name"),
                               "status": "invited", "_locations": list(body.get("location_ids", [])), "_products": {},
                               "invited_at": None}
             if body.get("send_invitation"):
@@ -893,6 +997,10 @@ class FakeAPI:
         # conversation data (frontline)
         @self._route("GET", r"/locations")
         def visible_locations(req, body):
+            viewer = api._viewer()
+            if viewer is not None:
+                return 200, page([{"id": lid, "location_name": api._locations[lid]["location_name"]}
+                                  for lid in viewer["_locations"] if lid in api._locations], "location")
             return 200, page(api._visible_locations, "location")
 
         @self._route("GET", r"/calls")
@@ -901,13 +1009,13 @@ class FakeAPI:
                 return api._paged(req, [], "calls", {"total_calls": 0, "missed_calls": 0})
             lid = req.url.params.get("location_id")
             q = req.url.params.get("search")
-            rows = [r for r in api._call_rows if (not lid or r.get("location_id") in lid.split(","))
+            rows = [r for r in api._call_rows if api._in_scope(r) and (not lid or r.get("location_id") in lid.split(","))
                     and (not q or q in (r.get("caller_number") or "") + (r.get("summary") or ""))]
             return api._paged(req, rows, "calls", {"total_calls": len(rows), "missed_calls": 0})
 
         @self._route("GET", r"/calls/([^/]+)")
         def get_call(req, body, cid):
-            if cid not in api._call_details:
+            if cid not in api._call_details or not api._in_scope(api._call_details[cid]):
                 return 404, {"error": {"code": "NOT_FOUND", "message": "not found"}}
             return 200, {"data": api._call_details[cid]}
 
@@ -922,8 +1030,8 @@ class FakeAPI:
             # as published: caller or callee name or number, summary text, or an exact lowercase alert id
             q = (req.url.params.get("search") or "").lower()
             fields = ("caller_name", "caller_number", "callee_name", "callee_number", "summary")
-            rows = [a for a in api._alert_rows if not q or a["id"] == q
-                    or any(q in str(a.get(f) or "").lower() for f in fields)]
+            rows = [a for a in api._alert_rows if api._alert_in_scope(a) and (not q or a["id"] == q
+                    or any(q in str(a.get(f) or "").lower() for f in fields))]
             return api._paged(req, rows, "alerts", {"total": len(rows)})
 
         @self._route("GET", r"/tasks")
@@ -931,12 +1039,45 @@ class FakeAPI:
             if api._request_role != "frontline_user":
                 return 200, {"data": [], "meta": {"has_more": False, "next_cursor": None}}
             st = req.url.params.get("status")
-            rows = [t for t in api._task_rows if st != "open" or t["status"] in ("pending", "in_progress", "overdue")]
+            rows = [t for t in api._task_rows if (st != "open" or t["status"] in ("pending", "in_progress", "overdue"))
+                    and api._in_scope(api._call_details.get(t.get("call_id"), {"location_id": t.get("location_id")}))]
             return 200, {"data": rows, "meta": {"has_more": False, "next_cursor": None}}
 
         @self._route("GET", r"/insights/dashboard")
         def insights(req, body):
+            viewer = api._viewer()
+            if viewer is not None and not any("insights-hub" in p for p in viewer["_products"].values()):
+                return 403, {"error": {"code": "FORBIDDEN", "message": "Insights Hub access is needed"}}
             return 200, {"data": api._insights}
+
+    def _viewer(self) -> Optional[Dict[str, Any]]:
+        """The seeded person this request signed in as (client(as_user=...)), or None for a generic login."""
+        if self._request_role != "frontline_user" or not self._request_email:
+            return None
+        return next((u for u in self._users.values() if u["email"] == self._request_email), None)
+
+    def _alert_locations(self, viewer: Dict[str, Any]) -> set:
+        """Locations where the person is in an alert group (a manager of that team)."""
+        names = ("Customer Threats", "Upset Customers", "Low Sentiment Calls")
+        return {g["location_id"] for g in self._groups.values() if g["group_name"] in names and viewer["id"] in g["members"]}
+
+    def _in_scope(self, row: Mapping[str, Any]) -> bool:
+        """What the platform shows a person: a manager their teams' calls, a Base User their own lines' calls."""
+        viewer = self._viewer()
+        if viewer is None:
+            return True
+        if row.get("location_id") in self._alert_locations(viewer):
+            return True
+        lines = {n for m in self._mappings.get(viewer["id"], []) for n in m["monitored_numbers"]}
+        return bool({row.get("callee_number"), row.get("caller_number")} & lines) and \
+            row.get("location_id") in viewer["_locations"]
+
+    def _alert_in_scope(self, alert: Mapping[str, Any]) -> bool:
+        viewer = self._viewer()
+        if viewer is None:
+            return True
+        call = self._call_details.get(alert.get("call_id"), {})
+        return call.get("location_id") in self._alert_locations(viewer)
 
     def _paged(self, req: httpx.Request, rows: List[Dict[str, Any]], key: str, summary: Dict[str, Any]):
         limit = int(req.url.params.get("limit") or 50)
@@ -965,6 +1106,7 @@ def _masked(value: Any) -> Any:
     return redact(value)
 
 
+SIGN_IN_OUTCOMES = ("mfa_required", "password_expired", "invalid_credentials")
 NETWORK_FAILURES = ("connect", "read_timeout", "write_timeout", "undecodable")
 _JSON_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list, "object": dict}
 

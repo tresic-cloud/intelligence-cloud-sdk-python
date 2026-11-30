@@ -89,7 +89,7 @@ def test_a_renewal_refused_before_processing_keeps_its_token(failure):
     api.expire_access_tokens()
     api.fail_next(**failure, path="/auth/refresh")  # before processing (the default): the token is unused
     assert len(me.conversations.calls()) == 1
-    assert [k for k, _ in api.auth_log] == ["refresh"]  # the same token, sent again, worked: no reuse, no sign-in
+    assert [k for k, _ in api.auth_log] == ["refresh", "refresh"]  # the same token sent again worked: no reuse, no sign-in
 
 
 def test_the_fake_ends_every_session_when_a_refresh_token_is_reused():
@@ -311,6 +311,7 @@ def test_fake_surface_is_small_and_transport_is_refused():
         api.client(role="superuser")
     public = {n for n in dir(api) if not n.startswith("_")}
     assert public == {"client", "seed_customer", "seed_calls", "connector_outcome", "fail_next", "fail_write",
+                      "settle_connector",
                       "network_down", "rate_limit", "expire_access_tokens", "requests", "writes", "writes_since",
                       "count", "reset_log", "auth_log", "products", "numbers", "fa_numbers", "ih_numbers",
                       "group_members"}

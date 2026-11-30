@@ -20,6 +20,8 @@ off for every person the helpers create, and Insights Hub "monitor all numbers" 
 """
 from __future__ import annotations
 
+import dataclasses
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
@@ -261,7 +263,9 @@ class Member:
     user_id: str
     email: str
     license: str  # "base_user", "base_manager", "integration" or "other"
-    teams: List[str] = field(default_factory=list)  # location ids (Management not listed)
+    # Location ids of EVERY team the person is on after the call (Management not listed), not only the
+    # teams named in it: helpers that return a Member read the person's teams back.
+    teams: List[str] = field(default_factory=list)
     lines: List[str] = field(default_factory=list)
     created: bool = False
     invited: bool = False  # an invitation was emailed by this call
@@ -283,8 +287,16 @@ def _uniq(values: Iterable[str]) -> List[str]:
     return out
 
 
+LINE_RE = re.compile(r"\+?[0-9*#]{1,32}")
+
+
 def _line(value: Any, name: str = "line") -> str:
-    return _str(value, name)
+    """A line (extension or number): the whole value matches ``\\+?[0-9*#]{1,32}``, nothing trimmed,
+    the same in every SDK. Anything else (a space, a dash, letters) is refused before any request."""
+    if not isinstance(value, str) or not LINE_RE.fullmatch(value):
+        raise InvalidRequestError(f"{name}: an extension or number of 1 to 32 digits, * or # "
+                                  "(an optional leading +), with no spaces or other characters")
+    return value
 
 
 def _str(value: Any, name: str, required: bool = True) -> Optional[str]:
@@ -410,10 +422,11 @@ class _Person:
 
 
 class _Run:
-    def __init__(self, client: Any, result: Any):
+    def __init__(self, client: Any, result: Any, convert: Any = None):
         self.client = client
         self.start = client._writes
         self.result = result
+        self.convert = convert  # turns a partial dict result into the helper's result type
         self.step = "start"
 
 
@@ -439,14 +452,15 @@ class Accounts(Namespace):
             raise WrongLoginError(self._me.get("role"), "admin")
         return self._me
 
-    def _run(self, result: Any) -> _Run:
-        return _Run(self._c, result)
+    def _run(self, result: Any, convert: Any = None) -> _Run:
+        return _Run(self._c, result, convert)
 
     def _stop(self, run: _Run, exc: BaseException) -> None:
         """Re-raise ``exc`` as it is when nothing was written yet; otherwise as AccountError."""
         if isinstance(exc, AccountError) or self._c._writes == run.start:
             raise exc
-        raise AccountError(run.step, run.result, exc) from exc
+        result = run.convert(run.result) if run.convert else run.result
+        raise AccountError(run.step, result, exc) from exc
 
     def _resolve(self, customer: CustomerRef) -> Customer:
         """The customer for this helper call. Starts a new call: teams read from here on count as live."""
@@ -893,10 +907,29 @@ class Accounts(Namespace):
             have = found.get("config") or {}
             unchanged = found.get("name") == name and all(
                 have.get(k) == v for k, v in config.items() if k in have and not _is_secret(k))
-            if found.get("status") in (*RUNNING, "connecting") and unchanged:
+            if found.get("status") in RUNNING and unchanged:
                 if result is not None:
                     result.existing.append(label)
                 self._set_conn(team, found)
+                return None
+            if found.get("status") == "connecting" and unchanged:
+                # Found still settling (an earlier run stopped at "connectors"): check it again, and restart
+                # it once if it does not settle in time.
+                if result is not None:
+                    result.existing.append(label)
+                try:
+                    conn = conns.wait_for_status(team.location_id, found["id"], (*RUNNING, "error"), cs.timeout,
+                                                 raise_on_error=False)
+                except ConnectorTimeoutError:
+                    conn = {"status": "connecting"}
+                try:
+                    if conn.get("status") not in RUNNING:
+                        conns.deactivate_connector(team.location_id, found["id"], timeout=cs.timeout)
+                        conn = unwrap(conns.reactivate_connector(team.location_id, found["id"], timeout=cs.timeout))
+                except (ConnectorError, ConnectorTimeoutError) as exc:
+                    self._set_conn(team, exc.connector)
+                    return exc
+                self._set_conn(team, conn)
                 return None
         try:
             if found is not None:
@@ -996,10 +1029,10 @@ class Accounts(Namespace):
         _check_customer_ref(customer)
         _check_team_ref(team, required=False)
         if alerts is None:
-            raise InvalidRequestError("alerts is required")
+            raise InvalidRequestError("alerts: required")
         alerts = _check_alerts(alerts)
         if all(getattr(alerts, k) is None for k in RULES):
-            raise InvalidRequestError("alerts sets nothing: give at least one AlertSetting")
+            raise InvalidRequestError("alerts: sets nothing, give at least one AlertSetting")
         if isinstance(customer, Customer) and team is not None:
             self._team(customer, team)
         self._require_admin()
@@ -1064,7 +1097,7 @@ class Accounts(Namespace):
         _raise_connector_failure(failures, targets)
         return targets
 
-    def activate_alerts(self, customer: CustomerRef, *, team: Optional[TeamRef] = None) -> Dict[str, Any]:
+    def activate_alerts(self, customer: CustomerRef, *, team: Optional[TeamRef] = None) -> "AlertActivation":
         """Switch the rules on for every team. A team does not need a manager: its alerts then show in the
         app only, and the team is listed under ``no_manager`` with the alert groups that have none.
 
@@ -1078,7 +1111,7 @@ class Accounts(Namespace):
         out: Dict[str, Any] = {"switched_on": [], "no_manager": []}
         people = self._index(cust)
         managers = {p.id for p in people.values() if p.license == "base_manager"}
-        run = self._run(out)
+        run = self._run(out, _to_activation)
         targets = [self._live(t) for t in self._teams(cust, team)]
         try:
             for t in targets:
@@ -1104,7 +1137,7 @@ class Accounts(Namespace):
                         out["switched_on"].append(rid)
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
-        return out
+        return _to_activation(out)
 
     # ------------------------------------------------------------------ people: reading
 
@@ -1132,7 +1165,13 @@ class Accounts(Namespace):
             if p.active:
                 p.mappings = unwrap(c.users.get_user_number_mappings(cust.company_id, p.id)) or []
             self._classify(cust, p)
+        self._local.last_index = people  # what the latest read in this call saw (for Member.teams)
         return people
+
+    def _current_teams(self, uid: str, fallback: List[str]) -> List[str]:
+        """All of the person's teams as the latest read in this call saw them."""
+        people = getattr(self._local, "last_index", None) or {}
+        return list(people[uid].teams) if uid in people else fallback
 
     @staticmethod
     def _classify(cust: Customer, p: _Person) -> None:
@@ -1277,7 +1316,7 @@ class Accounts(Namespace):
             out.append(self._member(p))
         return out
 
-    def license_report(self, customer: CustomerRef) -> Dict[str, Any]:
+    def license_report(self, customer: CustomerRef) -> "LicenseReport":
         """People by license and the number of teams (Management not counted)."""
         _check_customer_ref(customer)
         self._require_admin()
@@ -1286,9 +1325,9 @@ class Accounts(Namespace):
         by: Dict[str, List[Member]] = {k: [] for k in LICENSES}
         for m in members:
             by[m.license].append(m)
-        return {"base_user": len(by["base_user"]), "base_manager": len(by["base_manager"]),
-                "integration": len(by["integration"]), "other": len(by["other"]),
-                "teams": len(cust.teams), "members": by}
+        return LicenseReport(base_user=len(by["base_user"]), base_manager=len(by["base_manager"]),
+                             integration=len(by["integration"]), other=len(by["other"]),
+                             teams=len(cust.teams), members=by)
 
     # ------------------------------------------------------------------ people: low-level steps
 
@@ -1508,6 +1547,7 @@ class Accounts(Namespace):
             self._attach_line(cust, t, line, self._index(cust), exclude=[uid])
             run.step = "invitation"
             result.invited = self._invite(cust, uid, invite)
+            result.teams = self._current_teams(uid, result.teams)
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
         return result
@@ -1553,6 +1593,7 @@ class Accounts(Namespace):
             uid, created, detail = self._ensure_user(cust, person, [t.location_id for t in ts] + [cust.management.location_id])
             result.user_id, result.created = uid, created
             result.lines = self._manager_setup(cust, uid, ts, own, company_reports, created, detail.get("status"), run)
+            result.teams = self._current_teams(uid, result.teams)  # every team they run, not only these
             run.step = "invitation"
             result.invited = self._invite(cust, uid, invite)
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
@@ -1567,7 +1608,7 @@ class Accounts(Namespace):
         _check_customer_ref(customer)
         _check_person(person)
         if person.auth_method != "password":
-            raise InvalidRequestError("An integration user signs in with a password: set auth_method='password'")
+            raise InvalidRequestError("person.auth_method: an integration user signs in with a password, set 'password'")
         _check_invite(invite)
         self._require_admin()
         cust = self._resolve(customer)
@@ -1856,7 +1897,7 @@ class Accounts(Namespace):
         _check_user_id(user_id)
         old, new = _line(old, "old"), _line(new, "new")
         if old == new:
-            raise InvalidRequestError("old and new are the same line")
+            raise InvalidRequestError("old, new: they are the same line")
         self._require_admin()
         cust = self._resolve(customer)
         p, people = self._person(cust, user_id)
@@ -1912,7 +1953,7 @@ class Accounts(Namespace):
             self._stop(run, exc)
         return result
 
-    def remove_user(self, customer: CustomerRef, user_id: str, *, keep_lines: bool = False) -> Dict[str, Any]:
+    def remove_user(self, customer: CustomerRef, user_id: str, *, keep_lines: bool = False) -> "RemovalSummary":
         """Take the person out of every group, release a Base User's line (unless ``keep_lines``, and only
         when no other Base User of the team holds it), clear their lines, then deactivate them. Removing
         a Base Manager or an integration user never takes a line off anyone else. ``notes`` names any
@@ -1928,7 +1969,7 @@ class Accounts(Namespace):
             self._classify(cust, p)
         out: Dict[str, Any] = {"user_id": user_id, "license": p.license, "released_lines": [], "deactivated": False,
                                "notes": self._emptied_groups(cust, people, p.id, p.teams) if p.active else []}
-        run = self._run(out)
+        run = self._run(out, _to_removal)
         try:
             run.step = "groups"
             for t in self._locations(cust):
@@ -1953,7 +1994,7 @@ class Accounts(Namespace):
                     pass  # already deactivated
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
-        return out
+        return _to_removal(out)
 
     def send_invitations(self, customer: CustomerRef, *, user_ids: Optional[Sequence[str]] = None) -> List[str]:
         """Email invitations to people who have not signed in. Without ``user_ids``: everyone who was
@@ -1988,7 +2029,7 @@ class Accounts(Namespace):
 
     # ------------------------------------------------------------------ lines
 
-    def sync_lines(self, customer: CustomerRef, *, dry_run: bool = False) -> Dict[str, Any]:
+    def sync_lines(self, customer: CustomerRef, *, dry_run: bool = False) -> "LineSyncReport":
         """Make the line lists match the people: every Base User's line is on their team's First Alert
         and Insights Hub lists and on its holders; Base Managers and integration users hold exactly
         their teams' lines on each team's connector; nothing else is listed. ``dry_run=True`` returns the
@@ -2028,8 +2069,8 @@ class Accounts(Namespace):
             diff["teams"][t.location_id] = d
             plans.append((t, lines, d))
         if dry_run:
-            return diff
-        run = self._run(diff)
+            return _to_sync(diff)
+        run = self._run(diff, _to_sync)
         try:
             for t, lines, d in plans:
                 run.step = f"sync:{t.name}"
@@ -2043,11 +2084,11 @@ class Accounts(Namespace):
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
         diff["applied"] = True
-        return diff
+        return _to_sync(diff)
 
     # ------------------------------------------------------------------ offboarding
 
-    def offboard_customer(self, customer: CustomerRef, *, deactivate_company: bool = True) -> Dict[str, Any]:
+    def offboard_customer(self, customer: CustomerRef, *, deactivate_company: bool = True) -> "OffboardSummary":
         """Stop everything for a customer who leaves, at every team and at Management, in this order:
         pause each After Call webhook (its address is kept; it can't be deleted), clear each First Alert
         webhook, stop each connector (ends the phone-system subscription), deactivate the integration
@@ -2060,7 +2101,7 @@ class Accounts(Namespace):
         out: Dict[str, Any] = {"webhooks_paused": [], "first_alert_webhooks_cleared": [],
                                "connectors_deactivated": [], "integration_users_deactivated": [],
                                "company_deactivated": False}
-        run = self._run(out)
+        run = self._run(out, _to_offboard)
         try:
             locs = self._locations(cust)
             run.step = "webhooks"
@@ -2102,7 +2143,140 @@ class Accounts(Namespace):
                         pass  # already inactive
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
-        return out
+        return _to_offboard(out)
+
+
+# ---------------------------------------------------------------------- result types
+
+
+def _plain(value: Any) -> Any:
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {f.name: _plain(getattr(value, f.name)) for f in dataclasses.fields(value)}
+    if isinstance(value, Mapping):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return value
+
+
+class _ReadAsDict:
+    """Read access by key, as the plain dicts of 0.2.x: ``result["switched_on"]``, ``"key" in result``,
+    ``result.get(...)``. A result also equals a dict with the same content."""
+
+    def __getitem__(self, key: str) -> Any:
+        if key in self.keys():
+            return getattr(self, key)
+        raise KeyError(key)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self.keys()
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return getattr(self, key) if key in self.keys() else default
+
+    def keys(self) -> List[str]:
+        return [f.name for f in dataclasses.fields(self)]  # type: ignore[arg-type]
+
+    def to_dict(self) -> Dict[str, Any]:
+        """A plain-dict copy, nested results included."""
+        return _plain(self)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Mapping) or type(other) is type(self):
+            return _plain(self) == _plain(other)
+        return NotImplemented
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+@dataclass(frozen=True, eq=False)
+class NoManagerTeam(_ReadAsDict):
+    location_id: str
+    team: str
+    missing: List[str]
+
+
+@dataclass(frozen=True, eq=False)
+class AlertActivation(_ReadAsDict):
+    """What ``activate_alerts`` did: the rule ids it switched on, and the teams whose alert groups have no
+    Base Manager (their alerts show in the app only)."""
+
+    switched_on: List[str] = field(default_factory=list)
+    no_manager: List[NoManagerTeam] = field(default_factory=list)
+
+
+@dataclass(frozen=True, eq=False)
+class LineDiff(_ReadAsDict):
+    add: List[str] = field(default_factory=list)
+    remove: List[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True, eq=False)
+class TeamLines(_ReadAsDict):
+    team: str
+    lines: List[str]
+    other: List[str]  # people who own a line here but read back as "other"
+    first_alert: LineDiff
+    insights_hub: LineDiff
+    holders: Dict[str, LineDiff]  # user id -> changes to their lines on this team's connector
+
+
+@dataclass(frozen=True, eq=False)
+class LineSyncReport(_ReadAsDict):
+    """What ``sync_lines`` found (and changed unless ``applied`` is False): per team, by location id."""
+
+    teams: Dict[str, TeamLines] = field(default_factory=dict)
+    applied: bool = False
+
+
+@dataclass(frozen=True, eq=False)
+class LicenseReport(_ReadAsDict):
+    base_user: int
+    base_manager: int
+    integration: int
+    other: int
+    teams: int  # Management not counted
+    members: Dict[str, List[Member]]  # by license
+
+
+@dataclass(frozen=True, eq=False)
+class RemovalSummary(_ReadAsDict):
+    user_id: str
+    license: str
+    released_lines: List[str] = field(default_factory=list)
+    deactivated: bool = False
+    notes: List[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True, eq=False)
+class OffboardSummary(_ReadAsDict):
+    webhooks_paused: List[str] = field(default_factory=list)
+    first_alert_webhooks_cleared: List[str] = field(default_factory=list)
+    connectors_deactivated: List[str] = field(default_factory=list)
+    integration_users_deactivated: List[str] = field(default_factory=list)
+    company_deactivated: bool = False
+
+
+def _to_activation(d: Mapping[str, Any]) -> AlertActivation:
+    return AlertActivation(switched_on=list(d["switched_on"]),
+                           no_manager=[NoManagerTeam(**x) for x in d["no_manager"]])
+
+
+def _to_sync(d: Mapping[str, Any]) -> LineSyncReport:
+    teams = {}
+    for lid, t in d["teams"].items():
+        teams[lid] = TeamLines(team=t["team"], lines=list(t["lines"]), other=list(t["other"]),
+                               first_alert=LineDiff(**t["first_alert"]), insights_hub=LineDiff(**t["insights_hub"]),
+                               holders={u: LineDiff(**h) for u, h in t["holders"].items()})
+    return LineSyncReport(teams=teams, applied=bool(d["applied"]))
+
+
+def _to_removal(d: Mapping[str, Any]) -> RemovalSummary:
+    return RemovalSummary(**d)
+
+
+def _to_offboard(d: Mapping[str, Any]) -> OffboardSummary:
+    return OffboardSummary(**d)
 
 
 def _raise_connector_failure(failures: Sequence[BaseException], result: Any) -> None:
@@ -2126,7 +2300,7 @@ def _same_mappings(a: Sequence[Mapping[str, Any]], b: Sequence[Mapping[str, Any]
 def _check_connector_local(cs: Optional[ConnectorSpec], required: bool = False) -> None:
     if cs is None:
         if required:
-            raise InvalidRequestError("A connector is required: pass a ConnectorSpec")
+            raise InvalidRequestError("connector: required, a ConnectorSpec")
         return
     if not isinstance(cs, ConnectorSpec):
         raise InvalidRequestError("connector must be a ConnectorSpec")

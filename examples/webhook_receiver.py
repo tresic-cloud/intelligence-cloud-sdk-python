@@ -17,10 +17,15 @@ Register https://<your host>/ic/after-call/<token> as the location's After Call 
   write succeeded, so a delivery whose write failed (answered 503) is processed when it is retried.
   Its default store is per process: with several workers pass Deduplicator(store=...) a shared store
   (has/add), or rely on the queue's upsert alone.
+- Deliveries can arrive out of order (a failed v1 is retried after v2 was stored): the queue keeps each
+  call's event timestamp, and a delivery older than the stored one (is_older) is remembered and
+  acknowledged without overwriting newer data. Ordering relies on the event's timestamp; when two
+  deliveries carry the same timestamp, the later arrival wins.
 - A worker reads each queued call with the person's login (the event is only a notification) and then
   upserts your copy on call.id. A 404 means drop it.
 
-Pass --self-test to post the sample event twice and then a changed copy, without reading the API, and exit.
+Pass --self-test to post the sample event twice, a newer copy, then the older one again, without reading
+the API, and exit.
 """
 import hmac
 import json
@@ -39,6 +44,7 @@ from intelligence_cloud import (
     MAX_EVENT_BYTES,
     AfterCallEvent,
     Deduplicator,
+    is_older,
     NotFoundError,
     PayloadTooLargeError,
     WebhookPayloadError,
@@ -61,14 +67,20 @@ class CallQueue:
 
     def __init__(self, path: str):
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self._db.execute("CREATE TABLE IF NOT EXISTS calls (call_id TEXT PRIMARY KEY, received REAL, done INTEGER DEFAULT 0)")
+        self._db.execute("CREATE TABLE IF NOT EXISTS calls (call_id TEXT PRIMARY KEY, received REAL, "
+                         "event_time TEXT, done INTEGER DEFAULT 0)")
         self._lock = threading.Lock()
 
-    def put(self, call_id: str) -> None:
-        with self._lock:  # a repeat after processing re-opens the entry: it may carry newer data
-            self._db.execute("INSERT INTO calls (call_id, received) VALUES (?, ?) "
-                             "ON CONFLICT(call_id) DO UPDATE SET done = 0, received = excluded.received",
-                             (call_id, time.time()))
+    def put(self, call_id: str, event_time: str) -> None:
+        with self._lock:  # a newer delivery re-opens the entry: it may carry newer data
+            self._db.execute("INSERT INTO calls (call_id, received, event_time) VALUES (?, ?, ?) "
+                             "ON CONFLICT(call_id) DO UPDATE SET done = 0, received = excluded.received, "
+                             "event_time = excluded.event_time", (call_id, time.time(), event_time))
+
+    def stored_time(self, call_id: str):
+        with self._lock:
+            row = self._db.execute("SELECT event_time FROM calls WHERE call_id = ?", (call_id,)).fetchone()
+        return row[0] if row else None
 
     def next(self):
         with self._lock:
@@ -110,11 +122,17 @@ class Handler(BaseHTTPRequestHandler):
         except WebhookPayloadError:
             return self._answer(400)
         if isinstance(event, AfterCallEvent) and not event.is_test:
+            key = dedup.upsert_key(event)
             if dedup.seen(event):  # an exact re-delivery we already stored
-                print(f"call {dedup.upsert_key(event)}: exact re-delivery, skipped")
+                print(f"call {key}: exact re-delivery, skipped")
                 return self._answer(204)
             try:
-                calls.put(dedup.upsert_key(event))  # upsert by call id: the durable write
+                stored = calls.stored_time(key)
+                if stored is not None and is_older(event, stored):
+                    print(f"call {key}: older than the stored delivery, not stored")
+                    dedup.remember(event)
+                    return self._answer(204)
+                calls.put(key, event.timestamp.isoformat() if event.timestamp else "")  # the durable write
             except sqlite3.Error:
                 return self._answer(503)  # not remembered: the sender's retry is processed
             dedup.remember(event)  # only after the write succeeded
@@ -157,8 +175,12 @@ if __name__ == "__main__":
         sample["is_test"] = False
         newer = json.loads(json.dumps(sample))
         newer["summary"]["text"] = "The refund was approved."
-        # the same delivery twice (the second is skipped), then newer data for the same call (stored again)
-        for body in (sample, sample, newer):
+        newer["timestamp"] = "2026-11-02T16:50:00Z"
+        older = json.loads(json.dumps(sample))
+        older["summary"]["text"] = "An earlier summary."
+        older["timestamp"] = "2026-11-02T16:40:00Z"
+        # the same delivery twice (the second is skipped), newer data (stored), then an older delivery (not stored)
+        for body in (sample, sample, newer, older):
             req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                          headers={"Content-Type": "application/json"})
             print("delivery answered", urllib.request.urlopen(req).status)
