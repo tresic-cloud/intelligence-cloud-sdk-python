@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Sequence,
 
 from . import _spec
 from ._base import Namespace, Page, unwrap
+from ._redact import RedactedDict, SecretURL
 from .errors import FrontlineRequiredError, InvalidRequestError
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -33,15 +34,21 @@ class WebhookTestResult:
     http_status: Optional[int]
 
 
-def _search_term(phone: Optional[str], text: Optional[str]) -> Optional[str]:
+def _search_term(phone: Optional[str], text: Optional[str], names: tuple = ("phone", "text")) -> Optional[str]:
+    """One search term from two arguments (``names`` as the caller wrote them)."""
     if phone is not None and text is not None:
-        raise InvalidRequestError("Pass phone or text, not both: the API has one search field")
+        raise InvalidRequestError(f"Pass {names[0]} or {names[1]}, not both: the API has one search field")
     term = phone if phone is not None else text
     if term is None:
         return None
-    term = str(term).strip()
+    name = names[0] if phone is not None else names[1]
+    if not isinstance(term, str):
+        raise InvalidRequestError(f"{name}: a string")
+    term = term.strip()
     if len(term) < 2:
-        raise InvalidRequestError("search terms need at least 2 characters (shorter ones are ignored by the API)")
+        raise InvalidRequestError(f"{name}: at least 2 characters (shorter ones are ignored by the API)")
+    if len(term) > _spec.MAX_TEXT:
+        raise InvalidRequestError(f"{name}: at most {_spec.MAX_TEXT} characters")
     return term
 
 
@@ -70,8 +77,9 @@ class Intelligence(Namespace):
 
     def _call_filters(self, phone, text, date_from, date_to, status, sentiment, has_open_tasks, multi_leg,
                       location_ids, company_id) -> Dict[str, Any]:
+        term = _search_term(phone, text)  # checked before signing in
         self.require_frontline()
-        return dict(search=_search_term(phone, text), date_from=date_from, date_to=date_to, status=status,
+        return dict(search=term, date_from=date_from, date_to=date_to, status=status,
                     sentiment=sentiment, has_open_tasks=has_open_tasks, multi_leg=multi_leg,
                     location_id=location_ids, company_id=company_id)
 
@@ -101,11 +109,13 @@ class Intelligence(Namespace):
 
     def get_call(self, call_id: str) -> Dict[str, Any]:
         """Call detail: summary, analysis, sentiment, tasks."""
+        _spec.check_path_value(call_id, 'call_id')
         self.require_frontline()
         return unwrap(self._c.calls.get_call(call_id))
 
     def get_transcript(self, call_id: str) -> List[Dict[str, Any]]:
         """Transcript segments: ``time``, ``speaker`` ("Speaker 1"...), ``name``, ``text``."""
+        _spec.check_path_value(call_id, 'call_id')
         self.require_frontline()
         data = unwrap(self._c.calls.get_call_transcript(call_id)) or {}
         return data.get("transcript") or []
@@ -114,6 +124,7 @@ class Intelligence(Namespace):
         """The call's recording link and its expiry, or None when the call has no recording.
 
         Only the link and expiry are returned. Fetch a new link when it expires."""
+        _spec.check_path_value(call_id, 'call_id')
         self.require_frontline()
         resp = self._c._request("getCall", {"callId": call_id}, {}, None)
         link = _spec.recording_link(self._c._json(resp))
@@ -131,10 +142,15 @@ class Intelligence(Namespace):
 
     def _alert_filters(self, alert_name, numbers, text, sentiment, date_from, date_to, location_ids, topic,
                        company_id) -> Dict[str, Any]:
-        self.require_frontline()
         if numbers is not None and isinstance(numbers, str):
             numbers = [numbers]
-        return dict(keyword=alert_name, numbers=numbers, search=_search_term(None, text), sentiment=sentiment,
+        if numbers is not None:
+            numbers = [_spec.check_text(n, "numbers") for n in list(numbers)]
+        if alert_name is not None:
+            alert_name = _spec.check_text(alert_name, "alert_name")
+        term = _search_term(None, text)
+        self.require_frontline()
+        return dict(keyword=alert_name, numbers=numbers, search=term, sentiment=sentiment,
                     date_from=date_from, date_to=date_to, location_id=location_ids, topic=topic,
                     company_id=company_id)
 
@@ -165,8 +181,8 @@ class Intelligence(Namespace):
     def get_alert(self, alert_id: str, with_call: bool = False) -> Optional[Dict[str, Any]]:
         """One alert by id (searched by id, no date window). With ``with_call`` the call detail is
         added under ``call``. Returns None when the alert is not visible."""
+        aid = _spec.check_path_value(alert_id, "alert_id").lower()
         self.require_frontline()
-        aid = alert_id.strip().lower()
         page = self._c.alerts.list_alerts(search=aid, limit=10)
         alert = next((a for a in page.items if a.get("id") == aid), None)
         if alert is not None and with_call and alert.get("call_id"):
@@ -196,7 +212,7 @@ class Intelligence(Namespace):
                    limit: Optional[int] = None, cursor: Optional[str] = None) -> Page:
         """One page of follow-up tasks. ``date_from``/``date_to`` filter on creation time; no default window."""
         f = self._task_filters(dict(status=status, call_id=call_id, task_id=task_id, due_on=due_on,
-                                    date_from=date_from, date_to=date_to, search=_search_term(None, search),
+                                    date_from=date_from, date_to=date_to, search=_search_term(None, search, ("search", "search")),
                                     location_ids=location_ids, today_start=today_start, company_id=company_id))
         return self._c.tasks.list_tasks(limit=limit, cursor=cursor, **f)
 
@@ -207,7 +223,7 @@ class Intelligence(Namespace):
                    today_start: Optional[When] = None,
                    company_id: Optional[str] = None) -> Iterator[Dict[str, Any]]:
         f = self._task_filters(dict(status=status, call_id=call_id, task_id=task_id, due_on=due_on,
-                                    date_from=date_from, date_to=date_to, search=_search_term(None, search),
+                                    date_from=date_from, date_to=date_to, search=_search_term(None, search, ("search", "search")),
                                     location_ids=location_ids, today_start=today_start, company_id=company_id))
         return self._c.tasks.iter_tasks(**f)
 
@@ -229,9 +245,10 @@ class Intelligence(Namespace):
                          company_id: Optional[str] = None, limit: Optional[int] = None,
                          cursor: Optional[str] = None) -> Page:
         """Calls for one topic (slug from the dashboard's ``topic_call_volumes``)."""
+        _spec.check_path_value(slug, 'slug')
         self.require_frontline()
         return self._c.insights.list_topic_calls(slug, date_from=date_from, date_to=date_to, sentiment=sentiment,
-                                                 outcome=outcome, search=_search_term(None, search),
+                                                 outcome=outcome, search=_search_term(None, search, ("search", "search")),
                                                  location_id=location_ids, company_id=company_id, limit=limit,
                                                  cursor=cursor)
 
@@ -239,9 +256,10 @@ class Intelligence(Namespace):
                          sentiment: Optional[str] = None, outcome: Optional[str] = None,
                          search: Optional[str] = None, location_ids: Optional[Ids] = None, *,
                          company_id: Optional[str] = None) -> Iterator[Dict[str, Any]]:
+        _spec.check_path_value(slug, 'slug')
         self.require_frontline()
         return self._c.insights.iter_topic_calls(slug, date_from=date_from, date_to=date_to, sentiment=sentiment,
-                                                 outcome=outcome, search=_search_term(None, search),
+                                                 outcome=outcome, search=_search_term(None, search, ("search", "search")),
                                                  location_id=location_ids, company_id=company_id)
 
     # ------------------------------------------------------------------ webhook configuration (admin)
@@ -253,8 +271,13 @@ class Intelligence(Namespace):
     def set_after_call_webhook(self, location_id: str, url: str, enabled: bool = True) -> Dict[str, Any]:
         """Set the After Call webhook (HTTPS). It receives every call at the location. Pause with
         ``enabled=False``; there is no delete."""
+        _spec.check_path_value(location_id, "location_id")
         _https(url)
-        return unwrap(self._c.webhooks.save_after_call_webhook(location_id, {"webhook_url": url, "enabled": enabled}))
+        if not isinstance(enabled, bool):
+            raise InvalidRequestError("enabled: True or False")
+        url = SecretURL(url)  # its path is the secret: printed (and in tracebacks) with the path hidden
+        return unwrap(self._c.webhooks.save_after_call_webhook(
+            location_id, RedactedDict(webhook_url=url, enabled=enabled)))
 
     def test_after_call_webhook(self, location_id: str) -> WebhookTestResult:
         """Send the test payload to the saved URL."""
@@ -267,15 +290,17 @@ class Intelligence(Namespace):
 
     def set_first_alert_webhook(self, location_id: str, url: Optional[str]) -> Dict[str, Any]:
         """Set (or clear with None) the First Alert location webhook. Monitored numbers are kept."""
+        _spec.check_path_value(location_id, "location_id")
         if url is not None:
             _https(url)
+            url = SecretURL(url)
         fa = self._c.first_alert
         cfg = unwrap(fa.get_first_alert_config(location_id)) or {}
         from .resources import merge_mappings
         mappings: List[Dict[str, Any]] = []
         for m in cfg.get("connector_mappings") or []:
             mappings = merge_mappings(mappings, m["connector_id"], add=m.get("monitored_numbers") or [])
-        return unwrap(fa.save_first_alert_config(location_id, {"webhook_url": url, "connector_mappings": mappings}))
+        return unwrap(fa.save_first_alert_config(location_id, RedactedDict(webhook_url=url, connector_mappings=mappings)))
 
     def test_first_alert_webhook(self, location_id: str, url: Optional[str] = None) -> WebhookTestResult:
         """Send a test to ``url`` (default: the saved URL)."""
@@ -283,7 +308,8 @@ class Intelligence(Namespace):
         if not target:
             raise InvalidRequestError("No First Alert webhook URL is set for this location")
         _https(target)
-        data = unwrap(self._c.first_alert.test_first_alert_webhook(location_id, {"url": target})) or {}
+        target = SecretURL(target)
+        data = unwrap(self._c.first_alert.test_first_alert_webhook(location_id, RedactedDict(url=target))) or {}
         return WebhookTestResult(bool(data.get("success")), data.get("status_code"))
 
 

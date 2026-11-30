@@ -18,10 +18,10 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 from urllib.parse import quote
 
 from ._base import Namespace, Page, unwrap
-from ._spec import is_uuid
+from ._spec import check_path_value, check_text, is_uuid
 from .errors import InvalidRequestError, WrongLoginError
 from .intelligence import RecordingLink, _search_term
-from .receiver import FirstAlertEvent, parse_first_alert_event
+from .receiver import ID_RE, FirstAlertEvent, parse_first_alert_event
 
 MAX_WINDOW_DAYS = 31
 MAX_LIMIT = 200
@@ -192,6 +192,34 @@ class Reference:
     link: Optional[str] = None  # the page in the app: <app_url>/after-call-copilot/calls/<id> or .../first-alert-copilot/alerts/<id>
 
 
+def _id(value: Any, name: str) -> str:
+    """An id argument: the path rule, with nothing trimmed (" a" is a caller bug and is refused)."""
+    return check_path_value(value, name)
+
+
+def _check_team(team: Any) -> None:
+    if team is None or isinstance(team, TeamRef) or hasattr(team, "location_id"):
+        return
+    if not isinstance(team, str) or not team.strip():
+        raise InvalidRequestError("team: a TeamRef, a location id or a team name")
+
+
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _check_due(due: Any) -> None:
+    """A date or "YYYY-MM-DD", the same on every Python version (3.11 also parses "20261102")."""
+    if due is None or (isinstance(due, date) and not isinstance(due, datetime)):
+        return
+    if isinstance(due, str) and _DATE_RE.fullmatch(due):
+        try:
+            date.fromisoformat(due)
+            return
+        except ValueError:
+            pass
+    raise InvalidRequestError("due: a date (YYYY-MM-DD)")
+
+
 class Conversations(Namespace):
     """A signed-in person's calls, tasks and alerts (user login)."""
 
@@ -215,8 +243,8 @@ class Conversations(Namespace):
         return mask_name(name) if self._c.mask_numbers else name
 
     def _link(self, kind: str, item_id: str) -> Optional[str]:
-        if not item_id:
-            return None
+        if not isinstance(item_id, str) or not ID_RE.fullmatch(item_id):
+            return None  # only plain ids go into an app link
         page = "after-call-copilot/calls" if kind == "call" else "first-alert-copilot/alerts"
         return f"{self._c.app_url}/{page}/{quote(item_id, safe='')}"
 
@@ -266,9 +294,9 @@ class Conversations(Namespace):
         else:
             start = _local_midnight(end.astimezone().date())
         if end <= start:
-            raise InvalidRequestError("until must be after since")
+            raise InvalidRequestError("until: must be after since")
         if end - start > timedelta(days=MAX_WINDOW_DAYS):
-            raise InvalidRequestError(f"The window is at most {MAX_WINDOW_DAYS} days")
+            raise InvalidRequestError(f"since/until: the window is at most {MAX_WINDOW_DAYS} days")
         return start, end
 
     def _team_id(self, team: Optional[Union[str, TeamRef]]) -> Optional[str]:
@@ -348,14 +376,15 @@ class Conversations(Namespace):
                   company_id=me.get("company_id"), teams=self.teams())
 
     def teams(self) -> List[TeamRef]:
-        """The teams (locations) this person can see. Management is listed with ``kind="management"``."""
+        """The teams (locations) this person can see: those with ``kind == "team"`` first, in name order, then
+        Management (``kind == "management"``) last. Pick "my team" by ``kind == "team"``."""
         self._require_user()
         out = []
         for loc in self._c.account.iter_visible_locations():
             name = loc.get("location_name") or ""
             out.append(TeamRef(location_id=loc.get("id") or "", name=name,
                                kind="management" if name.endswith(" - Management") else "team"))
-        return out
+        return sorted(out, key=lambda t: (t.kind != "team", t.name))
 
     # ------------------------------------------------------------------ calls
 
@@ -364,10 +393,11 @@ class Conversations(Namespace):
               number: Optional[str] = None, search: Optional[str] = None, limit: int = 50) -> List[CallBrief]:
         """Calls, newest first, as briefs. Default: today. The window is at most 31 days and ``limit`` at
         most 200. ``number`` and ``search`` share the API's one search field: pass one or the other."""
-        self._require_user()
         limit = self._limit(limit, MAX_LIMIT)
         start, end = self._window(day, since, until)
-        term = _search_term(number, search)
+        term = _search_term(number, search, ("number", "search"))
+        _check_team(team)
+        self._require_user()
         lid = self._team_id(team)
         rows = self._pages(lambda n, cur: self._c.calls.list_calls(
             date_from=start, date_to=end, search=term, location_id=lid, limit=n, cursor=cur), limit)
@@ -376,6 +406,7 @@ class Conversations(Namespace):
     def brief(self, call_id: str) -> CallBrief:
         """One call: when, direction, parties, summary, key points, tasks, sentiment, topics and the alerts
         it raised. No transcript and no recording."""
+        call_id = _id(call_id, "call_id")
         self._require_user()
         data = unwrap(self._c.calls.get_call(call_id)) or {}
         b = self._brief_from_row(data)
@@ -400,6 +431,7 @@ class Conversations(Namespace):
 
     def transcript(self, call_id: str) -> List[Dict[str, Any]]:
         """The transcript of one call: segments with ``time``, ``speaker``, ``name`` and ``text``."""
+        call_id = _id(call_id, "call_id")
         self._require_user()
         data = unwrap(self._c.calls.get_call_transcript(call_id)) or {}
         return data.get("transcript") or []
@@ -407,15 +439,16 @@ class Conversations(Namespace):
     def recording_link(self, call_id: str) -> Optional[RecordingLink]:
         """A link to the call's audio that expires, or None when the call has no recording. The SDK
         never downloads the audio. Treat the link as a secret: never log or store it."""
+        call_id = _id(call_id, "call_id")
         self._require_user()
         return self._c.intelligence.get_recording_url(call_id)
 
     def caller_history(self, number: str, *, limit: int = 10) -> List[CallBrief]:
         """Recent briefs for one caller (the last 31 days), for use before a callback. ``limit`` at most 50."""
-        self._require_user()
         limit = self._limit(limit, MAX_HISTORY)
-        term = _search_term(number, None)
+        term = _search_term(check_text(number, "number", min_len=2), None, ("number", "search"))
         start, end = self._window(None, None, None, default_days=MAX_WINDOW_DAYS)
+        self._require_user()
         rows = self._pages(lambda n, cur: self._c.calls.list_calls(
             date_from=start, date_to=end, search=term, limit=n, cursor=cur), limit)
         return [self._brief_from_row(r) for r in rows]
@@ -425,6 +458,8 @@ class Conversations(Namespace):
     def open_tasks(self, *, due: Optional[Union[date, str]] = None,
                    team: Optional[Union[str, TeamRef]] = None) -> List[TaskBrief]:
         """Open tasks (up to 200), each with the id of the call it came from. ``due``: only tasks due that day."""
+        _check_due(due)
+        _check_team(team)
         self._require_user()
         lid = self._team_id(team)
         rows = self._pages(lambda n, cur: self._c.tasks.list_tasks(
@@ -436,11 +471,12 @@ class Conversations(Namespace):
                limit: int = 50) -> List[AlertBrief]:
         """Alerts on this person's teams, newest first. Default: today; at most 31 days and 200 alerts.
         ``status`` is refused: the API has no alert status filter yet."""
-        self._require_user()
         if status is not None:
             raise InvalidRequestError("status: the API has no alert status filter yet")
         limit = self._limit(limit, MAX_LIMIT)
         start, end = self._window(None, since, until)
+        _check_team(team)
+        self._require_user()
         lid = self._team_id(team)
         rows = self._pages(lambda n, cur: self._c.alerts.list_alerts(
             date_from=start, date_to=end, location_id=lid, limit=n, cursor=cur), limit)
@@ -448,8 +484,8 @@ class Conversations(Namespace):
 
     def alert(self, alert_id: str) -> Optional[AlertBrief]:
         """One alert with its call brief, or None when this login cannot see it."""
+        aid = _id(alert_id, "alert_id").lower()
         self._require_user()
-        aid = str(alert_id).strip().lower()
         page = self._c.alerts.list_alerts(search=aid, limit=10)
         row = next((a for a in page.items if a.get("id") == aid), None)
         if row is None:
@@ -463,11 +499,12 @@ class Conversations(Namespace):
                   since: Optional[When] = None, until: Optional[When] = None) -> TeamView:
         """For a manager: one team's counts, alerts, open tasks and briefs (up to 200) for a day or a
         window of at most 31 days. Default: today."""
+        if team is None:
+            raise InvalidRequestError("team is required")
+        _check_team(team)
+        start, end = self._window(day, since, until)
         self._require_user()
         lid = self._team_id(team)
-        if lid is None:
-            raise InvalidRequestError("team is required")
-        start, end = self._window(day, since, until)
         first = self._c.calls.list_calls(date_from=start, date_to=end, location_id=lid, limit=_PAGE)
         rows = list(first.items)
         if first.has_more and first.next_cursor:
@@ -489,8 +526,9 @@ class Conversations(Namespace):
                team: Optional[Union[str, TeamRef]] = None) -> TopicsView:
         """What customers are raising and which topics are rising. Default: the last 7 days; at most 31.
         Needs Insights Hub access."""
-        self._require_user()
         start, end = self._window(None, since, until, default_days=7)
+        _check_team(team)
+        self._require_user()
         lid = self._team_id(team)
         data = unwrap(self._c.insights.get_insights_dashboard(start=start, end=end, location_id=lid)) or {}
         stats = data.get("stats") or {}
@@ -516,10 +554,12 @@ class Conversations(Namespace):
             kind, item = "alert", call_or_alert.id
         elif isinstance(call_or_alert, FirstAlertEvent):
             kind, item = "alert", call_or_alert.alert_id
-        elif isinstance(call_or_alert, str) and call_or_alert.strip():
-            kind, item = "call", call_or_alert.strip()
+        elif isinstance(call_or_alert, str) and call_or_alert:
+            kind, item = "call", call_or_alert
         else:
-            raise InvalidRequestError("reference: a CallBrief, an AlertBrief, a FirstAlertEvent or a call id")
+            raise InvalidRequestError("call_or_alert: a CallBrief, an AlertBrief, a FirstAlertEvent or a call id")
+        if not ID_RE.fullmatch(item):
+            raise InvalidRequestError("call_or_alert: an id of letters, digits, '-' and '_' (at most 128)")
         return Reference(kind=kind, id=item, link=self._link(kind, item))
 
     @staticmethod

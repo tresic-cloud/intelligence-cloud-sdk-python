@@ -16,12 +16,12 @@ MAX_LOCATION_IDS = 50  # longer query strings are refused before they reach the 
 MAX_NUMBERS = 25
 
 _RFC3339 = re.compile(
-    r"^\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$"
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$"
 )
 _RFC3339_PARTS = re.compile(
-    r"^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?([Zz]|[+-]\d{2}:\d{2})$"
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt ]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?([Zz]|[+-][0-9]{2}:[0-9]{2})$"
 )
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _NUMBER_OK = re.compile(r"^[A-Za-z0-9@#]+$")
 _NUMBER_STRIP = re.compile(r"[\s+\-().]")
 
@@ -181,6 +181,76 @@ def check_body(op_id: str, body: Mapping[str, Any]) -> None:
     missing = [k for k in schema.get("required", []) if k not in body]
     if missing:
         raise InvalidRequestError(f"{op_id}: missing required field(s) {missing}")
+    for name, value in body.items():
+        problem = json_type_problem(_resolve(props[name]), value)
+        if problem:
+            raise InvalidRequestError(f"{op_id}: {name} {problem}")
+
+
+_JSON_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": (list, tuple),
+               "object": Mapping}
+
+
+def json_type_problem(schema: Any, value: Any) -> Optional[str]:
+    """Why ``value`` does not fit the top-level JSON type the spec gives, or None. The same rule in every
+    SDK: an integer is a whole number and never true/false; null only where the spec allows it. Allowed
+    values (enums) and formats are NOT checked here: the platform decides them and adds new ones (the
+    testing module's strict mode checks them)."""
+    if not isinstance(schema, dict):
+        return None
+    types = schema.get("type")
+    types = [types] if isinstance(types, str) else list(types or [])
+    if value is None:
+        return None if (not types or "null" in types) else "must not be null"
+    if types:
+        ok = False
+        for t in types:
+            py = _JSON_TYPES.get(t)
+            if py is None or (t in ("integer", "number") and isinstance(value, bool)):
+                continue
+            if t == "integer" and isinstance(value, float) and not value.is_integer():
+                continue
+            if t == "integer" and isinstance(value, float):
+                ok = True
+            if isinstance(value, py):
+                ok = True
+        if not ok:
+            return "must be " + " or ".join(t for t in types if t != "null")
+    return None
+
+
+# The path rule, the same in every SDK. A value placed in a URL path is 1 to 128 Unicode code points, is
+# not "." or "..", and contains none of: / \ ? # %; a control character (U+0000-U+001F, U+007F-U+009F);
+# or a space or other whitespace (U+0020, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F,
+# U+3000, U+FEFF). Nothing is trimmed first: " a" is refused. A dot segment or a slash would change which
+# resource the request reaches.
+PATH_FORBIDDEN = ("/\\?#%\u0020\u00a0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff"
+                  + "".join(chr(c) for c in range(0x00, 0x20)) + "".join(chr(c) for c in range(0x7f, 0xa0))
+                  + "".join(chr(c) for c in range(0x2000, 0x200b)))
+_PATH_VALUE = re.compile("[^" + re.escape(PATH_FORBIDDEN) + "]{1,128}")
+
+
+def check_path_value(value: Any, name: str) -> str:
+    """Refuse (InvalidRequestError, before any request) a path argument that could change the URL."""
+    if not isinstance(value, str) or value in (".", "..") or not _PATH_VALUE.fullmatch(value):
+        raise InvalidRequestError(f"{name}: an id of 1 to 128 characters without / \\ ? # %, spaces or "
+                                  "control characters, and not '.' or '..'")
+    return value
+
+
+MAX_TEXT = 200
+
+
+def check_text(value: Any, name: str, min_len: int = 1, max_len: int = MAX_TEXT) -> str:
+    """A free-text or number argument: a real string, trimmed, ``min_len`` to ``max_len`` characters."""
+    if not isinstance(value, str):
+        raise InvalidRequestError(f"{name}: a string")
+    v = value.strip()
+    if len(v) < min_len:
+        raise InvalidRequestError(f"{name}: at least {min_len} character{'s' if min_len > 1 else ''}")
+    if len(v) > max_len:
+        raise InvalidRequestError(f"{name}: at most {max_len} characters")
+    return v
 
 
 def is_uuid(value: Any) -> bool:
@@ -210,15 +280,15 @@ def format_datetime(value: Any, name: str) -> str:
         )
     if isinstance(value, str):
         v = value.strip()
-        if _DATE.match(v):
+        if _DATE.fullmatch(v):
             raise InvalidRequestError(
                 f"{name}: {v!r} is a date only. Use a full timestamp, e.g. {v}T00:00:00Z"
             )
-        if not _RFC3339.match(v):
+        if not _RFC3339.fullmatch(v):
             raise InvalidRequestError(
                 f"{name}: {v!r} is not a full RFC 3339 timestamp (e.g. 2026-11-01T00:00:00Z)"
             )
-        m = _RFC3339_PARTS.match(v)
+        m = _RFC3339_PARTS.fullmatch(v)
         frac = (m.group(7) or "")[:6].ljust(6, "0") if m.group(7) else "0"
         off = m.group(8)
         if off in ("Z", "z"):
@@ -237,7 +307,7 @@ def format_date(value: Any, name: str) -> str:
         raise InvalidRequestError(f"{name}: pass a date (YYYY-MM-DD), not a datetime")
     if isinstance(value, date):
         return value.isoformat()
-    if isinstance(value, str) and _DATE.match(value.strip()):
+    if isinstance(value, str) and _DATE.fullmatch(value.strip()):
         return value.strip()
     raise InvalidRequestError(f"{name}: expected YYYY-MM-DD")
 
@@ -246,7 +316,7 @@ def clean_number(entry: str, name: str = "numbers") -> str:
     """Strip formatting. A North American number written with its leading 1 (11 digits) is sent as its
     last 10 digits, so it also matches records stored without the 1."""
     v = _NUMBER_STRIP.sub("", str(entry))
-    if not _NUMBER_OK.match(v):
+    if not _NUMBER_OK.fullmatch(v):
         raise InvalidRequestError(f"{name}: {entry!r} must be digits (letters, @ and # are also allowed)")
     if len(v) == 11 and v.isdigit() and v.startswith("1"):
         v = v[1:]

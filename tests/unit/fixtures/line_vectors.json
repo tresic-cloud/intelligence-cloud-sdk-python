@@ -1,0 +1,78 @@
+[
+ {
+  "value": "2101",
+  "accepted": true
+ },
+ {
+  "value": "+15555550142",
+  "accepted": true
+ },
+ {
+  "value": "*72",
+  "accepted": true
+ },
+ {
+  "value": "#9",
+  "accepted": true
+ },
+ {
+  "value": "0",
+  "accepted": true
+ },
+ {
+  "value": "99999999999999999999999999999999",
+  "accepted": true
+ },
+ {
+  "value": "999999999999999999999999999999999",
+  "accepted": false
+ },
+ {
+  "value": "21 10",
+  "accepted": false
+ },
+ {
+  "value": " 2101",
+  "accepted": false
+ },
+ {
+  "value": "2101 ",
+  "accepted": false
+ },
+ {
+  "value": "21-10",
+  "accepted": false
+ },
+ {
+  "value": "+",
+  "accepted": false
+ },
+ {
+  "value": "++1",
+  "accepted": false
+ },
+ {
+  "value": "1+2",
+  "accepted": false
+ },
+ {
+  "value": "",
+  "accepted": false
+ },
+ {
+  "value": "x2101",
+  "accepted": false
+ },
+ {
+  "value": "2101\n",
+  "accepted": false
+ },
+ {
+  "value": "２１",
+  "accepted": false
+ },
+ {
+  "value": "٢١",
+  "accepted": false
+ }
+]

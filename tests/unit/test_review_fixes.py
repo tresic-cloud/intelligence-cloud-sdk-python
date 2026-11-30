@@ -57,10 +57,10 @@ def test_add_base_user_refuses_an_existing_manager_before_any_write():
     c.accounts.add_base_user(cust, person(1), team=t, line="201", invite=False)
     c.accounts.add_base_user(cust, person(2), team=t, line="202", invite=False)
     m = c.accounts.add_base_manager(cust, person(9), teams=[t], line="900", invite=False)
-    start = len(api.calls)
+    start = len(api._calls)
     with pytest.raises(ic.InvalidRequestError) as e:
         c.accounts.add_base_user(cust, person(9), team=t, line="299")
-    assert "change_license" in str(e.value) and api.writes(start) == []
+    assert "change_license" in str(e.value) and api.writes_since(start) == []
     assert sorted(api.numbers(m.user_id)) == ["201", "202", "900"]
 
 
@@ -68,12 +68,12 @@ def test_add_base_manager_refuses_an_existing_base_user_and_integration_refuses_
     api, c, cust = base()
     t = cust.teams[0]
     u = c.accounts.add_base_user(cust, person(1), team=t, line="201", invite=False)
-    start = len(api.calls)
+    start = len(api._calls)
     with pytest.raises(ic.InvalidRequestError):
         c.accounts.add_base_manager(cust, person(1), teams=[t], line="901")
     with pytest.raises(ic.InvalidRequestError):
         c.accounts.add_integration_user(cust, person(1))
-    assert api.writes(start) == [] and api.numbers(u.user_id) == ["201"]
+    assert api.writes_since(start) == [] and api.numbers(u.user_id) == ["201"]
     assert api.fa_numbers(t.location_id) == ["201"]
 
 
@@ -100,9 +100,9 @@ def test_change_line_keeps_a_line_another_base_user_still_holds():
     assert api.numbers(u1.user_id) == ["211"] and api.numbers(u2.user_id) == ["201"]
     assert sorted(api.fa_numbers(t.location_id)) == sorted(api.ih_numbers(t.location_id)) == ["201", "211"]
     assert sorted(api.numbers(m.user_id, t.connector_id)) == ["201", "211"]
-    start = len(api.calls)
+    start = len(api._calls)
     c.accounts.change_line(cust, u1.user_id, "201", "211")
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     c.accounts.change_line(cust, u2.user_id, "201", "212")  # the last holder: 201 is released now
     assert sorted(api.fa_numbers(t.location_id)) == ["211", "212"]
     assert sorted(api.numbers(m.user_id, t.connector_id)) == ["211", "212"]
@@ -114,10 +114,10 @@ def test_change_line_for_a_manager_touches_only_their_own_line():
     u1 = c.accounts.add_base_user(cust, person(1), team=t, line="201", invite=False)
     m = c.accounts.add_base_manager(cust, person(9), teams=[t], line="900", invite=False)
     m2 = c.accounts.add_base_manager(cust, person(8), teams=[t], line="800", invite=False)
-    start = len(api.calls)
+    start = len(api._calls)
     with pytest.raises(ic.InvalidRequestError):
         c.accounts.change_line(cust, m.user_id, "201", "777")
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
     c.accounts.change_line(cust, m.user_id, "900", "901")
     assert api.numbers(m.user_id, cust.management.connector_id) == ["901"]
     assert api.numbers(m.user_id, t.connector_id) == ["201"] and api.numbers(m2.user_id, t.connector_id) == ["201"]
@@ -130,9 +130,9 @@ def test_change_line_for_a_manager_touches_only_their_own_line():
 def _writes_of(setup, action):
     api, f, c = flaky()
     ctx = setup(c)
-    start = len(api.calls)
+    start = len(api._calls)
     action(c, ctx)
-    return len(api.writes(start))
+    return len(api.writes_since(start))
 
 
 def _resume_every_step(setup, action, check):
@@ -148,9 +148,9 @@ def _resume_every_step(setup, action, check):
         ctx["error"] = e.value
         action(c, ctx)
         check(api, ctx)
-        start = len(api.calls)
+        start = len(api._calls)
         action(c, ctx)
-        assert api.writes(start) == [], f"write {k}: the third run wrote"
+        assert api.writes_since(start) == [], f"write {k}: the third run wrote"
 
 
 def test_change_license_to_base_user_resumes_after_any_step():
@@ -167,11 +167,11 @@ def test_change_license_to_base_user_resumes_after_any_step():
     def check(api, x):
         t, m = x["t"], x["m"]
         assert x["error"].result.lines == ["201", "900"] or sorted(x["error"].result.lines) == ["201", "900"]
-        assert api.mappings[m.user_id] == [{"connector_id": t.connector_id, "monitored_numbers": ["900"]}]
+        assert api._mappings[m.user_id] == [{"connector_id": t.connector_id, "monitored_numbers": ["900"]}]
         assert sorted(api.fa_numbers(t.location_id)) == ["201", "900"]
         assert api.products(m.user_id, t.location_id) == {"after-call-copilot"}
-        assert api.users[m.user_id]["_locations"] == [t.location_id]
-        assert all(m.user_id not in g["members"] for g in api.groups.values())
+        assert api._users[m.user_id]["_locations"] == [t.location_id]
+        assert all(m.user_id not in g["members"] for g in api._groups.values())
         assert api.numbers(x["u"].user_id) == ["201"]
     _resume_every_step(setup, action, check)
 
@@ -212,10 +212,10 @@ def test_move_base_user_resumes_after_any_step():
 
     def check(api, x):
         t, east, u, m = x["t"], x["east"], x["u"], x["m"]
-        assert api.mappings[u.user_id] == [{"connector_id": east.connector_id, "monitored_numbers": ["201"]}]
+        assert api._mappings[u.user_id] == [{"connector_id": east.connector_id, "monitored_numbers": ["201"]}]
         assert api.fa_numbers(t.location_id) == [] and api.fa_numbers(east.location_id) == ["201"]
         assert api.numbers(m.user_id, t.connector_id) == [] and api.numbers(m.user_id, east.connector_id) == ["201"]
-        assert api.users[u.user_id]["_locations"] == [east.location_id]
+        assert api._users[u.user_id]["_locations"] == [east.location_id]
     _resume_every_step(setup, action, check)
 
 
@@ -238,7 +238,7 @@ def test_move_manager_resumes_after_any_step():
         assert api.numbers(m.user_id, east.connector_id) == ["301"]
         assert m.user_id in api.group_members(east.location_id, "Upset Customers")
         assert m.user_id not in api.group_members(t.location_id, "Upset Customers")
-        assert sorted(api.users[m.user_id]["_locations"]) == sorted([east.location_id, mg.location_id])
+        assert sorted(api._users[m.user_id]["_locations"]) == sorted([east.location_id, mg.location_id])
     _resume_every_step(setup, action, check)
 
 
@@ -253,7 +253,7 @@ def test_promoting_onto_another_team_leaves_the_old_one():
     c.accounts.add_base_user(cust, person(2), team=t, line="202", invite=False)
     r = c.accounts.change_license(cust, u.user_id, "base_manager", teams=[east])
     assert r.teams == [east.location_id]
-    assert t.location_id not in api.users[u.user_id]["_locations"]
+    assert t.location_id not in api._users[u.user_id]["_locations"]
     assert api.numbers(u.user_id) == ["201"] and api.fa_numbers(t.location_id) == ["202"]
     c.accounts.add_base_user(cust, person(3), team=t, line="203", invite=False)
     assert api.numbers(u.user_id) == ["201"]  # not a holder of the old team's lines
@@ -270,7 +270,7 @@ def test_demoting_a_manager_of_several_teams_keeps_one_and_notes_empty_groups():
     r = c.accounts.change_license(cust, m.user_id, "base_user", teams=[east])
     assert r.license == "base_user" and r.lines == ["900"] and r.teams == [east.location_id]
     assert sorted(api.fa_numbers(east.location_id)) == ["301", "900"] and api.fa_numbers(t.location_id) == ["201"]
-    assert api.users[m.user_id]["_locations"] == [east.location_id]
+    assert api._users[m.user_id]["_locations"] == [east.location_id]
     assert len(r.notes) == 1 and "Riverbend - East" in r.notes[0] and "Customer Threats" in r.notes[0]
     out = c.accounts.remove_user(cust, other.user_id)
     assert "Riverbend - Main has no Base Manager left in Customer Threats, Upset Customers, Low Sentiment Calls" \
@@ -311,9 +311,9 @@ def test_re_running_every_people_helper_writes_nothing():
         c.accounts.sync_lines(cust)
         c.accounts.activate_alerts(cust)
     everyone()
-    start = len(api.calls)
+    start = len(api._calls)
     everyone()
-    assert api.writes(start) == []
+    assert api.writes_since(start) == []
 
 
 # ---------------------------------------------------------------------- S1: nested secrets
@@ -365,9 +365,24 @@ def test_connector_timeout_stops_at_the_end_and_a_rerun_completes():
     assert err.step == "connectors" and isinstance(err.cause, ic.ConnectorTimeoutError)
     assert err.result.teams[0].rules.low_sentiment and err.result.management.groups.weekly_reports
     assert err.result.teams[0].connector_status == "connecting"
-    api.connector_outcome = "active"
-    done = c.accounts.create_customer(spec(connector=slow, company_id=err.result.company_id))
+    api.connector_outcome = "active"  # applies to new connection attempts, not to the waiting ones
+    normal = ic.ConnectorSpec.netsapiens(CONN.config["api_url"], CONN.config["domain"], "test-key-123", timeout=60)
+    done = c.accounts.create_customer(spec(connector=normal, company_id=err.result.company_id))
     assert done.teams[0].connector_status == "active" and done.management.connector_status == "active"
+    assert api.count("POST", r"/locations/[^/]+/connectors/[^/]+/reactivate") == 2  # each waiting one restarted once
+
+
+def test_connector_outcome_applies_to_new_connectors_and_settle_connector_settles_one():
+    api = FakeAPI(connector_outcome="stuck")
+    c = api.client()
+    with pytest.raises(ic.AccountError):
+        c.accounts.create_customer(spec(connector=ic.ConnectorSpec.netsapiens(
+            CONN.config["api_url"], CONN.config["domain"], "test-key-123", timeout=30)))
+    api.connector_outcome = "active"
+    waiting = [x for x in api._connectors.values()]
+    assert all(x["status"] == "connecting" for x in waiting)  # not flipped by the knob
+    assert api.settle_connector(waiting[0]["id"]) == 1 and api.settle_connector(waiting[1]["location_id"], "error") == 1
+    assert [x["status"] for x in waiting] == ["active", "error"]
 
 
 def test_add_team_and_set_connector_stop_on_a_connector_error():
@@ -391,14 +406,14 @@ def test_add_team_and_set_connector_stop_on_a_connector_error():
 def test_people_helpers_switch_monitor_all_off_on_teams_they_touch():
     api, c, cust = base()
     t = cust.teams[0]
-    api.ih_config[t.location_id] = True
+    api._ih_config[t.location_id] = True
     c.accounts.add_base_user(cust, person(1), team=t, line="201", invite=False)
-    assert api.ih_config[t.location_id] is False
-    api.ih_config[t.location_id] = True
+    assert api._ih_config[t.location_id] is False
+    api._ih_config[t.location_id] = True
     c.accounts.sync_lines(cust, dry_run=True)
-    assert api.ih_config[t.location_id] is True  # a dry run writes nothing
+    assert api._ih_config[t.location_id] is True  # a dry run writes nothing
     c.accounts.sync_lines(cust)
-    assert api.ih_config[t.location_id] is False
+    assert api._ih_config[t.location_id] is False
 
 
 # ---------------------------------------------------------------------- N5: the fake follows the API
@@ -420,11 +435,11 @@ def user_api():
     a = FakeAPI(role="frontline_user")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     cid, aid = new_id(), new_id()
-    a.call_rows = [{"id": cid, "call_date": now, "caller_name": "+1 555 867 5309", "caller_number": "+15558675309",
+    a._call_rows = [{"id": cid, "call_date": now, "caller_name": "+1 555 867 5309", "caller_number": "+15558675309",
                     "callee_name": "WIRELESS 5558675309", "callee_number": "5558675309"}]
-    a.alert_rows = [{"id": aid, "call_id": cid, "call_date": now, "caller_name": "CALLER 555-867-5309",
+    a._alert_rows = [{"id": aid, "call_id": cid, "call_date": now, "caller_name": "CALLER 555-867-5309",
                      "caller_number": "+15558675309", "summary": "billing question", "keywords": ["Upset Customer"]}]
-    a.call_details[cid] = dict(a.call_rows[0])
+    a._call_details[cid] = dict(a._call_rows[0])
     a.ids = (cid, aid)
     return a
 
@@ -495,9 +510,9 @@ def test_a_connector_that_reports_connected_is_running():
     c = api.client()
     cust = c.accounts.create_customer(spec(connector=CONN))
     assert cust.teams[0].connector_status == "connected" and cust.management.connector_status == "connected"
-    before = len([x for x in api.calls if x[0] != "GET"])
+    before = len([x for x in api._calls if x[0] != "GET"])
     again = c.accounts.create_customer(spec(connector=CONN, company_id=cust.company_id))
-    assert len([x for x in api.calls if x[0] != "GET"]) == before  # nothing written on the re-run
+    assert len([x for x in api._calls if x[0] != "GET"]) == before  # nothing written on the re-run
     user = c.accounts.add_base_user(again, person(1), team=again.teams[0], line="201", invite=False)
     assert user.lines == ["201"]
 

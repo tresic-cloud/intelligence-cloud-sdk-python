@@ -25,7 +25,7 @@ def phrases(env_name):
 threat, upset = phrases("IC_THREAT_PHRASES_FILE"), phrases("IC_UPSET_PHRASES_FILE")
 spec = CustomerSpec(
     company_id=os.environ.get("IC_COMPANY_ID") or None,  # store customer.company_id after the first run
-    company_name="Riverbend Dental",
+    company_name="Riverbend Auto Group",
     admin=PersonSpec("pat.lee@example.com", "Pat", "Lee", phone_number="+15555550100"),
     team=TeamSpec(name="Riverbend - Main", street="1 River Rd", city="Springfield", state="IL",
                   country="US", zipcode="62701", vertical=os.environ.get("IC_VERTICAL", "<vertical id or key>")),

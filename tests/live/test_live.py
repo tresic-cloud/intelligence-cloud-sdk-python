@@ -241,7 +241,9 @@ def test_create_customer(admin, customer):
     if SSO_DOMAIN:
         assert customer.sso_txt_record and customer.sso_txt_record["name"] == "_ic-verify." + SSO_DOMAIN
     low = unwrap(admin.first_alert.get_alert_rule(team.location_id, team.rules.low_sentiment))
-    assert low["enabled"] is False and [g["id"] for g in low["groups"]] == [team.groups.low_sentiment_calls]
+    assert [g["id"] for g in low["groups"]] == [team.groups.low_sentiment_calls]
+    if f"rule:{team.name}:Low Sentiment" in customer.created:  # a company kept from an earlier run has its rules on
+        assert low["enabled"] is False
     setup = unwrap(admin.insights_hub.get_insights_hub_setup(team.location_id))
     assert team.groups.insights_hub_access in setup["group_access"]
     _no_monitor_all_no_rules_at_management(admin, customer)
@@ -451,9 +453,16 @@ def test_conversation_layer_on_real_data(frontline):
     whens = [b.when for b in briefs if b.when]
     assert whens == sorted(whens, reverse=True)  # newest first
 
-    first = conv.brief(briefs[0].id)
+    # Open the call most likely to exercise the detail fields: one the list says has tasks, else one with a summary.
+    with_tasks = next((b for b in briefs if (b.task_count or 0) > 0), None)
+    with_summary = next((b for b in briefs if b.summary), None)
+    chosen = with_tasks or with_summary or briefs[0]
+    steps["brief chosen"] = "with tasks" if with_tasks else "with summary" if with_summary else "first"
+    first = conv.brief(chosen.id)
     _brief_ok(first)
-    assert first.id == briefs[0].id
+    assert first.id == chosen.id
+    if with_tasks:
+        assert len(first.tasks) >= 1  # the list said this call has tasks: the detail must carry them
     ref = conv.reference(first)
     assert (ref.kind, ref.id, ref.link) == ("call", first.id, first.link)
     transcript = conv.transcript(first.id)
@@ -497,14 +506,20 @@ def test_conversation_layer_on_real_data(frontline):
     assert len(tasks) <= 200 and all(isinstance(t, ic.conversations.TaskBrief) and t.id for t in tasks)
     steps["open tasks"] = len(tasks)
 
-    if teams:
-        view = conv.team_view(teams[0], since=NOW - timedelta(days=2))
-        assert view.team == teams[0].location_id and all(isinstance(v, int) for v in view.counts.values())
-        for b in view.briefs:
-            _brief_ok(b)
-        for a in view.alerts:
-            _alert_ok(a)
-        steps["team view"] = f"ran, {len(view.briefs)} briefs, {len(view.alerts)} alerts"
+    real_teams = [t for t in teams if t.kind == "team"][:5]
+    if real_teams:
+        tried = 0
+        for t in real_teams:  # up to five teams, stopping at the first with calls in the window
+            tried += 1
+            view = conv.team_view(t, since=NOW - timedelta(days=2))
+            assert view.team == t.location_id and all(isinstance(v, int) for v in view.counts.values())
+            for b in view.briefs:
+                _brief_ok(b)
+            for a in view.alerts:
+                _alert_ok(a)
+            if view.briefs:
+                break
+        steps["team view"] = f"ran, {len(view.briefs)} briefs, {len(view.alerts)} alerts, {tried} tried"
     else:
         steps["team view"] = "no teams"
 

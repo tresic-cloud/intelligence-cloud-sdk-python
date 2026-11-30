@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "intelligence-cloud"
-version = "0.2.0"
+version = "0.3.0"
 description = "Python client for the Intelligence Cloud partner API: customer lifecycle and conversation intelligence."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,8 +19,14 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://docs.intelligence.cloud"
-Documentation = "https://docs.intelligence.cloud/api"
+Homepage = "https://docs.intelligence.cloud/sdk/"
+Documentation = "https://docs.intelligence.cloud/sdk/reference"
+"Quick start" = "https://docs.intelligence.cloud/sdk/quick-start"
+Configuration = "https://docs.intelligence.cloud/sdk/configuration"
+Events = "https://docs.intelligence.cloud/sdk/events"
+Changelog = "https://docs.intelligence.cloud/sdk/downloads"
+"API guide" = "https://docs.intelligence.cloud/api"
+"API reference" = "https://docs.intelligence.cloud/reference"
 Source = "https://github.com/tresic-cloud/intelligence-cloud-sdk-python"
 
 [tool.hatch.build.targets.wheel]

@@ -1,12 +1,28 @@
-"""Errors raised by the SDK.
+"""Errors raised by the SDK. The tree is the same in every SDK language:
 
-Everything the SDK raises derives from :class:`IntelligenceCloudError`. Errors returned by the API
-derive from :class:`ApiError` and carry ``status``, ``code``, ``message`` and ``request_id``.
+    IntelligenceCloudError
+    |- ApiError (status, code, server_message, request_id, public_message; .message = server_message)
+    |   |- AuthError
+    |   |   |- MfaRequiredError
+    |   |   `- PasswordExpiredError
+    |   |- NotFoundError, ConflictError, ValidationError, RateLimitError (retry_after)
+    |   `- NetworkError (status 0; kind transport | timeout | decoding)
+    |- InvalidRequestError (also a ValueError)
+    |- WrongLoginError
+    |   `- FrontlineRequiredError (kept for client.intelligence)
+    |- ConnectorError
+    |   `- ConnectorTimeoutError
+    |- ExtensionMappingError
+    |- AccountError (step, result, cause, find())
+    `- WebhookPayloadError (also a ValueError)
+        `- PayloadTooLargeError
 """
 from __future__ import annotations
 
 import re
-from typing import Any, List, Optional
+from typing import Any, List, Optional, TypeVar
+
+E = TypeVar("E", bound=BaseException)
 
 EXTENSION_CONFLICT_MESSAGE = "Extension is already monitored at another location."
 MFA_MESSAGE = "Integration users need MFA off for their company. API keys arrive in December 2026."
@@ -24,18 +40,28 @@ class ApiError(IntelligenceCloudError):
     """The API answered with an error status.
 
     ``str(error)`` carries only the status, code and request id, plus text the SDK wrote itself
-    (``public_message``). The server's own text is on ``message``: it can echo phone numbers or other
-    values from the request, so keep it out of logs. Log ``status``, ``code`` and ``request_id``.
+    (``public_message``). The server's own text is on ``server_message`` (also ``message``): it can echo
+    phone numbers or other values from the request, so keep it out of logs. Log ``status``, ``code`` and
+    ``request_id``.
     """
 
     def __init__(self, status: int, code: Optional[str], message: str, request_id: Optional[str] = None,
                  *, public_message: Optional[str] = None):
         self.status = status
         self.code = code
-        self.message = message
+        self.server_message = message
         self.request_id = request_id
         self.public_message = public_message
         super().__init__(self._text())
+
+    @property
+    def message(self) -> str:
+        """The server's own text; the same as ``server_message``."""
+        return self.server_message
+
+    @message.setter
+    def message(self, value: str) -> None:
+        self.server_message = value
 
     def _text(self) -> str:
         parts = [f"HTTP {self.status}"]
@@ -56,8 +82,10 @@ class NetworkError(ApiError):
     or ``decoding``. The underlying HTTP library error is deliberately not attached: it holds the request,
     and a request can hold a password, a token or a connection key."""
 
-    def __init__(self, kind: str, detail: str):
+    def __init__(self, kind: str, detail: str, request_sent: bool = True):
         self.kind = kind
+        # False when the connection was never made (the server cannot have acted on the request).
+        self.request_sent = request_sent
         super().__init__(0, "timeout" if kind == "timeout" else "network_error", "The request did not complete.",
                          public_message=f"the request did not complete ({detail})")
 
@@ -69,6 +97,17 @@ class AuthError(ApiError):
 class PasswordExpiredError(AuthError):
     """The integration user's password has expired. A person sets a new one in the app; then update
     your secret store and sign in again."""
+
+
+class MfaRequiredError(AuthError):
+    """Sign-in returned ``mfa_required``. Integration users need MFA off for their company.
+    ``status`` is the sign-in response's status (200) and ``code`` is ``mfa_required``."""
+
+    def __init__(self, message: str = MFA_MESSAGE, status: int = 200):
+        super().__init__(status, "mfa_required", message, public_message=message)
+
+    def _text(self) -> str:
+        return self.public_message or MFA_MESSAGE
 
 
 class NotFoundError(ApiError):
@@ -100,24 +139,6 @@ class RateLimitError(ApiError):
         super().__init__(status, code, message, request_id, public_message=public_message)
 
 
-class MfaRequiredError(IntelligenceCloudError):
-    """Sign-in returned ``mfa_required``. Integration users need MFA off for their company."""
-
-    def __init__(self, message: str = MFA_MESSAGE):
-        super().__init__(message)
-
-
-class FrontlineRequiredError(IntelligenceCloudError):
-    """Conversation data needs a frontline login. Admin logins see empty lists by design."""
-
-    def __init__(self, role: Optional[str]):
-        self.role = role
-        super().__init__(
-            f"This login has role {role!r}. Conversation data (calls, alerts, tasks, insights) needs a "
-            "frontline_user login; admin logins get empty lists."
-        )
-
-
 class ConnectorError(IntelligenceCloudError):
     """A connector ended in ``error``. ``state_reason`` says why (for example ``invalid_permissions``)."""
 
@@ -131,14 +152,19 @@ class ConnectorError(IntelligenceCloudError):
         super().__init__(f"Connector {self.connector_id} is in error: {self.state_reason or 'unknown reason'}")
 
 
-class ConnectorTimeoutError(IntelligenceCloudError):
-    """The connector did not reach a final status in time. Check it again later with get_connector."""
+class ConnectorTimeoutError(ConnectorError):
+    """The connector did not reach a final status in time. Check it again later with get_connector.
+    ``state_reason`` is usually empty: the connector is still settling."""
 
     def __init__(self, connector: Any, waited: float):
         data = connector if isinstance(connector, dict) else {}
         self.connector = data
+        self.connector_id = data.get("id")
         self.status = data.get("status")
-        super().__init__(f"Connector {data.get('id')} still {self.status!r} after {waited:.0f} s")
+        self.state_reason = data.get("state_reason")
+        self.status_message = data.get("status_message")
+        self.waited = waited
+        IntelligenceCloudError.__init__(self, f"Connector {self.connector_id} still {self.status!r} after {waited:.0f} s")
 
 
 class ExtensionMappingError(IntelligenceCloudError):
@@ -169,6 +195,21 @@ class AccountError(IntelligenceCloudError):
         self.cause = cause
         super().__init__(f"Stopped at step {step!r}: {cause}. Run the helper again to continue.")
 
+    def find(self, error_type: "type[E]") -> "Optional[E]":
+        """The first error of ``error_type`` in the cause chain (``cause``, its ``cause`` ...), or None.
+
+        A line another location holds arrives as AccountError -> ExtensionMappingError -> ConflictError:
+        ``err.find(ConflictError)`` returns the ConflictError."""
+        seen = set()
+        err: Optional[BaseException] = self.cause
+        while err is not None and id(err) not in seen:
+            seen.add(id(err))
+            if isinstance(err, error_type):
+                return err
+            nxt = getattr(err, "cause", None)
+            err = nxt if isinstance(nxt, BaseException) else err.__cause__
+        return None
+
 
 class WrongLoginError(IntelligenceCloudError):
     """The helper needs the other kind of login.
@@ -187,6 +228,18 @@ class WrongLoginError(IntelligenceCloudError):
             text = (f"This login has role {role!r}. Conversation helpers need a user login: "
                     "sign in as the person whose calls, tasks and alerts you want.")
         super().__init__(text)
+
+
+class FrontlineRequiredError(WrongLoginError):
+    """``client.intelligence`` conversation data needs a frontline login. Admin logins see empty lists by
+    design. A WrongLoginError, kept under this name for ``client.intelligence``."""
+
+    def __init__(self, role: Optional[str]):
+        self.role = role
+        self.needed = "user"
+        IntelligenceCloudError.__init__(
+            self, f"This login has role {role!r}. Conversation data (calls, alerts, tasks, insights) needs a "
+            "frontline_user login; admin logins get empty lists.")
 
 
 class WebhookPayloadError(IntelligenceCloudError, ValueError):

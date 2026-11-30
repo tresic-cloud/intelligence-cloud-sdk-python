@@ -152,13 +152,19 @@ def test_parse_after_call_event():
 @pytest.mark.parametrize("mutate", [
     lambda e: e.pop("call"),
     lambda e: e["call"].update(duration_seconds="284"),
-    lambda e: e["call"].update(call_date="yesterday"),
+    lambda e: e["call"].update(call_date=20261102),
 ])
 def test_parse_rejects_bad_events(mutate):
     bad = json.loads(json.dumps(EVENT))
     mutate(bad)
     with pytest.raises(ic.WebhookPayloadError):
         ic.parse_after_call_event(bad)
+
+
+def test_a_required_string_that_is_not_a_date_is_kept_as_none():
+    odd = json.loads(json.dumps(EVENT))
+    odd["call"]["call_date"] = "yesterday"
+    assert ic.parse_after_call_event(odd).call.call_date is None
 
 
 def test_parse_rejects_non_json():
@@ -169,10 +175,14 @@ def test_parse_rejects_non_json():
 def test_deduplicator_lru():
     d = ic.Deduplicator(max_size=2)
     ev = ic.parse_after_call_event(EVENT)
-    assert not d.is_duplicate(ev)
-    assert d.is_duplicate(ev)
-    assert not d.is_duplicate("b") and not d.is_duplicate("c")
-    assert not d.is_duplicate(ev)  # evicted
+    assert not d.seen(ev)
+    d.remember(ev)
+    assert d.seen(ev)
+    for n in (1, 2):
+        other = json.loads(json.dumps(ev.raw))
+        other["call"]["id"] = f"0193b6d0-0000-7a3b-8c4d-00000000000{n}"
+        d.remember(other)
+    assert not d.seen(ev)  # evicted
 
 
 def test_dedup_custom_store():
@@ -180,13 +190,16 @@ def test_dedup_custom_store():
         def __init__(self):
             self.keys = set()
 
+        def has(self, key):
+            return key in self.keys
+
         def add(self, key):
-            if key in self.keys:
-                return False
             self.keys.add(key)
-            return True
     d = ic.Deduplicator(store=Store())
-    assert not d.is_duplicate("x") and d.is_duplicate("x")
+    ev = ic.parse_after_call_event(EVENT)
+    assert not d.seen(ev)
+    d.remember(ev)
+    assert d.seen(ev)
 
 
 def test_get_recording_url_returns_only_link_and_expiry():

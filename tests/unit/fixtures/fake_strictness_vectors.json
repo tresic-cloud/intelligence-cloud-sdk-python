@@ -1,0 +1,267 @@
+[
+ {
+  "name": "limit=+5",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "limit": "+5"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "limit=5_0",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "limit": "5_0"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "limit=05",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "limit": "05"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "limit=5 (valid)",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "limit": "5"
+  },
+  "body": null,
+  "status": 200
+ },
+ {
+  "name": "date-time without seconds",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "date_from": "2026-11-01T10:00Z"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "date-time with a space for T",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "date_from": "2026-11-01 10:00:00Z"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "offset without a colon",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "date_from": "2026-11-01T10:00:00+0000"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "date-time on 30 February",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "date_from": "2026-02-30T10:00:00Z"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "date-time without a time zone",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "date_from": "2026-11-01T10:00:00"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "date-time with Z (valid)",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "date_from": "2026-11-01T10:00:00Z"
+  },
+  "body": null,
+  "status": 200
+ },
+ {
+  "name": "date-time with +01:00 and fraction (valid)",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "date_from": "2026-11-01T10:00:00.5+01:00"
+  },
+  "body": null,
+  "status": 200
+ },
+ {
+  "name": "due_on=2026-1-5",
+  "method": "GET",
+  "path": "/tasks",
+  "query": {
+   "due_on": "2026-1-5"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "due_on on 30 February",
+  "method": "GET",
+  "path": "/tasks",
+  "query": {
+   "due_on": "2026-02-30"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "due_on=2026-01-05 (valid)",
+  "method": "GET",
+  "path": "/tasks",
+  "query": {
+   "due_on": "2026-01-05"
+  },
+  "body": null,
+  "status": 200
+ },
+ {
+  "name": "uuid without hyphens",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "location_id": "0193b6c26b297a51b0e41c8f3d5e7a02"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "uuid in mixed case",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "location_id": "0193B6c2-6b29-7a51-b0e4-1c8f3d5e7a02"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "uuid in upper case (valid)",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "location_id": "0193B6C2-6B29-7A51-B0E4-1C8F3D5E7A02"
+  },
+  "body": null,
+  "status": 200
+ },
+ {
+  "name": "status outside its enum",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "status": "bogus"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "unknown query parameter",
+  "method": "GET",
+  "path": "/calls",
+  "query": {
+   "page_size": "10"
+  },
+  "body": null,
+  "status": 400
+ },
+ {
+  "name": "body: boolean given as a string",
+  "method": "PATCH",
+  "path": "/locations/{location_id}/insights-hub/config",
+  "query": null,
+  "body": {
+   "monitor_all_numbers": "yes"
+  },
+  "status": 422
+ },
+ {
+  "name": "body: unknown field",
+  "method": "PATCH",
+  "path": "/locations/{location_id}/insights-hub/config",
+  "query": null,
+  "body": {
+   "monitor_all_numbers": false,
+   "zzz": 1
+  },
+  "status": 422
+ },
+ {
+  "name": "body: valid",
+  "method": "PATCH",
+  "path": "/locations/{location_id}/insights-hub/config",
+  "query": null,
+  "body": {
+   "monitor_all_numbers": false
+  },
+  "status": 200
+ },
+ {
+  "name": "body: string given as a number",
+  "method": "POST",
+  "path": "/locations/{location_id}/user-groups",
+  "query": null,
+  "body": {
+   "group_name": 5
+  },
+  "status": 422
+ },
+ {
+  "name": "body: missing required field",
+  "method": "POST",
+  "path": "/locations/{location_id}/user-groups",
+  "query": null,
+  "body": {
+   "member_ids": []
+  },
+  "status": 422
+ },
+ {
+  "name": "body: enum (connector type)",
+  "method": "POST",
+  "path": "/locations/{location_id}/connectors",
+  "query": null,
+  "body": {
+   "name": "x",
+   "type": "examplepbx",
+   "config": {
+    "api_url": "https://pbx.example.com/ns-api/v2",
+    "domain": "d.example.com",
+    "api_key": "example-key"
+   }
+  },
+  "status": 422
+ },
+ {
+  "name": "unknown path",
+  "method": "GET",
+  "path": "/calls/export/all",
+  "query": null,
+  "body": null,
+  "status": 404
+ }
+]

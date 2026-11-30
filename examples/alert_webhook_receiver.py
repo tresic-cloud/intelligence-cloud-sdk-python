@@ -1,6 +1,6 @@
 """A dependency-free First Alert webhook receiver (standard library plus this SDK).
 
-    IC_ALERT_WEBHOOK_TOKEN=<32+ random characters> IC_DATA_EMAIL=... IC_DATA_PASSWORD=... \
+    IC_ALERT_WEBHOOK_TOKEN=<32+ random characters> IC_USER_EMAIL=... IC_USER_PASSWORD=... \
         python alert_webhook_receiver.py [port]
 
 Make a token with: python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -20,11 +20,9 @@ import secrets
 import sys
 import threading
 import urllib.request
-import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Optional
 
-from intelligence_cloud import Deduplicator
+from intelligence_cloud import Deduplicator, WebhookPayloadError, parse_first_alert_event
 
 SELF_TEST = "--self-test" in sys.argv
 TOKEN = os.environ.get("IC_ALERT_WEBHOOK_TOKEN") or (secrets.token_urlsafe(32) if SELF_TEST else "")
@@ -37,22 +35,12 @@ alert_ids: "queue.Queue[str]" = queue.Queue()
 dedup = Deduplicator()
 
 
-def alert_id_from(body: bytes) -> Optional[str]:
-    """The alert id from a First Alert delivery, or None. Reads nothing else from the request."""
+def event_from(body: bytes):
+    """The First Alert event, or None when the body has no valid alert id. The payload is not final."""
     try:
-        data = json.loads(body)
-    except ValueError:
+        return parse_first_alert_event(body)
+    except WebhookPayloadError:
         return None
-    if not isinstance(data, dict):
-        return None
-    nested = data.get("alert") if isinstance(data.get("alert"), dict) else {}
-    for value in (data.get("alert_id"), nested.get("id"), data.get("id")):
-        if isinstance(value, str):
-            try:
-                return str(uuid.UUID(value.strip()))
-            except ValueError:
-                continue
-    return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -62,13 +50,14 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         length = int(self.headers.get("Content-Length") or 0)
-        alert_id = alert_id_from(self.rfile.read(length)) if 0 < length <= MAX_BODY else None
-        if alert_id is None:
+        event = event_from(self.rfile.read(length)) if 0 < length <= MAX_BODY else None
+        if event is None:
             self.send_response(400)
             self.end_headers()
             return
-        if not dedup.is_duplicate(alert_id):
-            alert_ids.put(alert_id)
+        if not dedup.seen(event):
+            alert_ids.put(event.alert_id)  # an in-memory queue here; use a durable one in production
+            dedup.remember(event)  # after the write
         self.send_response(204)
         self.end_headers()
 
@@ -80,7 +69,7 @@ def worker(fetch: bool):
     client = None
     if fetch:
         from _common import client_from_env
-        client = client_from_env("data")
+        client = client_from_env("user")
     while True:
         alert_id = alert_ids.get()
         if client is not None:

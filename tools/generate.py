@@ -42,7 +42,8 @@ TAGS = {
     "Insights": ("insights", "InsightsAPI"),
     "Events and webhooks": ("webhooks", "WebhooksAPI"),
 }
-KEEP = {"type", "properties", "items", "oneOf", "anyOf", "allOf", "additionalProperties", "$ref", "required"}
+KEEP = {"type", "properties", "items", "oneOf", "anyOf", "allOf", "additionalProperties", "$ref", "required",
+        "enum", "format"}  # enum and format let the testing module check body values
 
 
 def snake(name: str) -> str:

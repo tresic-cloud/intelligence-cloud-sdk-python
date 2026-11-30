@@ -145,6 +145,9 @@
        "type": "string"
       },
       "type": {
+       "enum": [
+        "netsapiens"
+       ],
        "type": "string"
       }
      },
@@ -207,6 +210,7 @@
       },
       "member_ids": {
        "items": {
+        "format": "uuid",
         "type": "string"
        },
        "type": "array"
@@ -1947,6 +1951,7 @@
           "type": "integer"
          },
          "id": {
+          "format": "uuid",
           "type": "string"
          },
          "is_active": {
@@ -2206,15 +2211,18 @@
         "attributes": {
          "properties": {
           "email": {
+           "format": "email",
            "type": "string"
           },
           "invite_expires_at": {
+           "format": "date-time",
            "type": "string"
           },
           "message": {
            "type": "string"
           },
           "user_id": {
+           "format": "uuid",
            "type": "string"
           }
          },
@@ -2253,12 +2261,14 @@
         "attributes": {
          "properties": {
           "email": {
+           "format": "email",
            "type": "string"
           },
           "message": {
            "type": "string"
           },
           "user_id": {
+           "format": "uuid",
            "type": "string"
           }
          },
@@ -2286,6 +2296,7 @@
        "type": "boolean"
       },
       "webhook_url": {
+       "format": "uri",
        "type": "string"
       }
      },
@@ -2349,6 +2360,7 @@
       },
       "group_access": {
        "items": {
+        "format": "uuid",
         "type": "string"
        },
        "type": "array"
@@ -2439,6 +2451,7 @@
        "items": {
         "properties": {
          "alertId": {
+          "format": "uuid",
           "type": "string"
          },
          "emailEnabled": {
@@ -2488,6 +2501,7 @@
      "properties": {
       "group_ids": {
        "items": {
+        "format": "uuid",
         "type": "string"
        },
        "type": "array"
@@ -2605,9 +2619,13 @@
        "$ref": "#/components/schemas/NetSapiensConfigInput"
       },
       "connector_id": {
+       "format": "uuid",
        "type": "string"
       },
       "type": {
+       "enum": [
+        "netsapiens"
+       ],
        "type": "string"
       }
      },
@@ -2651,6 +2669,7 @@
     "schema": {
      "properties": {
       "url": {
+       "format": "uri",
        "type": "string"
       }
      },
@@ -2915,6 +2934,7 @@
       },
       "group_access": {
        "items": {
+        "format": "uuid",
         "type": "string"
        },
        "type": "array"
@@ -3024,6 +3044,7 @@
       },
       "member_ids": {
        "items": {
+        "format": "uuid",
         "type": "string"
        },
        "type": "array"
@@ -3085,6 +3106,7 @@
        "items": {
         "properties": {
          "connector_id": {
+          "format": "uuid",
           "type": "string"
          },
          "connector_name": {
@@ -3129,18 +3151,21 @@
        ]
       },
       "last_changed_at": {
+       "format": "date-time",
        "type": [
         "string",
         "null"
        ]
       },
       "last_changed_by": {
+       "format": "uuid",
        "type": [
         "string",
         "null"
        ]
       },
       "user_id": {
+       "format": "uuid",
        "type": "string"
       }
      },
@@ -3158,9 +3183,19 @@
      "type": "array"
     },
     "digest_frequency": {
+     "enum": [
+      "daily",
+      "weekly",
+      "both",
+      "never"
+     ],
      "type": "string"
     },
     "digest_time_format": {
+     "enum": [
+      "12h",
+      "24h"
+     ],
      "type": "string"
     },
     "eoc_enabled": {
@@ -3183,9 +3218,18 @@
     "call": {
      "properties": {
       "call_date": {
+       "format": "date",
        "type": "string"
       },
       "call_type": {
+       "enum": [
+        "inbound",
+        "outbound",
+        "internal",
+        "missed",
+        "forwarded",
+        "unknown"
+       ],
        "type": "string"
       },
       "callee_name": {
@@ -3204,6 +3248,7 @@
        "type": "integer"
       },
       "id": {
+       "format": "uuid",
        "type": "string"
       },
       "platform": {
@@ -3224,18 +3269,22 @@
     "location": {
      "properties": {
       "company_id": {
+       "format": "uuid",
        "type": "string"
       },
       "connector_id": {
+       "format": "uuid",
        "type": "string"
       },
       "id": {
+       "format": "uuid",
        "type": "string"
       }
      },
      "type": "object"
     },
     "location_id": {
+     "format": "uuid",
      "type": "string"
     },
     "summary": {
@@ -3262,6 +3311,7 @@
      "type": "object"
     },
     "timestamp": {
+     "format": "date-time",
      "type": "string"
     },
     "type": {
@@ -3287,18 +3337,22 @@
     "data": {
      "properties": {
       "created_at": {
+       "format": "date-time",
        "type": "string"
       },
       "enabled": {
        "type": "boolean"
       },
       "id": {
+       "format": "uuid",
        "type": "string"
       },
       "location_id": {
+       "format": "uuid",
        "type": "string"
       },
       "updated_at": {
+       "format": "date-time",
        "type": "string"
       },
       "webhook_url": {
@@ -3316,9 +3370,11 @@
   "Alert": {
    "properties": {
     "call_date": {
+     "format": "date-time",
      "type": "string"
     },
     "call_id": {
+     "format": "uuid",
      "type": "string"
     },
     "callee_name": {
@@ -3337,6 +3393,7 @@
      "type": "string"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "keywords": {
@@ -3375,12 +3432,22 @@
      "type": "boolean"
     },
     "frequency": {
+     "enum": [
+      "daily",
+      "weekly",
+      "both",
+      "never"
+     ],
      "type": "string"
     },
     "sendTime": {
      "type": "string"
     },
     "timeFormat": {
+     "enum": [
+      "12h",
+      "24h"
+     ],
      "type": "string"
     },
     "timezone": {
@@ -3450,6 +3517,7 @@
        "items": {
         "properties": {
          "alertId": {
+          "format": "uuid",
           "type": "string"
          },
          "alertName": {
@@ -3484,6 +3552,7 @@
   "AlertRule": {
    "properties": {
     "created_at": {
+     "format": "date-time",
      "type": "string"
     },
     "enabled": {
@@ -3496,6 +3565,7 @@
         "type": "string"
        },
        "id": {
+        "format": "uuid",
         "type": "string"
        }
       },
@@ -3504,12 +3574,14 @@
      "type": "array"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "is_default": {
      "type": "boolean"
     },
     "location_id": {
+     "format": "uuid",
      "type": "string"
     },
     "match_logic": {
@@ -3519,6 +3591,12 @@
      "type": "string"
     },
     "priority": {
+     "enum": [
+      "critical",
+      "high",
+      "medium",
+      "low"
+     ],
      "type": "string"
     },
     "trigger_types": {
@@ -3534,6 +3612,7 @@
      "type": "array"
     },
     "updated_at": {
+     "format": "date-time",
      "type": "string"
     }
    },
@@ -3546,17 +3625,28 @@
     },
     "group_ids": {
      "items": {
+      "format": "uuid",
       "type": "string"
      },
      "type": "array"
     },
     "match_logic": {
+     "enum": [
+      "any",
+      "all"
+     ],
      "type": "string"
     },
     "name": {
      "type": "string"
     },
     "priority": {
+     "enum": [
+      "critical",
+      "high",
+      "medium",
+      "low"
+     ],
      "type": "string"
     },
     "triggers": {
@@ -3613,17 +3703,28 @@
     },
     "group_ids": {
      "items": {
+      "format": "uuid",
       "type": "string"
      },
      "type": "array"
     },
     "match_logic": {
+     "enum": [
+      "any",
+      "all"
+     ],
      "type": "string"
     },
     "name": {
      "type": "string"
     },
     "priority": {
+     "enum": [
+      "critical",
+      "high",
+      "medium",
+      "low"
+     ],
      "type": "string"
     },
     "triggers": {
@@ -3742,6 +3843,7 @@
        ]
       },
       "call_date": {
+       "format": "date-time",
        "type": "string"
       },
       "call_outcome": {
@@ -3787,6 +3889,7 @@
        "type": "boolean"
       },
       "id": {
+       "format": "uuid",
        "type": "string"
       },
       "leg_count": {
@@ -3835,6 +3938,7 @@
           ]
          },
          "id": {
+          "format": "uuid",
           "type": "string"
          },
          "source": {
@@ -3860,12 +3964,14 @@
          ]
         },
         "recording_url": {
+         "format": "uri",
          "type": [
           "string",
           "null"
          ]
         },
         "recording_url_expires_at": {
+         "format": "date-time",
          "type": [
           "string",
           "null"
@@ -3928,9 +4034,18 @@
   "CallListItem": {
    "properties": {
     "call_date": {
+     "format": "date-time",
      "type": "string"
     },
     "call_type": {
+     "enum": [
+      "inbound",
+      "outbound",
+      "internal",
+      "missed",
+      "forwarded",
+      "unknown"
+     ],
      "type": "string"
     },
     "callee_name": {
@@ -3976,12 +4091,14 @@
      "type": "array"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "leg_count": {
      "type": "integer"
     },
     "location_id": {
+     "format": "uuid",
      "type": "string"
     },
     "sentiment": {
@@ -3997,6 +4114,13 @@
      ]
     },
     "status": {
+     "enum": [
+      "completed",
+      "missed",
+      "voicemail",
+      "failed",
+      "cancelled"
+     ],
      "type": "string"
     },
     "summary": {
@@ -4018,6 +4142,12 @@
    "type": "object"
   },
   "CallSentiment": {
+   "enum": [
+    "positive",
+    "neutral",
+    "negative",
+    null
+   ],
    "type": [
     "string",
     "null"
@@ -4041,6 +4171,7 @@
      "type": "string"
     },
     "created_at": {
+     "format": "date-time",
      "type": "string"
     },
     "enabled_products": {
@@ -4050,6 +4181,7 @@
      "type": "array"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "is_active": {
@@ -4065,6 +4197,7 @@
      "type": "boolean"
     },
     "primary_admin_contact_email": {
+     "format": "email",
      "type": "string"
     },
     "primary_admin_contact_name": {
@@ -4074,12 +4207,14 @@
      "type": "string"
     },
     "reseller_id": {
+     "format": "uuid",
      "type": "string"
     },
     "reseller_name": {
      "type": "string"
     },
     "updated_at": {
+     "format": "date-time",
      "type": "string"
     },
     "user_count": {
@@ -4101,6 +4236,7 @@
       "attributes": {
        "properties": {
         "company_id": {
+         "format": "uuid",
          "type": "string"
         },
         "company_logo_url": {
@@ -4116,6 +4252,7 @@
          ]
         },
         "created_at": {
+         "format": "date-time",
          "type": [
           "string",
           "null"
@@ -4170,6 +4307,7 @@
          ]
         },
         "updated_at": {
+         "format": "date-time",
          "type": [
           "string",
           "null"
@@ -4199,15 +4337,18 @@
      "type": "string"
     },
     "privacy_policy_url": {
+     "format": "uri",
      "type": "string"
     },
     "secondary_accent_color": {
      "type": "string"
     },
     "support_email": {
+     "format": "email",
      "type": "string"
     },
     "terms_of_service_url": {
+     "format": "uri",
      "type": "string"
     }
    },
@@ -4225,6 +4366,7 @@
      "items": {
       "properties": {
        "id": {
+        "format": "uuid",
         "type": "string"
        },
        "location_name": {
@@ -4268,6 +4410,7 @@
      "type": "array"
     },
     "primary_admin_contact_email": {
+     "format": "email",
      "type": "string"
     },
     "primary_admin_contact_name": {
@@ -4296,15 +4439,19 @@
        "type": "string"
       },
       "email": {
+       "format": "email",
        "type": "string"
       },
       "id": {
+       "format": "uuid",
        "type": "string"
       },
       "invite_expires_at": {
+       "format": "date-time",
        "type": "string"
       },
       "invited_at": {
+       "format": "date-time",
        "type": "string"
       },
       "role": {
@@ -4325,9 +4472,11 @@
      "type": "string"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "last_checked_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
@@ -4357,6 +4506,7 @@
      "type": "object"
     },
     "verified_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
@@ -4482,6 +4632,7 @@
      "type": "boolean"
     },
     "primary_admin_contact_email": {
+     "format": "email",
      "type": "string"
     },
     "primary_admin_contact_name": {
@@ -4499,18 +4650,25 @@
   "CompanyUser": {
    "properties": {
     "activated_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
      ]
     },
     "auth_method": {
+     "enum": [
+      "password",
+      "sso"
+     ],
      "type": "string"
     },
     "company_id": {
+     "format": "uuid",
      "type": "string"
     },
     "created_at": {
+     "format": "date-time",
      "type": "string"
     },
     "department": {
@@ -4520,27 +4678,32 @@
      "type": "string"
     },
     "email": {
+     "format": "email",
      "type": "string"
     },
     "first_name": {
      "type": "string"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "invite_expires_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
      ]
     },
     "invited_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
      ]
     },
     "last_login_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
@@ -4553,9 +4716,11 @@
      "items": {
       "properties": {
        "assigned_at": {
+        "format": "date-time",
         "type": "string"
        },
        "location_id": {
+        "format": "uuid",
         "type": "string"
        }
       },
@@ -4567,15 +4732,26 @@
      "type": "string"
     },
     "reseller_id": {
+     "format": "uuid",
      "type": "string"
     },
     "role": {
+     "enum": [
+      "customer_admin",
+      "frontline_user"
+     ],
      "type": "string"
     },
     "status": {
+     "enum": [
+      "invited",
+      "active",
+      "deactivated"
+     ],
      "type": "string"
     },
     "updated_at": {
+     "format": "date-time",
      "type": "string"
     }
    },
@@ -4628,18 +4804,22 @@
      "type": "object"
     },
     "created_at": {
+     "format": "date-time",
      "type": "string"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "last_synced_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
      ]
     },
     "location_id": {
+     "format": "uuid",
      "type": "string"
     },
     "name": {
@@ -4667,6 +4847,7 @@
      "type": "string"
     },
     "updated_at": {
+     "format": "date-time",
      "type": "string"
     }
    },
@@ -4689,18 +4870,22 @@
   "ConnectorListItem": {
    "properties": {
     "created_at": {
+     "format": "date-time",
      "type": "string"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "last_synced_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
      ]
     },
     "location_id": {
+     "format": "uuid",
      "type": "string"
     },
     "location_name": {
@@ -4731,6 +4916,7 @@
      "type": "string"
     },
     "updated_at": {
+     "format": "date-time",
      "type": "string"
     }
    },
@@ -4745,11 +4931,20 @@
    "type": "object"
   },
   "ConnectorStatus": {
+   "enum": [
+    "connecting",
+    "active",
+    "connected",
+    "error",
+    "deactivating",
+    "inactive"
+   ],
    "type": "string"
   },
   "DomainVerification": {
    "properties": {
     "checked_at": {
+     "format": "date-time",
      "type": "string"
     },
     "failure_reason": {
@@ -4811,6 +5006,7 @@
          {
           "properties": {
            "id": {
+            "format": "uuid",
             "type": "string"
            }
           },
@@ -4841,6 +5037,7 @@
      "type": "array"
     },
     "webhook_url": {
+     "format": "uri",
      "type": [
       "string",
       "null"
@@ -4858,6 +5055,7 @@
      "items": {
       "properties": {
        "id": {
+        "format": "uuid",
         "type": "string"
        },
        "is_member": {
@@ -4883,15 +5081,26 @@
   "IdentityProviderCreate": {
    "properties": {
     "acknowledgement": {
+     "enum": [
+      "true",
+      "yes",
+      "acknowledged",
+      "1"
+     ],
      "type": "string"
     },
     "client_auth_method": {
+     "enum": [
+      "client_secret",
+      "none"
+     ],
      "type": "string"
     },
     "client_id": {
      "type": "string"
     },
     "client_secret": {
+     "format": "password",
      "type": "string"
     },
     "display_name": {
@@ -4901,12 +5110,14 @@
      "type": "string"
     },
     "secret_expires_at": {
+     "format": "date-time",
      "type": "string"
     },
     "type": {
      "type": "string"
     },
     "well_known_endpoint": {
+     "format": "uri",
      "type": "string"
     }
    },
@@ -4931,12 +5142,14 @@
        "type": "string"
       },
       "created_at": {
+       "format": "date-time",
        "type": "string"
       },
       "display_name": {
        "type": "string"
       },
       "id": {
+       "format": "uuid",
        "type": "string"
       },
       "instructions": {
@@ -5087,6 +5300,7 @@
          "items": {
           "properties": {
            "id": {
+            "format": "uuid",
             "type": "string"
            },
            "name": {
@@ -5108,6 +5322,7 @@
         },
         "group_access": {
          "items": {
+          "format": "uuid",
           "type": "string"
          },
          "type": "array"
@@ -5122,6 +5337,7 @@
             "type": "boolean"
            },
            "id": {
+            "format": "uuid",
             "type": "string"
            }
           },
@@ -5147,6 +5363,7 @@
      "type": "string"
     },
     "company_id": {
+     "format": "uuid",
      "type": "string"
     },
     "company_name": {
@@ -5156,6 +5373,7 @@
      "type": "string"
     },
     "created_at": {
+     "format": "date-time",
      "type": "string"
     },
     "enabled_products": {
@@ -5165,6 +5383,7 @@
      "type": "array"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "is_active": {
@@ -5192,12 +5411,14 @@
      "type": "string"
     },
     "updated_at": {
+     "format": "date-time",
      "type": "string"
     },
     "user_count": {
      "type": "integer"
     },
     "vertical_id": {
+     "format": "uuid",
      "type": "string"
     },
     "vertical_name": {
@@ -5233,6 +5454,7 @@
      "type": "string"
     },
     "vertical_id": {
+     "format": "uuid",
      "type": "string"
     },
     "zipcode": {
@@ -5307,6 +5529,7 @@
      "type": "string"
     },
     "vertical_id": {
+     "format": "uuid",
      "type": "string"
     },
     "zipcode": {
@@ -5318,18 +5541,22 @@
   "LocationUser": {
    "properties": {
     "assigned_at": {
+     "format": "date-time",
      "type": "string"
     },
     "company_id": {
+     "format": "uuid",
      "type": "string"
     },
     "created_at": {
+     "format": "date-time",
      "type": "string"
     },
     "display_name": {
      "type": "string"
     },
     "email": {
+     "format": "email",
      "type": "string"
     },
     "enabled_products": {
@@ -5354,9 +5581,11 @@
      ]
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "invited_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
@@ -5366,6 +5595,7 @@
      "type": "string"
     },
     "location_id": {
+     "format": "uuid",
      "type": "string"
     },
     "location_name": {
@@ -5375,9 +5605,11 @@
      "items": {
       "properties": {
        "assigned_at": {
+        "format": "date-time",
         "type": "string"
        },
        "location_id": {
+        "format": "uuid",
         "type": "string"
        }
       },
@@ -5392,9 +5624,18 @@
      "type": "string"
     },
     "role": {
+     "enum": [
+      "customer_admin",
+      "frontline_user"
+     ],
      "type": "string"
     },
     "status": {
+     "enum": [
+      "invited",
+      "active",
+      "deactivated"
+     ],
      "type": "string"
     }
    },
@@ -5436,9 +5677,11 @@
   "LoginRequest": {
    "properties": {
     "email": {
+     "format": "email",
      "type": "string"
     },
     "password": {
+     "format": "password",
      "type": "string"
     }
    },
@@ -5453,6 +5696,7 @@
     "data": {
      "properties": {
       "company_id": {
+       "format": "uuid",
        "type": [
         "string",
         "null"
@@ -5462,6 +5706,7 @@
        "type": "string"
       },
       "email": {
+       "format": "email",
        "type": "string"
       },
       "enabled_products": {
@@ -5477,6 +5722,7 @@
        "type": "string"
       },
       "id": {
+       "format": "uuid",
        "type": "string"
       },
       "last_name": {
@@ -5484,6 +5730,7 @@
       },
       "location_ids": {
        "items": {
+        "format": "uuid",
         "type": "string"
        },
        "type": [
@@ -5495,6 +5742,7 @@
        "type": "boolean"
       },
       "reseller_id": {
+       "format": "uuid",
        "type": [
         "string",
         "null"
@@ -5513,6 +5761,10 @@
        "type": "string"
       },
       "user_type": {
+       "enum": [
+        "company_user",
+        "reseller_user"
+       ],
        "type": "string"
       }
      },
@@ -5552,9 +5804,11 @@
   "NetSapiensConfigInput": {
    "properties": {
     "api_key": {
+     "format": "password",
      "type": "string"
     },
     "api_url": {
+     "format": "uri",
      "type": "string"
     },
     "domain": {
@@ -5571,6 +5825,7 @@
   "NumberMapping": {
    "properties": {
     "connector_id": {
+     "format": "uuid",
      "type": "string"
     },
     "connector_name": {
@@ -5591,6 +5846,7 @@
   "NumberMappingInput": {
    "properties": {
     "connector_id": {
+     "format": "uuid",
      "type": "string"
     },
     "monitored_numbers": {
@@ -5624,6 +5880,11 @@
    "type": "object"
   },
   "ProductKey": {
+   "enum": [
+    "after-call-copilot",
+    "first-alert-copilot",
+    "insights-hub"
+   ],
    "type": "string"
   },
   "ProductState": {
@@ -5632,12 +5893,14 @@
      "type": "boolean"
     },
     "enabled_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
      ]
     },
     "enabled_by": {
+     "format": "uuid",
      "type": [
       "string",
       "null"
@@ -5695,6 +5958,7 @@
          ]
         },
         "created_at": {
+         "format": "date-time",
          "type": [
           "string",
           "null"
@@ -5737,6 +6001,7 @@
          ]
         },
         "reseller_id": {
+         "format": "uuid",
          "type": "string"
         },
         "secondary_accent_color": {
@@ -5764,6 +6029,7 @@
          ]
         },
         "updated_at": {
+         "format": "date-time",
          "type": [
           "string",
           "null"
@@ -5793,24 +6059,34 @@
      "type": "string"
     },
     "privacy_policy_url": {
+     "format": "uri",
      "type": "string"
     },
     "secondary_accent_color": {
      "type": "string"
     },
     "support_email": {
+     "format": "email",
      "type": "string"
     },
     "support_portal_url": {
+     "format": "uri",
      "type": "string"
     },
     "terms_of_service_url": {
+     "format": "uri",
      "type": "string"
     }
    },
    "type": "object"
   },
   "Role": {
+   "enum": [
+    "frontline_user",
+    "customer_admin",
+    "reseller_admin",
+    "reseller_support"
+   ],
    "type": "string"
   },
   "SmtpSettingsResponse": {
@@ -5820,12 +6096,15 @@
       "attributes": {
        "properties": {
         "created_at": {
+         "format": "date-time",
          "type": "string"
         },
         "reseller_id": {
+         "format": "uuid",
          "type": "string"
         },
         "sender_email": {
+         "format": "email",
          "type": "string"
         },
         "sender_name": {
@@ -5844,6 +6123,7 @@
          "type": "string"
         },
         "updated_at": {
+         "format": "date-time",
          "type": "string"
         }
        },
@@ -5861,6 +6141,7 @@
   "SmtpSettingsUpdate": {
    "properties": {
     "sender_email": {
+     "format": "email",
      "type": "string"
     },
     "sender_name": {
@@ -5870,6 +6151,7 @@
      "type": "string"
     },
     "smtp_password": {
+     "format": "password",
      "type": "string"
     },
     "smtp_port": {
@@ -5893,18 +6175,22 @@
      "$ref": "#/components/schemas/TaskUser"
     },
     "call_id": {
+     "format": "uuid",
      "type": "string"
     },
     "company_id": {
+     "format": "uuid",
      "type": "string"
     },
     "completed_at": {
+     "format": "date-time",
      "type": [
       "string",
       "null"
      ]
     },
     "created_at": {
+     "format": "date-time",
      "type": "string"
     },
     "description": {
@@ -5920,21 +6206,34 @@
      ]
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "location_id": {
+     "format": "uuid",
      "type": "string"
     },
     "source": {
+     "enum": [
+      "ai",
+      "manual"
+     ],
      "type": "string"
     },
     "status": {
+     "enum": [
+      "pending",
+      "in_progress",
+      "completed",
+      "cancelled"
+     ],
      "type": "string"
     },
     "title": {
      "type": "string"
     },
     "updated_at": {
+     "format": "date-time",
      "type": "string"
     }
    },
@@ -5999,9 +6298,11 @@
      "type": "string"
     },
     "email": {
+     "format": "email",
      "type": "string"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     }
    },
@@ -6033,18 +6334,21 @@
        "type": "string"
       },
       "email": {
+       "format": "email",
        "type": "string"
       },
       "first_name": {
        "type": "string"
       },
       "id": {
+       "format": "uuid",
        "type": "string"
       },
       "last_name": {
        "type": "string"
       },
       "reseller_id": {
+       "format": "uuid",
        "type": [
         "string",
         "null"
@@ -6060,6 +6364,10 @@
        "type": "array"
       },
       "user_type": {
+       "enum": [
+        "company_user",
+        "reseller_user"
+       ],
        "type": "string"
       }
      },
@@ -6087,9 +6395,11 @@
         ]
        },
        "date": {
+        "format": "date-time",
         "type": "string"
        },
        "id": {
+        "format": "uuid",
         "type": "string"
        },
        "outcome": {
@@ -6178,6 +6488,11 @@
       {
        "properties": {
         "operator": {
+         "enum": [
+          "lt",
+          "gt",
+          "eq"
+         ],
          "type": "string"
         },
         "threshold": {
@@ -6199,6 +6514,11 @@
          "type": "array"
         },
         "match_logic": {
+         "enum": [
+          "any",
+          "all",
+          "exact_phrase"
+         ],
          "type": "string"
         }
        },
@@ -6225,9 +6545,15 @@
      ]
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "trigger_type": {
+     "enum": [
+      "sentiment",
+      "keyword_match",
+      "conversation_topic"
+     ],
      "type": "string"
     }
    },
@@ -6240,9 +6566,14 @@
   "UserCreate": {
    "properties": {
     "auth_method": {
+     "enum": [
+      "password",
+      "sso"
+     ],
      "type": "string"
     },
     "email": {
+     "format": "email",
      "type": "string"
     },
     "first_name": {
@@ -6253,6 +6584,7 @@
     },
     "location_ids": {
      "items": {
+      "format": "uuid",
       "type": "string"
      },
      "type": "array"
@@ -6261,6 +6593,10 @@
      "type": "string"
     },
     "role": {
+     "enum": [
+      "customer_admin",
+      "frontline_user"
+     ],
      "type": "string"
     },
     "send_invitation": {
@@ -6278,15 +6614,18 @@
   "UserGroup": {
    "properties": {
     "created_at": {
+     "format": "date-time",
      "type": "string"
     },
     "group_name": {
      "type": "string"
     },
     "id": {
+     "format": "uuid",
      "type": "string"
     },
     "location_id": {
+     "format": "uuid",
      "type": "string"
     },
     "members": {
@@ -6296,12 +6635,14 @@
         "type": "string"
        },
        "email": {
+        "format": "email",
         "type": "string"
        },
        "first_name": {
         "type": "string"
        },
        "id": {
+        "format": "uuid",
         "type": "string"
        },
        "last_name": {
@@ -6313,6 +6654,7 @@
      "type": "array"
     },
     "updated_at": {
+     "format": "date-time",
      "type": "string"
     },
     "user_count": {
@@ -6367,6 +6709,7 @@
     },
     "location_ids": {
      "items": {
+      "format": "uuid",
       "type": "string"
      },
      "type": "array"
@@ -6375,6 +6718,10 @@
      "type": "string"
     },
     "role": {
+     "enum": [
+      "customer_admin",
+      "frontline_user"
+     ],
      "type": "string"
     }
    },
