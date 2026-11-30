@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+### New: a local read-only connector for AI assistants
+
+- **`ic-connector`**, in the optional extra `connector` (`pip install "intelligence-cloud[connector]"`, which adds `mcp>=2.3,<3` and `keyring>=24,<26`). A Model Context Protocol server over stdio that runs on a person's own computer and gives an assistant read-only tools over that person's own calls, alerts and tasks. Guide: `docs/connector.md`.
+- Commands: `login` (terminal only: email, hidden password, emailed sign-in code when the account needs one; an administrator login is refused), `logout` (forgets the session on this computer only), `status`, `settings --strict | --no-strict`, `serve`.
+- Tools: `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off (the default is on) also `transcript` and `recording_link`. In strict mode those two are not registered at all.
+- Guardrails, each tested: a read-only wrapper and a transport that refuses anything but GET (sign-in and renewal excepted); 50 items per request; a daily budget of 300 call items per person (a transcript or recording link = 10) and 200 requests for tools without call text, in a local counter that holds no content; no cache, no export, library request logging silenced; errors reduced to a status, a stable code and a plain sentence; masked numbers; a disk-encryption check (FileVault, BitLocker; other systems refused) and a healthcare check on the teams' industry, both failing closed, before any content; single-use refresh tokens renewed under a lock with the new token in the OS keychain before the lock is released; every result projected onto the tool's published fields and call text marked `untrusted_content`.
+- The base package does not import the connector and still depends only on httpx.
+
+### Testing module
+
+- A location listed to a user login (`GET /locations`) now carries `vertical_id` and `vertical_name`, as the published spec defines, for locations created with a vertical.
+
+### CI
+
+- The unit tests run with the `connector` extra on every supported Python.
+
 ## 0.3.0 (2026-12-01)
 
 ### What changed for callers

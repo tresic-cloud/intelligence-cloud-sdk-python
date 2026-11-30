@@ -18,6 +18,7 @@ from ..errors import InvalidRequestError
 
 RESELLER = "00000000-0000-4000-8000-0000000000aa"
 VERTICAL = "00000000-0000-4000-8000-0000000000bb"
+VERTICAL_NAMES = {VERTICAL: "Service providers"}
 CONNECTOR_TYPES = [{"key": "netsapiens", "name": "NetSapiens"}, {"key": "examplepbx", "name": "Example PBX"}]
 SECRET_WORDS = ("key", "secret", "token", "password")
 ROLES = {"admin": "reseller_admin", "user": "frontline_user"}
@@ -521,7 +522,7 @@ class FakeAPI:
                 seeded.managers["dana.cho@example.com"] = mgr.user_id
                 seeded.people.append(SeededPerson(mgr.user_id, "dana.cho@example.com", "base_manager",
                                                   [t.location_id for t in cust.teams], ["2001"]))
-            self._visible_locations = [{"id": t.location_id, "location_name": t.name}
+            self._visible_locations = [self._visible_row(t.location_id)
                                       for t in ([cust.management] if cust.management else []) + cust.teams]
         finally:
             self.connector_outcome = outcome
@@ -596,6 +597,18 @@ class FakeAPI:
 
     # ------------------------------------------------------------------ state readers (for assertions)
 
+    def _visible_row(self, lid: str) -> Dict[str, Any]:
+        """A location as a user login lists it: id, name and the industry (vertical) it is set up in."""
+        loc = self._locations[lid]
+        row = {"id": lid, "location_name": loc["location_name"]}
+        vid = loc.get("vertical_id")
+        if vid:
+            row["vertical_id"] = vid
+            name = loc.get("vertical_name") or VERTICAL_NAMES.get(vid)
+            if name:
+                row["vertical_name"] = name
+        return row
+
     def _location_users(self, lid: str) -> List[Dict[str, Any]]:
         return [u for u in self._users.values() if lid in u["_locations"]]
 
@@ -649,7 +662,7 @@ class FakeAPI:
 
         @self._route("GET", r"/verticals")
         def verticals(req, body):
-            return 200, {"data": [{"id": VERTICAL, "key": "service-providers", "name": "Service providers"}]}
+            return 200, {"data": [{"id": VERTICAL, "key": "service-providers", "name": VERTICAL_NAMES[VERTICAL]}]}
 
         # companies
         @self._route("GET", r"/resellers/([^/]+)/companies")
@@ -999,8 +1012,8 @@ class FakeAPI:
         def visible_locations(req, body):
             viewer = api._viewer()
             if viewer is not None:
-                return 200, page([{"id": lid, "location_name": api._locations[lid]["location_name"]}
-                                  for lid in viewer["_locations"] if lid in api._locations], "location")
+                return 200, page([api._visible_row(lid) for lid in viewer["_locations"] if lid in api._locations],
+                                 "location")
             return 200, page(api._visible_locations, "location")
 
         @self._route("GET", r"/calls")

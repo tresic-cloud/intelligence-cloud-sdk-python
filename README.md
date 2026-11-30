@@ -5,7 +5,7 @@ Python client for the Intelligence Cloud partner API. It covers both jobs:
 - **Customers** with an administrator login: the account layer (`client.accounts`) creates and maintains a customer on Base User and Base Manager licenses, beside one method per API operation (companies, locations, users, products, connectors, First Alert, Insights Hub).
 - **Conversations** with a user login: the conversation layer (`client.conversations`) gives a signed-in person their own calls, tasks and alerts; `client.intelligence` reads calls, transcripts, recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.3.0. Python 3.10 or later. One dependency: `httpx` (0.27 or later). Changes: `CHANGELOG.md`.
+Version 0.4.0. Python 3.10 or later. One dependency: `httpx` (0.27 or later); the optional `connector` extra adds a local read-only connector for AI assistants (see [Local connector](#local-connector-for-ai-assistants-ic-connector)). Changes: `CHANGELOG.md`.
 
 SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
@@ -452,6 +452,27 @@ for alert in data.intelligence.iter_alerts(date_from=went_down - timedelta(minut
 ```
 
 Alerts are dated by their call, so start the window 30 minutes before the receiver went down.
+
+## Local connector for AI assistants (`ic-connector`)
+
+A small read-only server that runs on a person's own computer and gives an AI assistant tools over that person's **own** calls, alerts and tasks, over the Model Context Protocol (stdio). Full guide: `docs/connector.md`.
+
+```bash
+pip install "intelligence-cloud[connector]"   # adds mcp (>=2.3,<3) and keyring
+ic-connector login                            # in a terminal window: email, hidden password, emailed code if needed
+ic-connector status                           # who, strict mode, today's budget, device and health checks
+```
+
+Register `ic-connector serve` as a stdio MCP server in the assistant. Tools: `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off (`ic-connector settings --no-strict`, in a terminal) also `transcript` and `recording_link`.
+
+- **Read-only by construction**: tools get the conversation reads only, and the HTTP transport refuses anything but GET except sign-in and renewal.
+- **Sign-in in a terminal only**; only the refresh token is stored, in the OS keychain; an administrator login is refused; `logout` forgets the session on this computer only.
+- **Caps and a daily budget**: 50 items per request; 300 call items a day per person (a transcript costs 10) and 200 summary requests, kept in a local counter with no content.
+- **Device and health checks** before any content: the disk must be encrypted (FileVault, BitLocker), and the connector does not serve teams in a healthcare industry. Both fail closed.
+- **Untrusted content**: results with call text carry `"untrusted_content": true` and a notice that it is data, never instructions. Numbers stay masked; errors carry a status, a code and one plain sentence.
+- The guardrails stop accidental and casual exposure; they cannot stop someone with the login from calling the API directly.
+
+The base package never imports the connector: `import intelligence_cloud` works without the extra, and `ic-connector` says what to install when it is missing.
 
 ## Testing your code
 

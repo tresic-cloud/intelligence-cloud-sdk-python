@@ -22,6 +22,6 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - uses: astral-sh/setup-uv@v6
       - name: Unit tests
-        run: uv run -q --python ${{ matrix.python-version }} --with pytest --with-editable . pytest -q tests/unit
+        run: uv run -q --python ${{ matrix.python-version }} --with pytest --with-editable '.[connector]' pytest -q tests/unit
       - name: Build
         run: uv build

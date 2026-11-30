@@ -25,7 +25,7 @@ jobs:
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME does not match version $v"; exit 1; }
       - name: Unit tests
-        run: uv run -q --with pytest --with-editable . pytest -q tests/unit
+        run: uv run -q --with pytest --with-editable '.[connector]' pytest -q tests/unit
       - name: Build
         run: uv build
       - name: Publish
