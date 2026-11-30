@@ -241,7 +241,9 @@ def test_create_customer(admin, customer):
     if SSO_DOMAIN:
         assert customer.sso_txt_record and customer.sso_txt_record["name"] == "_ic-verify." + SSO_DOMAIN
     low = unwrap(admin.first_alert.get_alert_rule(team.location_id, team.rules.low_sentiment))
-    assert low["enabled"] is False and [g["id"] for g in low["groups"]] == [team.groups.low_sentiment_calls]
+    assert [g["id"] for g in low["groups"]] == [team.groups.low_sentiment_calls]
+    if f"rule:{team.name}:Low Sentiment" in customer.created:  # a company kept from an earlier run has its rules on
+        assert low["enabled"] is False
     setup = unwrap(admin.insights_hub.get_insights_hub_setup(team.location_id))
     assert team.groups.insights_hub_access in setup["group_access"]
     _no_monitor_all_no_rules_at_management(admin, customer)
