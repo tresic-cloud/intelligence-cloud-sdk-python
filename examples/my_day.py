@@ -1,6 +1,6 @@
 """A person's day: today's calls, open tasks and alerts. The person's own login.
 
-    IC_DATA_EMAIL=... IC_DATA_PASSWORD=... python my_day.py
+    IC_USER_EMAIL=... IC_USER_PASSWORD=... python my_day.py
 
 Caller numbers are shown as their last four digits. Printing a brief shows only its id and time,
 so this script prints the fields it means to show and writes nothing to logs.
@@ -8,7 +8,7 @@ so this script prints the fields it means to show and writes nothing to logs.
 from _common import client_from_env
 from intelligence_cloud import WrongLoginError
 
-with client_from_env("data") as client:
+with client_from_env("user") as client:
     conv = client.conversations
     try:
         me = conv.me()

@@ -150,7 +150,7 @@ def _bad_calls(c):
         lambda: acc.move_user("company-1", "u1", from_team="t", to_team="t"),
         lambda: acc.change_line("company-1", "u1", "2101", "2101"),
         lambda: acc.remove_user("company-1", ""),
-        lambda: acc.list_members("company-1", license="seat-holder"),
+        lambda: acc.list_members("company-1", license="everyone"),
         lambda: acc.send_invitations("company-1", user_ids="u1"),  # type: ignore[arg-type]
         lambda: acc.activate_alerts(""),
         lambda: acc.offboard_customer(None),  # type: ignore[arg-type]

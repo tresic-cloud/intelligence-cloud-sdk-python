@@ -5,9 +5,9 @@ Python client for the Intelligence Cloud partner API. It covers both jobs:
 - **Customers** with an administrator login: the account layer (`client.accounts`) creates and maintains a customer on Base User and Base Manager licenses, beside one method per API operation (companies, locations, users, products, connectors, First Alert, Insights Hub).
 - **Conversations** with a user login: the conversation layer (`client.conversations`) gives a signed-in person their own calls, tasks and alerts; `client.intelligence` reads calls, transcripts, recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.2.0. Python 3.10 or later. One dependency: `httpx` (0.27 or later).
+Version 0.3.0. Python 3.10 or later. One dependency: `httpx` (0.27 or later). Changes: `CHANGELOG.md`.
 
-The API reference is at https://docs.intelligence.cloud/reference.html, built from https://docs.intelligence.cloud/openapi.yaml.
+SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
 ## Install
 
@@ -24,7 +24,7 @@ unzip python.zip && cd python
 pip install .            # or: uv pip install .
 ```
 
-To run the examples without installing: `uv run --with httpx --with-editable . python examples/whoami.py`.
+The examples are not in the wheel. They ship in the source distribution (`pip download --no-binary :all: --no-deps intelligence-cloud`, then unpack it) and in the source repository linked from the package page. From an unpacked source distribution: `uv run --with httpx --with-editable . python examples/whoami.py`.
 
 ## Credentials
 
@@ -45,11 +45,11 @@ Keep credentials out of source code. Read them from your secret store or environ
 import os
 from intelligence_cloud import Client
 
-admin = Client(email=os.environ["IC_ADMIN_EMAIL"], password=os.environ["IC_ADMIN_PASSWORD"])
-data = Client(email=os.environ["IC_DATA_EMAIL"], password=os.environ["IC_DATA_PASSWORD"])
+admin = Client(os.environ["IC_ADMIN_EMAIL"], os.environ["IC_ADMIN_PASSWORD"])
+data = Client(os.environ["IC_USER_EMAIL"], os.environ["IC_USER_PASSWORD"])
 ```
 
-`Client(base_url="https://app.intelligence.cloud/api/v1", email, password, token_store=None, timeout=30)`; also `user_agent=` (prefixed to the SDK's own), `max_retries=3`, `login_rate_limit_wait=60` (seconds; `0` raises `RateLimitError` at once, better inside a web request) and `keep_unknown_fields=False` (see "Rules the SDK applies for you"), `mask_numbers=True` and `app_url="https://app.intelligence.cloud"` (see "Conversation layer"). `base_url` must be `https://` (`http://` only for `localhost`). If you pass your own `transport=`, keep certificate verification on.
+`Client(email, password, *, base_url="https://app.intelligence.cloud/api/v1", token_store=None, timeout=30, ...)`: email and password first (by position or keyword), everything else by keyword; also `user_agent=` (prefixed to the SDK's own), `max_retries=3`, `login_rate_limit_wait=60` (seconds; `0` raises `RateLimitError` at once, better inside a web request) and `keep_unknown_fields=False` (see "Rules the SDK applies for you"), `mask_numbers=True` and `app_url="https://app.intelligence.cloud"` (see "Conversation layer"). `base_url` must be `https://` (`http://` only for `localhost`). If you pass your own `transport=`, keep certificate verification on.
 
 ### Sign-in, tokens and sign-out
 
@@ -80,7 +80,7 @@ phone_system = ConnectorSpec.netsapiens("https://pbx.example.com/ns-api/v2", "ri
 
 customer = admin.accounts.create_customer(CustomerSpec(
     company_id=saved_company_id,              # None the first time; store customer.company_id and pass it on re-runs
-    company_name="Riverbend Dental",
+    company_name="Riverbend Auto Group",
     admin=PersonSpec("pat.lee@example.com", "Pat", "Lee", phone_number="+15555550100"),
     team=TeamSpec(name="Riverbend - Main", street="1 River Rd", city="Springfield", state="IL",
                   country="US", zipcode="62701", vertical="<vertical id or key>"),
@@ -128,7 +128,16 @@ admin.accounts.activate_alerts(customer)    # once each team has a manager in it
 | `sync_lines(customer, *, dry_run=False)` | Makes every line list match the people. Someone with After Call and one line who reads back as `other` keeps their line and is listed under `other` | changes |
 | `offboard_customer(customer, *, deactivate_company=True)` | Pauses webhooks, stops every connector, deactivates integration users and the company | summary |
 
-Every helper that takes `customer` also takes a company id. `team` is a `Team`, its location id or its name. Lines need an **active** connector: a refused mapping raises `AccountError` whose `.cause` is `ExtensionMappingError`, and no invitation is sent. An extension belongs to one location only: a clash raises `ConflictError` with the message "Extension is already monitored at another location."
+Every helper that takes `customer` also takes a company id. `team` is a `Team`, its location id or its name. Lines need an **active** connector: a refused mapping raises `AccountError` whose `.cause` is `ExtensionMappingError`, and no invitation is sent. An extension belongs to one location only. A line another location already holds reaches you as **`AccountError` → `ExtensionMappingError` → `ConflictError`** (message "Extension is already monitored at another location.", the clashing numbers on `.extensions`). Use `AccountError.find` instead of walking the chain:
+
+```python
+try:
+    admin.accounts.add_base_user(customer, person, team=team, line="2101")
+except AccountError as err:
+    clash = err.find(ConflictError)          # None when the stop had another cause
+    if clash:
+        print("already captured at another location:", clash.extensions)
+```
 
 ## Conversation layer: `client.conversations` (user login)
 
@@ -243,7 +252,24 @@ Module level: `parse_after_call_event`, `parse_first_alert_event`, `UnknownEvent
 - **Connectors:** `create_connector`, `reactivate_connector` and `deactivate_connector` wait for the final status, checking every 10 seconds for up to 10 minutes (`timeout=` in seconds; `wait=False` to return at once). An `error` raises `ConnectorError` with `state_reason`; no final status in time raises `ConnectorTimeoutError`.
 - **Responses** carry only the fields in the published reference. Anything else is dropped. With `Client(keep_unknown_fields=True)` new fields the reference does not list yet are kept on the customer-lifecycle (admin) reads; `get_me`, sign-in and every conversation-data read (calls, transcripts, alerts, tasks, insights) always keep only the documented fields. Either way, the one-time sign-in link a user create can return is never passed through or logged.
 - **Test endpoints** (connector dry run, webhook tests) report only success and the HTTP status.
-- **Retries:** 429 and 5xx are retried up to 3 times with backoff and jitter, honouring `Retry-After` up to 60 seconds. A longer `Retry-After` is not waited out: `RateLimitError` is raised at once with `.retry_after`. 5xx is retried only for reads, updates, deletes and user create, never for other creates.
+- **Retries:** see "Retries" below.
+- **Checks first:** every helper of both layers checks its arguments before it signs in or sends anything. Bad input raises `InvalidRequestError` with no request made, so it costs no sign-in (sign-in is limited to 5 a minute).
+
+### Retries
+
+One policy, the same in every SDK:
+
+| Situation | What the client does |
+|---|---|
+| Network failure (no connection, timeout) or 5xx on a read, update, delete, or user create (which carries an idempotency key, reused on every try) | Retries up to `max_retries` (3) times with exponential backoff and jitter: about 0.5, 1 and 2 seconds plus up to half again |
+| The same on sign-in | Retried the same way |
+| The same on token renewal | 5xx retried; a network failure retried only when the request never left (a refresh token is used once and must never be sent twice) |
+| Network failure or 5xx on any other create | Not retried: the error is raised, so nothing is created twice |
+| 429 with `Retry-After` within the limit (60 s; for sign-in, `login_rate_limit_wait`, default 60 s) | Waits `Retry-After` (backoff when absent), then retries; sign-in waits once |
+| 429 with `Retry-After` above the limit | Raises `RateLimitError` at once with `.retry_after` set; it never waits first and then fails |
+| 401 on a request | Renews the token once and retries |
+
+Worst case with the defaults (`timeout=30`, `max_retries=3`), one call can block for about: **2 minutes 5 seconds** when the network fails every try (4 tries × 30 s timeout + about 5 s of backoff); **3 minutes** when every try answers 429 with `Retry-After: 60` (3 waits of 60 s); and **1 minute** more on the first call if sign-in answers 429 within `login_rate_limit_wait`. Inside a web request, pass `login_rate_limit_wait=0`, a smaller `timeout` and `max_retries=1`.
 
 ## Error handling
 
@@ -258,26 +284,31 @@ except ApiError as e:
     log.warning("Intelligence Cloud error %s %s request_id=%s", e.status, e.code, e.request_id)
 ```
 
-Log `status`, `code` and `request_id`, not exception text or response bodies. `str(error)` carries only the status, code and request id, plus text the SDK wrote itself (such as "Extension is already monitored at another location."). The server's own text is on `e.message`: it can echo numbers or names from the request, so keep it out of logs.
+Log `status`, `code` and `request_id`, not exception text or response bodies. `str(error)` carries only the status, code and request id, plus text the SDK wrote itself (such as "Extension is already monitored at another location."). The server's own text is on `e.server_message` (also `e.message`): it can echo numbers or names from the request, so keep it out of logs.
 
-| Error | When |
-|---|---|
-| `ApiError` | Any API error: `status`, `code`, `message`, `request_id` |
-| `NetworkError` | The request did not complete (no connection, a timeout, an unreadable response): `status` 0, `code` `network_error` or `timeout`, `kind`. The HTTP library's own error is not attached, because it holds the request |
-| `AuthError` (401), `PasswordExpiredError` | Sign-in failed, or the token could not be renewed |
-| `NotFoundError` (404) | Not found, or outside what this login can see |
-| `ConflictError` (409) | Duplicate name or email, already active or inactive, extension already monitored (`.extensions`) |
-| `ValidationError` (400, 422) | Malformed request or refused value |
-| `RateLimitError` (429) | Still rate limited after retries (`.retry_after`) |
-| `InvalidRequestError` | Bad input, refused by the SDK before sending |
-| `MfaRequiredError` | The integration user's company has MFA on |
-| `FrontlineRequiredError` | `client.intelligence` conversation data asked for with an admin login |
-| `WrongLoginError` | An account helper with a user login, or a conversation helper with an administrator login; the message says which login to use |
-| `AccountError` | An account helper stopped part-way (`.step`, `.result`, `.cause`); run it again to continue |
-| `ConnectorError`, `ConnectorTimeoutError` | A connector ended in `error`, or a new connector did not settle in time |
-| `ExtensionMappingError` | A helper could not map numbers (`.user_id`, `.cause`); the `.cause` of an `AccountError` |
-| `WebhookPayloadError` | A webhook body is not JSON, or is a malformed After Call or First Alert event (answer 400) |
-| `PayloadTooLargeError` | A webhook body is over `max_bytes` (256 KB; answer 413) |
+The error tree is the same in every SDK language:
+
+```
+IntelligenceCloudError
+├─ ApiError (status, code, server_message, request_id, public_message; .message = server_message)
+│   ├─ AuthError (401: sign-in failed, or the token could not be renewed)
+│   │   ├─ MfaRequiredError (the integration user's company has MFA on)
+│   │   └─ PasswordExpiredError
+│   ├─ NotFoundError (404: not found, or outside what this login can see)
+│   ├─ ConflictError (409: duplicate, already active or inactive, extension held elsewhere; .extensions)
+│   ├─ ValidationError (400, 422)
+│   ├─ RateLimitError (429; .retry_after)
+│   └─ NetworkError (status 0; .kind transport | timeout | decoding; the HTTP library's error is not attached)
+├─ InvalidRequestError (bad input, refused before sending; also a ValueError)
+├─ WrongLoginError (the other kind of login is needed; the message says which)
+│   └─ FrontlineRequiredError (client.intelligence asked for conversation data with an admin login)
+├─ ConnectorError (a connector ended in error; .state_reason)
+│   └─ ConnectorTimeoutError (a new connector did not settle in time)
+├─ ExtensionMappingError (numbers not mapped; .user_id, .cause)
+├─ AccountError (an account helper stopped part-way; .step, .result, .cause, .find(type))
+└─ WebhookPayloadError (a webhook body is not JSON or is malformed: answer 400; also a ValueError)
+    └─ PayloadTooLargeError (over max_bytes, 256 KB: answer 413)
+```
 
 All derive from `IntelligenceCloudError`.
 
@@ -304,8 +335,10 @@ admin.intelligence.test_first_alert_webhook(location_id)
 - Answer 2xx within 2 seconds and do the work afterwards. Redirects count as failures. Delivery is tried 3 times, then dropped.
 - `parse_after_call_event` refuses bodies over 256 KB (`PayloadTooLargeError`: answer 413) and returns `UnknownEvent` for event types it doesn't handle: answer 2xx and ignore them. Answer 400 only for a body that isn't JSON or a malformed After Call event, and 404 for a wrong token.
 - Treat an event as a notification. Before you write anything from it into another system, read the call with `get_call(event.call.id)` using your frontline integration user; a `NotFoundError` means drop the event.
-- Expect repeats of the same `call.id` (retries, and calls with several legs); a later one can carry newer data. Store events durably before acknowledging, and upsert on `call.id`.
-- To test locally, post the sample event: `curl -X POST http://localhost:8080/ic/after-call/$IC_WEBHOOK_TOKEN -H 'Content-Type: application/json' -d @examples/after-call-sample.json`, or run `python examples/webhook_receiver.py --self-test`.
+- **Store by call id and upsert.** The same call can arrive again (retries, calls with several legs), and **a later delivery can carry newer data**: it replaces the earlier one. Store each delivery durably under `upsert_key(event)` (the call id) before acknowledging. Never drop a delivery because its call id was seen before.
+- `Deduplicator.is_duplicate(event)` is True only for an **exact re-delivery**: the same event type, location and call id and the same content (a SHA-256 of the canonical JSON body, because the payload carries no version marker). A later delivery with newer data is not a duplicate. It takes an event, a parsed body or the raw bytes. Use it to skip repeat work, never to skip an update.
+- Its default store is **in memory and per process**: with more than one worker or process it misses repeats the others saw. Pass a shared store whose `add(key)` returns True only for a new key, for example `Deduplicator(store=RedisStore(redis_client))` where `RedisStore.add` is `return bool(r.set("ic:" + key, 1, nx=True, ex=86400))`.
+- To test locally, post the sample event: `curl -X POST http://localhost:8080/ic/after-call/$IC_WEBHOOK_TOKEN -H 'Content-Type: application/json' -d @examples/after-call-sample.json`, or run `python examples/webhook_receiver.py --self-test` (from the source distribution).
 
 FastAPI:
 
@@ -315,7 +348,7 @@ import os
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from intelligence_cloud import (AfterCallEvent, Deduplicator, PayloadTooLargeError, WebhookPayloadError,
-                                parse_after_call_event)
+                                parse_after_call_event, upsert_key)
 
 app = FastAPI()
 dedup = Deduplicator()
@@ -334,7 +367,8 @@ async def after_call(token: str, request: Request, background: BackgroundTasks):
     except WebhookPayloadError:
         raise HTTPException(status_code=400)
     if isinstance(event, AfterCallEvent) and not event.is_test and not dedup.is_duplicate(event):
-        background.add_task(handle, event.call.id)   # read the call with get_call, then upsert on its id
+        store.upsert(upsert_key(event), event.raw)   # durable, keyed on the call id: newer data replaces older
+        background.add_task(handle, upsert_key(event))  # read the call with get_call, then upsert your copy
     return {"ok": True}
 ```
 
@@ -360,15 +394,15 @@ def after_call(token):
     except WebhookPayloadError:
         abort(400)
     if isinstance(event, AfterCallEvent) and not event.is_test:
-        durable_queue.put_once(event.call.id)   # a persistent queue keyed on call.id; process outside the request
+        durable_queue.upsert(event.call.id)   # a persistent queue keyed on call.id: a later delivery re-opens it
     return {"ok": True}
 ```
 
-`Deduplicator.is_duplicate(...)` returns True for a repeat (the same name and meaning in all three SDKs: `isDuplicate` in PHP and TypeScript). It keeps the last 10,000 call ids in memory. With several workers, pass a shared `store` whose `add(key)` returns True only for a new key (for example a shared cache's set-if-absent with an expiry). Use it to skip repeat work, not to drop updates: when you keep a copy of the call, upsert on `call.id`.
+`is_duplicate` has the same name and meaning in all three SDKs (`isDuplicate` in PHP and TypeScript). The in-memory store keeps the last 10,000 delivery keys.
 
 ### Receive First Alert
 
-The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the time. `parse_first_alert_event` returns a `FirstAlertEvent` (`alert_id`, and `rule`, `location_id`, `call_id`, `timestamp` when the delivery carries them). Take the alert id, answer 2xx at once, then fetch the alert and its call with a frontline integration user in every alert group:
+The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the time. **The First Alert payload is not final yet.** `parse_first_alert_event` returns a `FirstAlertEvent`: `alert_id` (any non-empty string under `alert_id`, `alert.id` or `id`), and `rule`, `location_id`, `call_id` and `timestamp` when the delivery carries them in the shapes known today; `raw` holds the whole payload. Take the alert id, answer 2xx at once, then fetch the alert and its call with a login in every alert group:
 
 ```python
 @app.post("/ic/alerts/{token}")
@@ -381,7 +415,7 @@ async def first_alert(token: str, request: Request, background: BackgroundTasks)
         raise HTTPException(status_code=413)
     except WebhookPayloadError:
         raise HTTPException(status_code=400)
-    if not alert_dedup.is_duplicate(alert_id):          # a second Deduplicator, keyed on the alert id
+    if not alert_dedup.is_duplicate(alert_id):          # a bare alert id is an exact key: alerts do not change
         background.add_task(handle_alert, alert_id)
     return {"ok": True}
 
@@ -401,19 +435,116 @@ for alert in data.intelligence.iter_alerts(date_from=went_down - timedelta(minut
 
 Alerts are dated by their call, so start the window 30 minutes before the receiver went down.
 
+## Testing your code
+
+`intelligence_cloud.testing` is a supported fake API: run your code and CI with no account and no network. `FakeAPI.client(role="admin" | "user", **client_options)` returns a real `Client` wired to it.
+
+```python
+import pytest
+from intelligence_cloud import AccountError, PersonSpec, ValidationError
+from intelligence_cloud.testing import FakeAPI
+
+
+def test_adds_a_base_user():
+    api = FakeAPI()
+    seeded = api.seed_customer()                         # "Riverbend Auto Group": fictional data
+    admin = api.client(role="admin")
+    member = admin.accounts.add_base_user(seeded.customer, PersonSpec("sam.ortiz@example.com", "Sam", "Ortiz"),
+                                          team=seeded.customer.teams[0], line="2109")
+    assert member.license == "base_user"
+    assert ("POST", f"/companies/{seeded.company_id}/users") in api.writes
+
+
+def test_reads_todays_calls():
+    api = FakeAPI()
+    ids = api.seed_calls(3)
+    briefs = api.client(role="user").conversations.calls()
+    assert [b.id for b in briefs] == ids and briefs[0].caller_number.startswith("***")
+
+
+def test_resumes_after_a_stop():
+    api = FakeAPI()
+    seeded = api.seed_customer()
+    admin = api.client(role="admin")
+    person = PersonSpec("sam.ortiz@example.com", "Sam", "Ortiz")
+    api.fail_write(2)                                    # the second write of the next call fails
+    with pytest.raises(AccountError) as err:
+        admin.accounts.add_base_user(seeded.customer, person, team=seeded.customer.teams[0], line="2109")
+    assert err.value.find(ValidationError)
+    again = admin.accounts.add_base_user(seeded.customer, person, team=seeded.customer.teams[0], line="2109")
+    assert again.user_id == err.value.result.user_id     # running it again continues
+```
+
+| `FakeAPI` | Does |
+|---|---|
+| `FakeAPI(*, connector_outcome="active", role="admin", strict=True)` | A new, empty fake |
+| `client(role=None, **client_options)` | A real `Client` (role "admin" or "user"); waits do not sleep |
+| `seed_customer(*, teams=1, people=True)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `company_id`, `base_users`, `managers`) |
+| `seed_calls(n=3, *, location_id=None, day=None, alerts=True, tasks=True)` | Fictional calls with details, tasks and alerts (555-01xx numbers). Returns the call ids, newest first |
+| `connector_outcome` | `"active"`, `"connected"`, `"error"` or `"stuck"` (never settles) for connectors created from now on |
+| `fail_write(nth=1, status=400)`, `network_down(down=True)`, `rate_limit(count=1, retry_after=1)` | Failures your code must handle |
+| `requests`, `writes`, `writes_since(start)`, `count(method, path_regex)`, `reset_log()` | The request log (sign-in not included) |
+| `products(uid, lid)`, `numbers(uid, connector_id=None)`, `fa_numbers(lid)`, `ih_numbers(lid)`, `group_members(lid, name)` | State to assert on |
+
+With `strict=True` the fake refuses what the published spec does not define, with the API's error shape: an unknown path or method (404), an unknown query parameter (400), a body missing a required field (422). It checks paths, methods, query names and top-level required body fields; it does not check value formats or nested fields, and its data is simpler than the platform's (for example search matching). Code that passes against it still needs one run against a test company before release.
+
+## Running helpers from more than one process
+
+Account helpers read, merge and write whole lists. Two processes changing the same customer at once can each read the old list and write back their own version, and one change is lost; two runs of `create_customer` for a new customer can create it twice. Run at most one account helper per customer at a time. On one machine, a file lock is enough:
+
+```python
+import fcntl
+
+def with_customer_lock(company_id, fn):
+    with open(f"/tmp/ic-customer-{company_id}.lock", "w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)                    # waits for any other process on this machine
+        return fn()
+
+with_customer_lock(company_id, lambda: admin.accounts.add_base_user(company_id, person, team=team, line="2101"))
+```
+
+Across several machines, use your database. With PostgreSQL, an advisory lock held for the length of a transaction:
+
+```python
+def with_customer_lock(conn, company_id, fn):
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("ic-customer:" + company_id,))
+        return fn()                                       # released when the transaction ends
+```
+
+For a new customer, lock on a key you already have (your own account id) until `create_customer` returns and you have stored `company_id`.
+
+## How many requests
+
+Measured against `intelligence_cloud.testing` with a fresh client (one `GET /me` included, sign-in not counted); a test pins these numbers. The published limits are **5 requests a second per user, bursts of 20, and 50,000 a day per company**.
+
+| Helper | 1-team customer | 10-team customer |
+|---|---|---|
+| `create_customer` (first run, one team) | 35 | 35, plus 21 for each `add_team` (224 in all) |
+| `create_customer`, re-run | 19 | 19 |
+| `add_base_user` (customer passed as a company id) | 36 | 90 |
+| `add_base_manager` (on every team) | 29 | 137 |
+| `activate_alerts` | 14 | 86 |
+| `calls` (one page) | 2 | 2 |
+| `brief` | 3 | 3 |
+
+The counts assume two Base Users per team and one manager. At 5 a second a 10-team `add_base_manager` takes about 30 seconds; the client's retries absorb short 429 bursts.
+
 ## Examples
 
-| File | Shows | Credential |
-|---|---|---|
-| `examples/whoami.py` | Sign in and print the role | any |
-| `examples/export_calls.py` | Export yesterday's calls to CSV (ids, dates, sentiment, duration) | frontline |
-| `examples/create_customer.py` | Create a customer, add a Base User and a Base Manager, switch the alerts on (dry run unless `--apply`; phrase lists from the files in `IC_THREAT_PHRASES_FILE` and `IC_UPSET_PHRASES_FILE`, optional) | admin |
-| `examples/my_day.py` | A person's day: today's call briefs, open tasks and alerts, with masked numbers and no content in logs | frontline (the person's own login) |
-| `examples/webhook_receiver.py` | A dependency-free After Call webhook receiver: 256 KB cap, a persistent queue keyed on `call.id`, a worker that reads each call (`--self-test` to try it offline) | frontline (worker) |
-| `examples/after-call-sample.json` | A sample After Call event for local tests | none |
-| `examples/alert_webhook_receiver.py` | A dependency-free First Alert webhook receiver that fetches each alert and its call (`--self-test` to try it offline) | frontline |
+The examples ship in the source distribution and the source repository, not in the wheel. Each uses the fictional customer Riverbend Auto Group.
 
-The admin examples read `IC_ADMIN_EMAIL` and `IC_ADMIN_PASSWORD`; the frontline examples read `IC_DATA_EMAIL` and `IC_DATA_PASSWORD`. `whoami.py` uses whichever pair is set.
+| File | Shows | Sign-in |
+|---|---|---|
+| `examples/whoami.py` | Sign in and print the role | either |
+| `examples/export_calls.py` | Export yesterday's calls to CSV (ids, dates, sentiment, duration) | user |
+| `examples/create_customer.py` | Create a customer, add a Base User and a Base Manager, switch the alerts on (dry run unless `--apply`; phrase lists from the files in `IC_THREAT_PHRASES_FILE` and `IC_UPSET_PHRASES_FILE`, optional) | admin |
+| `examples/my_day.py` | A person's day: today's call briefs, open tasks and alerts, with masked numbers and no content in logs | user |
+| `examples/webhook_receiver.py` | An After Call receiver: 256 KB cap, a persistent queue keyed on call id where newer data replaces older, exact re-deliveries skipped (`--self-test` to try it offline) | user (worker) |
+| `examples/after-call-sample.json` | A sample After Call event for local tests | none |
+| `examples/alert_webhook_receiver.py` | A First Alert receiver that fetches each alert and its call (`--self-test` to try it offline) | user |
+
+Administrator examples read `IC_ADMIN_EMAIL` and `IC_ADMIN_PASSWORD`; the others read `IC_USER_EMAIL` and `IC_USER_PASSWORD`. `whoami.py` uses whichever pair is set.
 
 ## Regenerating from the spec
 

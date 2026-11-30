@@ -1,6 +1,6 @@
 """A dependency-free First Alert webhook receiver (standard library plus this SDK).
 
-    IC_ALERT_WEBHOOK_TOKEN=<32+ random characters> IC_DATA_EMAIL=... IC_DATA_PASSWORD=... \
+    IC_ALERT_WEBHOOK_TOKEN=<32+ random characters> IC_USER_EMAIL=... IC_USER_PASSWORD=... \
         python alert_webhook_receiver.py [port]
 
 Make a token with: python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -80,7 +80,7 @@ def worker(fetch: bool):
     client = None
     if fetch:
         from _common import client_from_env
-        client = client_from_env("data")
+        client = client_from_env("user")
     while True:
         alert_id = alert_ids.get()
         if client is not None:

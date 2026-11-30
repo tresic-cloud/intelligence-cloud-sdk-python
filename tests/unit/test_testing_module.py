@@ -141,3 +141,17 @@ def test_missing_required_body_field_is_refused():
 def test_strictness_can_be_switched_off():
     api = FakeAPI(strict=False)
     assert raw(api).get("/nothing/here").status_code == 501
+
+
+def test_the_readme_testing_section_runs_as_written():
+    import re
+    from pathlib import Path
+    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text()
+    section = readme[readme.index("## Testing your code"):readme.index("## Running helpers from more than one process")]
+    code = re.search(r"```python\n(.*?)```", section, re.S).group(1)
+    ns: dict = {}
+    exec(compile(code, "README.md", "exec"), ns)
+    tests = [v for k, v in ns.items() if k.startswith("test_")]
+    assert len(tests) == 3
+    for t in tests:
+        t()

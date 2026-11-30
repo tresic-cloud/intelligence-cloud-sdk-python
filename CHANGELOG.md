@@ -1,12 +1,39 @@
 # Changelog
 
+## 0.3.0 (2026-12-01)
+
+### What changed for callers
+
+- **Bad input never reaches the network.** Every helper of `client.accounts` and `client.conversations` checks its arguments before it signs in or sends anything. A 40-day window, `limit=500` or `alerts(status=...)` raise `InvalidRequestError` with no request made, even with the network down, and cost no sign-in.
+- **One retry policy, written down** (README "Retries"). Network failures and 5xx are now retried on sign-in too, and on token renewal when the request never left. A 429 whose `Retry-After` is longer than the wait limit raises `RateLimitError` at once with `.retry_after` (a sign-in 429 with `Retry-After: 120` used to wait 60 seconds and then fail). User creation keeps retrying with its idempotency key.
+- **One error tree in every SDK language** (README "Error handling"). `ApiError.server_message` holds the server's text; `.message` stays as an alias. `NetworkError.request_sent` says whether the request left. `AccountError.find(ErrorType)` returns the first error of that type in the cause chain: a clashing line is `AccountError` → `ExtensionMappingError` → `ConflictError`.
+- **Events: store by call id and upsert.** A later After Call delivery for the same call can carry newer data. `Deduplicator.is_duplicate(event)` is now True only for an exact re-delivery (same event type, location, call id and canonical-JSON content) and takes an event, a parsed body or raw bytes; it never hides newer data. New `upsert_key(event)` (also `Deduplicator.upsert_key`) returns the call id (or alert id) to store under. The README receiver section and `examples/webhook_receiver.py` follow this.
+- **First Alert payload is not final.** `parse_first_alert_event` accepts any non-empty string id (it used to refuse ids that were not UUIDs and lower-cased them); it keeps reading rule, location, call and time from today's shapes, and `raw` holds the whole payload.
+- **`intelligence_cloud.testing`**: a supported fake API for your tests and CI. `FakeAPI.client(role="admin" | "user")`, fictional seed data (`seed_customer`, `seed_calls`), failure knobs (`connector_outcome`, `fail_write`, `network_down`, `rate_limit`), a request log, and strict refusal of requests the published spec does not define. README "Testing your code".
+- Connector waits count the check intervals as well as the clock, so a replaced `sleep` (tests) cannot spin for the whole timeout.
+- README: "Retries" with worst-case blocking time, "Testing your code", "Running helpers from more than one process", "How many requests" (pinned by a test), the error tree. SDK documentation links now point to the SDK pages (https://docs.intelligence.cloud/sdk/, /sdk/quick-start, /sdk/reference, /sdk/events, /sdk/configuration, /sdk/downloads); API links stay https://docs.intelligence.cloud/api and https://docs.intelligence.cloud/reference. The examples ship in the source distribution, not the wheel, and the README says so. Package metadata links to the SDK pages, with "Changelog" on https://docs.intelligence.cloud/sdk/downloads.
+- Examples use one fictional customer, Riverbend Auto Group, and the variables `IC_ADMIN_EMAIL` / `IC_ADMIN_PASSWORD` and `IC_USER_EMAIL` / `IC_USER_PASSWORD` (`IC_DATA_*` still read by the examples as a fallback).
+
+### Breaking changes
+
+| 0.2.0 | 0.3.0 |
+|---|---|
+| `Client(base_url, email, password, token_store, timeout, ...)`, positional | `Client(email, password, *, base_url=..., token_store=..., timeout=..., ...)`: only email and password by position |
+| `MfaRequiredError` derived from `IntelligenceCloudError` only | It is an `AuthError` (status 200, code `mfa_required`): an `except AuthError` now catches it |
+| `ConnectorTimeoutError` was not a `ConnectorError` | It is: an `except ConnectorError` now catches timeouts too (put `except ConnectorTimeoutError` first to tell them apart) |
+| `FrontlineRequiredError` derived from `IntelligenceCloudError` only | It is a `WrongLoginError` |
+| `Deduplicator.is_duplicate(event)` was True for any repeat of a call id | True only for an exact re-delivery; a changed delivery for the same call returns False |
+| `parse_first_alert_event` refused non-UUID ids and lower-cased ids | Any non-empty string id, kept as sent |
+| A sign-in 429 always waited `login_rate_limit_wait` once | It waits only when `Retry-After` fits in that limit; otherwise raises at once |
+| Conversation and account helpers signed in before checking arguments | They check first; with a bad argument no request is sent (your mocks may see fewer requests) |
+
 ## 0.2.0 (2026-11-29)
 
 Two new layers. `client.accounts` replaces `client.workflows`; `client.conversations` is new. Every generated resource method and every `client.intelligence` helper keeps its name and behaviour.
 
 - **Account layer, `client.accounts`** (administrator login): create and maintain a customer on Base User and Base Manager licenses. A customer is a company with teams and a `<Company> - Management` location. Each team gets its own connector, five groups (Customer Threats, Upset Customers, Low Sentiment Calls, Insights Hub Access, Insights Hub Weekly Reports) and three alerts (Customer Threat, Upset Customer, Low Sentiment), each routed to its group. Management gets its own connector, which captures the managers' own lines, and the weekly reports group; it has no alerts. Helpers: `create_customer`, `get_customer`, `add_team`, `set_alerts`, `set_connector`, `add_base_user`, `add_base_manager`, `add_integration_user`, `change_license`, `move_user`, `change_line`, `remove_user`, `activate_alerts`, `send_invitations`, `list_members`, `license_report`, `sync_lines`, `offboard_customer`.
 - Every account helper finds what exists before it writes: a second run with the same input writes nothing. A helper that stops part-way raises `AccountError` with the step, the result so far and the cause.
-- A customer can be created without the phrase lists: Low Sentiment and every group are created, `Customer.pending` lists the two phrase alerts, and `set_alerts` creates them when the lists arrive. `AlertSettings` sets the phrases and the sentiment level of each alert; `None` keeps what is there. Alerts are created switched off; `activate_alerts` switches them on for teams with a Base Manager in each alert group.
+- A customer can be created without the phrase lists: Low Sentiment and every group are created, `Customer.pending` lists the two phrase alerts, and `set_alerts` creates them when the lists arrive. `AlertSettings` sets the phrases and the sentiment level of each alert; `None` keeps what is there. Alerts are created switched off; `activate_alerts` switches them on for every team, and lists under `no_manager` the teams whose alert groups have no Base Manager (their alerts show in the app only). (Corrected in 0.3.0: this entry first said alerts came on only where each group had a manager.)
 - Alert email is off for every person the helpers create, managers included (0.1.x switched it on for managers). Insights Hub "monitor all numbers" stays off.
 - `ConnectorSpec(type, config, name=None, timeout=600)` takes any connector type the API accepts with that type's own settings; `ConnectorSpec.netsapiens(api_url, domain, api_key)` is the shortcut for the documented one. Values whose names contain key, secret, token or password are hidden when the spec is printed. `add_team` requires a connector; `set_connector` attaches one to a customer created without it.
 - **Conversation layer, `client.conversations`** (the person's own login): `me`, `teams`, `calls`, `brief`, `transcript`, `recording_link`, `caller_history`, `open_tasks`, `alerts`, `alert`, `team_view`, `topics`, `reference`, `parse_first_alert_event`. Caller numbers are masked to their last four digits unless the client is created with `mask_numbers=False`. Windows are at most 31 days and lists at most 200 (`caller_history` 50), checked before any request. Printing a `CallBrief` or `AlertBrief` shows only its id and time.

@@ -1,6 +1,6 @@
 """A dependency-free After Call webhook receiver (standard library plus this SDK).
 
-    IC_WEBHOOK_TOKEN=<32+ random characters> IC_DATA_EMAIL=... IC_DATA_PASSWORD=... \
+    IC_WEBHOOK_TOKEN=<32+ random characters> IC_USER_EMAIL=... IC_USER_PASSWORD=... \
         python webhook_receiver.py [port]
 
 Make a token with: python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -10,12 +10,15 @@ Register https://<your host>/ic/after-call/<token> as the location's After Call 
 - The path token is compared in constant time; a wrong token gets 404.
 - Bodies over 256 KB get 413; a body that is not JSON, or a malformed After Call event, gets 400.
   Event types this SDK doesn't handle get 204 and are ignored.
-- Each event's call id is written to a persistent queue (SQLite, keyed on call.id) BEFORE the
-  delivery is acknowledged, so nothing is lost on restart and repeats collapse into one entry.
-- A worker reads each queued call with the frontline integration user (the event is only a
-  notification) and then upserts your copy on call.id. A 404 means drop it.
+- A delivery is stored by its call id (upsert_key) in a persistent queue (SQLite) BEFORE it is
+  acknowledged, so nothing is lost on restart. A later delivery for the same call can carry newer data:
+  it replaces the stored entry and re-opens it. Only an exact re-delivery (same call, same content) is
+  skipped, which the Deduplicator recognises. Its default store is per process: with several workers,
+  pass Deduplicator(store=...) a shared store, or rely on the queue's upsert alone.
+- A worker reads each queued call with the person's login (the event is only a notification) and then
+  upserts your copy on call.id. A 404 means drop it.
 
-Pass --self-test to post the sample event to itself twice, without reading the API, and exit.
+Pass --self-test to post the sample event twice and then a changed copy, without reading the API, and exit.
 """
 import hmac
 import json
@@ -33,6 +36,7 @@ from pathlib import Path
 from intelligence_cloud import (
     MAX_EVENT_BYTES,
     AfterCallEvent,
+    Deduplicator,
     NotFoundError,
     PayloadTooLargeError,
     WebhookPayloadError,
@@ -51,7 +55,7 @@ SAMPLE = Path(__file__).with_name("after-call-sample.json")
 
 
 class CallQueue:
-    """A persistent queue of call ids. A repeat delivery of a queued call id is one entry."""
+    """A persistent queue keyed on call id: a later delivery for a call replaces its entry."""
 
     def __init__(self, path: str):
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -79,6 +83,7 @@ class CallQueue:
 
 
 calls = CallQueue(QUEUE_PATH)
+dedup = Deduplicator()  # per process; pass store=<shared store> when several workers receive
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -102,8 +107,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._answer(413)
         except WebhookPayloadError:
             return self._answer(400)
-        if isinstance(event, AfterCallEvent):
-            calls.put(event.call.id)  # stored before the acknowledgement
+        if isinstance(event, AfterCallEvent) and not event.is_test:
+            if dedup.is_duplicate(event):
+                print(f"call {dedup.upsert_key(event)}: exact re-delivery, skipped")
+            else:
+                calls.put(dedup.upsert_key(event))  # upsert by call id, before the acknowledgement
         return self._answer(204)
 
     def log_message(self, *args):  # don't log request lines: the path holds the secret token
@@ -114,7 +122,7 @@ def worker(fetch: bool) -> None:
     client = None
     if fetch:
         from _common import client_from_env
-        client = client_from_env("data")
+        client = client_from_env("user")
     while True:
         call_id = calls.next()
         if call_id is None:
@@ -139,10 +147,16 @@ if __name__ == "__main__":
     threading.Thread(target=server.serve_forever, daemon=True).start()
     if SELF_TEST:
         url = f"http://127.0.0.1:{PORT}/ic/after-call/{TOKEN}"
-        body = SAMPLE.read_bytes()
-        for _ in range(2):  # the second delivery is a repeat of the same call id: one queue entry
-            req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+        sample = json.loads(SAMPLE.read_bytes())
+        sample["is_test"] = False
+        newer = json.loads(json.dumps(sample))
+        newer["summary"]["text"] = "The refund was approved."
+        # the same delivery twice (the second is skipped), then newer data for the same call (stored again)
+        for body in (sample, sample, newer):
+            req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
             print("delivery answered", urllib.request.urlopen(req).status)
+            time.sleep(0.3)
         while calls.pending():
             time.sleep(0.1)
         server.shutdown()

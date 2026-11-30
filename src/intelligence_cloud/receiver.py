@@ -5,7 +5,7 @@ within 2 seconds and do the work afterwards. Treat an event as a notification: r
 ``client.intelligence.get_call(event.call.id)`` before you write it anywhere. The same call can arrive
 again, and a later delivery can carry newer data: store by call id (``upsert_key``) and upsert, so the
 later delivery replaces the earlier one. Event types you don't handle come back as
-:class:`UnknownEvent`: answer 2xx and ignore them.
+:class:`UnknownEvent`: answer 2xx and ignore them. See https://docs.intelligence.cloud/sdk/events
 """
 from __future__ import annotations
 

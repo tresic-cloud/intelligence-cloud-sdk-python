@@ -82,6 +82,7 @@ class Client:
     ``client.conversations`` a user login. ``mask_numbers=False`` shows caller numbers in full in
     ``client.conversations`` (by default only their last four digits are shown). ``app_url`` is the
     app's address for call and alert page links (default https://app.intelligence.cloud).
+    Options, retries and errors: https://docs.intelligence.cloud/sdk/configuration
 
     >>> client = Client(email="integration@example.com", password="...")
     >>> client.intelligence.whoami()["role"]
