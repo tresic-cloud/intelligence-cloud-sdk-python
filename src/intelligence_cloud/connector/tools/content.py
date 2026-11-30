@@ -9,7 +9,7 @@ from typing import Any, Dict
 from .. import policy
 from ..errors import ConnectorError
 from .common import (
-    ALERT_FIELDS, BRIEF_FIELDS, CALL_FIELDS, CALL_ID, DAY, SINCE, TASK_FIELDS, TEAM, UNTIL, alert_dict, bad,
+    ALERT_FIELDS, BRIEF_FIELDS, mask_label, CALL_FIELDS, CALL_ID, DAY, SINCE, TASK_FIELDS, TEAM, UNTIL, alert_dict, bad,
     brief_dict, call_dict, day_arg, iso, limit_param, task_dict,
 )
 from ...conversations import mask_name, mask_number
@@ -83,7 +83,7 @@ def transcript(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output
 
 
 def _masked_label(value: Any) -> Any:
-    return mask_name(value) if isinstance(value, str) else value
+    return mask_label(mask_name(value)) if isinstance(value, str) else value
 
 
 def recording_link(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:

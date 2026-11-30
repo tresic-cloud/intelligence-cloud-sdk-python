@@ -101,6 +101,9 @@ def cmd_login(d: Deps, strict: bool = True) -> int:
         d.say("Nothing was stored: you are not signed in.")
         return 1
     folder = d._folder()
+    # The marker changes before the new entry is saved, and again after: a running connector drops the previous
+    # person's identity, health result and budget owner whichever moment it looks.
+    Session(folder).new()
     try:
         d.keychain(transport).save(mem.get(), strict=strict)
     except Exception as exc:  # noqa: BLE001
@@ -123,8 +126,11 @@ def cmd_login(d: Deps, strict: bool = True) -> int:
 def cmd_logout(d: Deps) -> int:
     from .core import Session
     folder = d._folder()
-    d.keychain().forget()
-    Session(folder).clear()
+    Session(folder).clear()  # first, so a running connector drops what it holds for this sign-in
+    if not d.keychain().forget():
+        d.say("The OS keychain did not let the connector delete the session. Delete the "
+              f"'{policy.KEYRING_SERVICE}' entry in your keychain by hand.")
+        return 1
     d.say("Signed out on this computer. Your other sessions, such as the web app, are not affected.")
     return 0
 

@@ -12,12 +12,13 @@
 - Strict mode is chosen at sign-in (`ic-connector login --no-strict`) and stored in the keychain with the session; `ic-connector settings --strict` turns it back on. There is no settings file and no folder override: the counter and lock files live in one fixed folder per user.
 - Budgets are reserved atomically before each request and the unused part refunded, so parallel requests cannot overspend; a counter file that cannot be read or is dated in the future closes the budget for the day.
 - Renewal takes the refresh token out of the keychain before sending it and stores the new one before releasing the lock: a crash never leads to a used token being sent again. A renewal that provably never left keeps the session.
-- The health check decides on the team's industry id against a table of known industries (shipped empty until it is filled from the published list; unknown ids are refused), re-checked every 12 hours.
+- The health check decides on the team's industry id against a table of the service's industries (read 2026-11-30; unknown ids are refused), re-checked every 12 hours by either the wall clock or the running time.
+- Renewal reads the keychain back after taking the token out, records a one-way hash of each refresh token before sending it (a token on that list is never sent again), and uses a fresh connection. The folder is derived from the user account, not from environment variables; the lock waits at most 30 seconds.
 - Every request, reads included, goes only to the API host.
 
 ### Conversation layer
 
-- `mask_name` masks every digit run in a name that holds five or more digits in total, whatever separates the digits (slashes, underscores, commas, any dash, non-breaking spaces), and shows only the last four: `"555/123/4567"` -> `"***4567"`. Names with four digits or fewer are unchanged. Numbers inside summaries and other free text are not masked.
+- `mask_name` (changed from 0.3.0): 0.3.0 masked a run of digits joined by spaces, dots, dashes, brackets and `+` when it held five or more digits. 0.4.0 keeps that rule and widens what joins a run: any character that is not a letter (slashes, underscores, commas, en and em dashes, non-breaking spaces, invisible joiners, `#` ...). Digits in any script count (fullwidth, Arabic-Indic, circled, superscript, mathematical), and the last four are shown as ASCII digits. Digits separated by letters are still separate runs, so "123 Main St Apt 45" and "Room 101, Building 22" are unchanged; "555/123/4567" becomes "***4567". It runs in linear time. Numbers inside summaries and other free text are not masked. New helper `conversations.digit_runs`.
 
 ### Testing module
 

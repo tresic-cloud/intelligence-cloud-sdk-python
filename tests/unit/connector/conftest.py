@@ -189,3 +189,11 @@ def _no_real_device_check(monkeypatch):
     def refuse(*a: Any, **k: Any) -> None:
         raise AssertionError("a real device command was run")
     monkeypatch.setattr(subprocess, "run", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_folder(monkeypatch, tmp_path):
+    """The connector's fixed folder comes from the account database; in tests it is a temp folder."""
+    from intelligence_cloud.connector import config
+    monkeypatch.setattr(config, "passwd_home", lambda: tmp_path / "account-home")
+    monkeypatch.setattr(config, "windows_local_appdata", lambda: tmp_path / "local-appdata")

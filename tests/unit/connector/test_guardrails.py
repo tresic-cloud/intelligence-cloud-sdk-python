@@ -273,7 +273,9 @@ def test_a_corrupt_counter_row_fails_closed(signed_in):
 
 
 @pytest.mark.parametrize("content", ["garbage", "[]", '{"users": {}}', '{"date": "2999-01-01", "users": {}}',
-                                     b"\xff\xfe"])
+                                     b"\xff\xfe", '{"date": "", "users": {}}', '{"date": "1", "users": {}}',
+                                     '{"date": "2026-1-1", "users": {}}', '{"date": "2026-02-30", "users": {}}',
+                                     '{"date": 20261130, "users": {}}'])
 def test_an_unreadable_or_future_counter_file_closes_the_day(signed_in, content):
     c = signed_in.connector()
     ok(c.call("whoami"))
@@ -390,9 +392,46 @@ def test_visible_industries_reads_the_published_location_fields(signed_in):
     assert checks.visible_industries(reads) == [(VERTICAL, "Service providers")] * 2
 
 
-def test_the_shipped_table_is_empty_so_everyone_is_refused(signed_in):
-    assert industries.KNOWN_INDUSTRIES == {}
-    c = signed_in.connector(industry_table=None)
+SERVICE_LIST = [  # id | key | name, as read from the service on 2026-11-30
+    ("019d8c8b-d10c-7b28-8158-886a83220256", "auto-dealerships", "Auto Dealerships"),
+    ("019d8c8b-f563-7b28-ba80-89630394b9f3", "b2b-saas", "B2B SaaS"),
+    ("019d8c8b-dad4-7b28-9ac0-6ff15d57c216", "contact-centers-bpos", "Contact Centers & BPOs"),
+    ("019d8c8b-d794-7b28-b291-0482b26b484d", "csps-msps", "CSPs & MSPs (Service Providers)"),
+    ("019d8c8b-e485-7b28-b886-b17ee6ab841b", "general-smbs", "General SMBs"),
+    ("019d8c8b-ee90-7b28-8d66-d76787634f91", "higher-education", "Higher Education"),
+    ("019d8c8b-d448-7b28-bc7f-db70f4766a89", "home-services", "Home Services & Trades"),
+    ("019d8c8b-c886-7b28-935c-c6a7513e00f2", "hospitality", "Hospitality (Hotels, Resorts, Events)"),
+    ("019d8c8b-de17-7b28-a28a-8258a7cf0559", "insurance", "Insurance"),
+    ("019d8c8b-e7dd-7b28-b609-3a579bb9ae03", "k12-education", "K-12 Education"),
+    ("019d8c8b-c533-7b28-9cfb-59c3b5680ad4", "legal", "Legal Services"),
+    ("019d8c8b-c1dd-7b28-a239-f707dcc14776", "outpatient-healthcare", "Outpatient Healthcare & Clinics"),
+    ("019d8c8b-f214-7b28-9fe3-d67eaca77528", "real-estate", "Real Estate"),
+    ("019d8c8b-eb32-7b28-b0a5-36ca15a0abd5", "recruiting", "Recruiting & Talent Acquisition"),
+    ("019d8c8b-e157-7b28-a7c5-6a3f2645cf84", "retail-ecommerce", "Retail & eCommerce"),
+    ("019d8c8b-cbc0-7b28-802a-fd6f60b8fc05", "sales-teams", "Sales Teams (Enterprise & SMB)"),
+]
+
+
+def test_the_shipped_table_matches_the_service_list():
+    table = industries.KNOWN_INDUSTRIES
+    assert {k: (v.key, v.healthcare) for k, v in table.items()} == \
+        {i: (key, key == "outpatient-healthcare") for i, key, _ in SERVICE_LIST}
+    assert [v.key for v in table.values() if v.healthcare] == ["outpatient-healthcare"]
+
+
+@pytest.mark.parametrize("vid,key,name", SERVICE_LIST)
+def test_only_the_healthcare_industry_is_refused(vid, key, name):
+    r = checks.health([(vid, name)], industries.KNOWN_INDUSTRIES)
+    assert r.ok is (key != "outpatient-healthcare")
+    assert checks.is_healthcare(name) is (key == "outpatient-healthcare")  # the name words never misfire here
+
+
+def test_an_industry_added_later_is_refused_until_the_table_knows_it():
+    assert checks.health([(OTHER, "Veterinary")], industries.KNOWN_INDUSTRIES).state == "unknown"
+
+
+def test_an_empty_table_refuses_everyone(signed_in):
+    c = signed_in.connector(industry_table={})
     assert err(c.call("whoami"))["code"] == "industry_unknown"
 
 
@@ -441,6 +480,22 @@ def test_health_check_is_injectable_and_fails_closed_on_errors(signed_in):
     assert err(c2.call("find_calls"))["code"] == "healthcare"
     c3 = signed_in.connector(industries=lambda reads: [(VERTICAL, "Retail")])
     assert ok(c3.call("find_calls"))
+
+
+@pytest.mark.parametrize("mono_step,wall_step", [
+    (0, policy.HEALTH_RECHECK_SECONDS + 1),   # the computer slept: the monotonic clock stood still
+    (policy.HEALTH_RECHECK_SECONDS + 1, 0),
+    (0, -60),                                 # the wall clock went backwards
+])
+def test_health_rechecks_on_either_clock(signed_in, mono_step, wall_step):
+    mono, wall = [0.0], [1_000_000.0]
+    rows = [[(VERTICAL, "Service providers")]]
+    c = signed_in.connector(industries=lambda reads: rows[0], monotonic=lambda: mono[0], wall=lambda: wall[0])
+    ok(c.call("whoami"))
+    rows[0] = [(HEALTH_VERTICAL, None)]
+    mono[0] += mono_step
+    wall[0] += wall_step
+    assert err(c.call("whoami"))["code"] == "healthcare"
 
 
 def test_health_is_checked_again_after_twelve_hours(signed_in):

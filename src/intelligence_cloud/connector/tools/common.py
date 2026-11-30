@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
-from ...conversations import AlertBrief, CallBrief, TaskBrief
+from ...conversations import AlertBrief, CallBrief, TaskBrief, digit_runs
 from ..errors import ConnectorError
 from .registry import SCALAR, ToolSpec
 
@@ -96,10 +96,31 @@ ALERT_FIELDS = {"id": SCALAR, "call_id": SCALAR, "when": SCALAR, "alerts": [SCAL
                 "sentiment": SCALAR, "link": SCALAR}
 
 
+def mask_label(name: Any) -> Any:
+    """The connector's stricter rule for names and speaker labels: a name that holds five or more digits in
+    total has every digit run replaced by ``***``, the last run keeping its last four digits ("five5five
+    1234567" -> "five***five ***4567"). The SDK's own rule masks only runs of five or more."""
+    if not isinstance(name, str) or not name:
+        return name
+    runs = digit_runs(name)
+    if sum(len(d) for _, _, d in runs) < 5:
+        return name
+    out, pos = [], 0
+    for i, (start, end, digits) in enumerate(runs):
+        before = name[pos:start]
+        marker = "" if before.endswith("***") else "***"  # already masked once (by the SDK's rule)
+        out.append(before)
+        out.append(marker + (digits[-4:] if i == len(runs) - 1 else ""))
+        pos = end
+    out.append(name[pos:])
+    return "".join(out)
+
+
 def brief_dict(b: CallBrief) -> Dict[str, Any]:
     return {"id": b.id, "when": iso(b.when), "direction": b.direction, "status": b.status,
-            "duration_seconds": b.duration_seconds, "caller_name": b.caller_name, "caller_number": b.caller_number,
-            "callee_name": b.callee_name, "callee_number": b.callee_number, "summary": b.summary,
+            "duration_seconds": b.duration_seconds, "caller_name": mask_label(b.caller_name),
+            "caller_number": b.caller_number,
+            "callee_name": mask_label(b.callee_name), "callee_number": b.callee_number, "summary": b.summary,
             "sentiment": b.sentiment, "task_count": b.task_count, "team_id": b.location_id, "link": b.link}
 
 
@@ -117,7 +138,8 @@ def call_dict(b: CallBrief) -> Dict[str, Any]:
 
 def alert_dict(a: AlertBrief) -> Dict[str, Any]:
     return {"id": a.id, "call_id": a.call_id, "when": iso(a.when), "alerts": list(a.alerts),
-            "caller_name": a.caller_name, "caller_number": a.caller_number, "callee_name": a.callee_name,
+            "caller_name": mask_label(a.caller_name), "caller_number": a.caller_number,
+            "callee_name": mask_label(a.callee_name),
             "callee_number": a.callee_number, "summary": a.summary, "sentiment": a.sentiment, "link": a.link}
 
 

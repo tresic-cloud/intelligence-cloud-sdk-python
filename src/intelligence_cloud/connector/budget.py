@@ -12,7 +12,8 @@ reservation spent.
 
 **The day** follows this computer's local date: a file dated before today starts a new day.
 
-**Fails closed.** A file that exists but cannot be read, or is dated in the future, closes the budget for
+**Fails closed.** A file that exists but cannot be read, has a date that is not exactly YYYY-MM-DD on a real
+day, or is dated in the future, closes the budget for
 the rest of today (the file is rewritten as ``{"date": today, "closed": true}``). A missing file is a fresh
 day: it cannot be told apart from first use. Limits live in :mod:`.policy`.
 """
@@ -20,10 +21,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from . import policy
 from .config import file_lock, write_json
@@ -33,6 +35,20 @@ BUDGET_FILE = "budget.json"
 CONTENT = "content"
 AGGREGATE = "aggregate"
 LIMITS = {CONTENT: policy.DAILY_CONTENT_ITEMS, AGGREGATE: policy.DAILY_AGGREGATE_REQUESTS}
+
+
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _valid_day(value: Any) -> bool:
+    """A real calendar date written exactly as YYYY-MM-DD; anything else closes the day."""
+    if not isinstance(value, str) or not _DAY.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def user_key(user_id: str) -> str:
@@ -105,7 +121,7 @@ class Budget:
             data = json.loads(raw)
         except ValueError:
             data = None
-        if not isinstance(data, dict) or not isinstance(data.get("date"), str):
+        if not isinstance(data, dict) or not _valid_day(data.get("date")):
             self._close()
         if data["date"] > today:
             self._close()

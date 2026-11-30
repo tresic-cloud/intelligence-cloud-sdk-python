@@ -66,6 +66,7 @@ class Connector:
                  industry_table: Optional[Mapping[str, bool]] = None,
                  clock: Callable[[], datetime] = datetime.now,
                  monotonic: Callable[[], float] = time.monotonic,
+                 wall: Callable[[], float] = time.time,
                  client_options: Optional[Dict[str, Any]] = None):
         quiet_logging()
         self.folder = folder or home()
@@ -84,6 +85,7 @@ class Connector:
         self._industries = industries
         self._table = dict(known.KNOWN_INDUSTRIES if industry_table is None else industry_table)
         self._monotonic = monotonic
+        self._wall = wall
         self._client_options = dict(client_options or {})
         self._lock = threading.RLock()
         self._device: Optional[checks.CheckResult] = None
@@ -96,6 +98,7 @@ class Connector:
         self._me: Optional[Any] = None
         self._health: Optional[checks.CheckResult] = None
         self._health_at = 0.0
+        self._health_wall = 0.0
         self.keychain.drop_access()
 
     def _signed_in(self) -> ReadOnlyConversations:
@@ -132,14 +135,17 @@ class Connector:
             return self._me
 
     def health(self, reads: ReadOnlyConversations) -> checks.CheckResult:
-        """Checked at start and again once ``HEALTH_RECHECK_SECONDS`` have passed; a refusal is checked again
-        at the next call."""
+        """Checked at start and again once ``HEALTH_RECHECK_SECONDS`` have passed on either clock: the
+        monotonic clock (which stops while a computer sleeps) or the wall clock; a wall clock that went
+        backwards also forces a check. A refusal is checked again at the next call."""
         with self._lock:
-            fresh = self._monotonic() - self._health_at < policy.HEALTH_RECHECK_SECONDS
+            mono, wall = self._monotonic(), self._wall()
+            limit = policy.HEALTH_RECHECK_SECONDS
+            fresh = (mono - self._health_at < limit and 0 <= wall - self._health_wall < limit)
             if self._health is not None and self._health.ok and fresh:
                 return self._health
             self._health = checks.health(self._industries(reads), self._table)
-            self._health_at = self._monotonic()
+            self._health_at, self._health_wall = self._monotonic(), self._wall()
             return self._health
 
     def _gate(self) -> Tuple[ReadOnlyConversations, Any]:

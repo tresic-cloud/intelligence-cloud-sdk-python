@@ -440,18 +440,28 @@ def test_a_faked_terminal_cannot_relax_strict_mode_without_the_password(world):
     assert world.stored()["strict"] is True
 
 
-def test_the_folder_override_variable_is_gone(monkeypatch, tmp_path):
-    monkeypatch.setenv("IC_CONNECTOR_HOME", str(tmp_path / "elsewhere"))
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
-    folder = config.home()
-    assert not (tmp_path / "elsewhere").exists()
-    assert str(folder).startswith(str(tmp_path)) and folder.name == "ic-connector"
-    import inspect
-    from intelligence_cloud.connector import config as cfg, core
-    for mod in (cfg, core):
-        assert "IC_CONNECTOR_HOME" not in inspect.getsource(mod)
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+def test_no_environment_variable_moves_the_folder(monkeypatch, tmp_path, platform):
+    account = tmp_path / "account"
+    appdata = tmp_path / "known-folder"
+    first = config.home(platform=platform, account_home=lambda: account, appdata=lambda: appdata)
+    for name in ("IC_CONNECTOR_HOME", "HOME", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / ("moved-" + name)))
+    again = config.home(platform=platform, account_home=lambda: account, appdata=lambda: appdata)
+    assert again == first
+    assert str(first).startswith(str(appdata if platform == "win32" else account))
+    assert not any(p.name.startswith("moved-") for p in tmp_path.iterdir())
+
+
+def test_the_posix_home_comes_from_the_account_database(monkeypatch):
+    import os
+    pwd = pytest.importorskip("pwd")
+    monkeypatch.setenv("HOME", "/nonexistent-elsewhere")
+    from importlib import reload
+    import intelligence_cloud.connector.config as fresh_config
+    real = reload(fresh_config).passwd_home  # the shipped function, not the test double
+    assert str(real()) == pwd.getpwuid(os.getuid()).pw_dir
+    reload(fresh_config)
 
 
 def test_the_keychain_lock_lives_in_the_fixed_folder(world):
@@ -459,11 +469,45 @@ def test_the_keychain_lock_lives_in_the_fixed_folder(world):
     assert c.keychain._lock_path == world.folder / "session.lock"
 
 
-def test_windows_console_detection_refuses_what_it_cannot_determine():
+class ConsoleAPI:
+    """An injected console API: the handle and GetConsoleMode answers a real Windows would give."""
+
+    def __init__(self, handle=7, mode=True, fail=False):
+        self.handle, self.mode, self.fail, self.calls = handle, mode, fail, []
+
+    def get_osfhandle(self, fd):
+        self.calls.append(("handle", fd))
+        if self.fail:
+            raise OSError("bad fd")
+        return self.handle
+
+    def get_console_mode(self, handle):
+        self.calls.append(("mode", handle))
+        return self.mode
+
+
+class Stdin:
+    def fileno(self):
+        return 0
+
+
+@pytest.mark.parametrize("api,expected", [
+    (ConsoleAPI(), True),                       # a console
+    (ConsoleAPI(mode=False), False),            # NUL or a pipe: isatty may say yes, GetConsoleMode says no
+    (ConsoleAPI(handle=-1), False),             # an invalid handle
+    (ConsoleAPI(fail=True), False),             # cannot be determined
+    (ConsoleAPI(mode=1), False),                # anything but a real True
+])
+def test_windows_console_detection_through_the_console_api(api, expected):
+    assert windows_console(Stdin(), api=api) is expected
+    assert api.calls[0] == ("handle", 0)
+
+
+def test_windows_console_detection_refuses_without_a_handle():
     class NotAConsole:
         def fileno(self):
             raise OSError("no handle")
-    assert windows_console(NotAConsole()) is False
+    assert windows_console(NotAConsole(), api=ConsoleAPI()) is False
 
 
 def test_windows_terminal_uses_the_console_api(monkeypatch):

@@ -15,6 +15,7 @@ the whole company.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -101,18 +102,30 @@ def visible_industries(reads: Any) -> List[Industry]:
     return out
 
 
+_HEALTH_RE = re.compile("|".join(r"\b" + re.escape(w) for w in policy.HEALTHCARE_WORDS), re.IGNORECASE)
+_NOT_HEALTH = re.compile(r"\bhospitality\b", re.IGNORECASE)  # "hospital" is a word start of "hospitality"
+
+
 def is_healthcare(industry: str) -> bool:
-    """True when an industry name reads as healthcare. Only ever an extra reason to refuse."""
-    low = industry.lower()
-    return any(word in low for word in policy.HEALTHCARE_WORDS)
+    """True when an industry name reads as healthcare (a listed word at the start of a word). Only ever an
+    extra reason to refuse."""
+    return bool(_HEALTH_RE.search(_NOT_HEALTH.sub(" ", industry)))
 
 
-def health(industries: Sequence[Industry], table: Mapping[str, bool]) -> CheckResult:
+def _flag(value: Any) -> Optional[bool]:
+    """A table value: an Industry (key, healthcare) or a plain bool."""
+    if isinstance(value, bool):
+        return value
+    flag = getattr(value, "healthcare", None)
+    return flag if isinstance(flag, bool) else None
+
+
+def health(industries: Sequence[Industry], table: Mapping[str, Any]) -> CheckResult:
     """Refuse when any team is healthcare (by id, or by name as an extra reason) or its industry id is not in
     ``table``; and when there is no team at all."""
     if not industries:
         return CheckResult(False, "unknown", policy.INDUSTRY_UNKNOWN)
-    known = {str(k).lower(): v for k, v in table.items()}
+    known = {str(k).lower(): _flag(v) for k, v in table.items()}
     unknown = False
     for vid, name in industries:
         vid = vid.strip().lower() if isinstance(vid, str) and vid.strip() else None

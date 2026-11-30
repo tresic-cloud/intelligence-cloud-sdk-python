@@ -113,7 +113,9 @@ def test_no_tool_result_log_or_file_holds_a_token_or_the_recording_link(signed_i
     for item in tokens | content | {"Riverbend", "dana.cho", "Dana"}:
         assert item not in on_disk
     assert sorted(p.name for p in signed_in.folder.iterdir()) == \
-        ["budget.json", "budget.lock", "session.json", "session.lock"]
+        ["budget.json", "budget.lock", "session.json", "session.lock", "spent.json"]
+    spent = json.loads((signed_in.folder / "spent.json").read_text())["spent"]
+    assert all(len(h) == 64 for h in spent) and not any(t in json.dumps(spent) for t in tokens)
 
 
 def test_an_unexpected_exception_in_a_tool_is_reduced(signed_in, logs):

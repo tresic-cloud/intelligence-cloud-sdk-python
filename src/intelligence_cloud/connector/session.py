@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import getpass
+import hashlib
 import json
 import os
 import sys
@@ -37,7 +38,7 @@ from ..auth import MemoryTokenStore, Tokens
 from ..client import DEFAULT_BASE_URL, NOT_SENT, Client
 from ..errors import WrongLoginError
 from . import policy
-from .config import file_lock
+from .config import file_lock, read_json, write_json
 from .errors import ConnectorError, SignedOut
 from .guard import ReadOnlyTransport
 from .reads import ReadOnlyConversations
@@ -45,6 +46,8 @@ from .reads import ReadOnlyConversations
 KEYCHAIN_UNAVAILABLE = "The OS keychain is not available to the connector. " + policy.SIGNED_OUT
 UNREACHABLE = "Intelligence Cloud could not be reached. Check the network and try again."
 ACCESS_SKEW = 30.0  # renew this many seconds before the access token expires
+SPENT_FILE = "spent.json"  # hashes of refresh tokens already sent (never the tokens)
+SPENT_KEEP = 64
 
 
 # ---------------------------------------------------------------------------------------------- keychain
@@ -90,12 +93,45 @@ class KeychainSession:
             self._kr.set_password(policy.KEYRING_SERVICE, policy.KEYRING_ACCOUNT,
                                   json.dumps({"refresh": entry["refresh"], "strict": entry.get("strict") is not False}))
         except Exception:
-            self._delete()
+            self._give_up()  # whatever is stored now may be a spent token: it must not stay readable
             raise SignedOut("The session could not be saved to the keychain. " + policy.SIGNED_OUT) from None
 
     def _delete(self) -> None:
         with contextlib.suppress(Exception):
             self._kr.delete_password(policy.KEYRING_SERVICE, policy.KEYRING_ACCOUNT)
+
+    def _gone(self) -> bool:
+        """True when the keychain holds no entry (read back after a delete)."""
+        try:
+            return self._kr.get_password(policy.KEYRING_SERVICE, policy.KEYRING_ACCOUNT) in (None, "")
+        except Exception:
+            return False
+
+    def _give_up(self) -> None:
+        """Delete the entry and confirm it is gone; when it cannot be removed, the spent list (below) still
+        stops it from ever being sent."""
+        self._access = None
+        self._delete()
+        if not self._gone():
+            self._delete()
+
+    # ------------------------------------------------------------------ refresh tokens already sent
+    # A short list of one-way hashes of the refresh tokens this computer has sent. A token on the list is
+    # never sent again, whatever the keychain says (a keychain that refused a delete, a restore after a crash).
+    def _spent_path(self) -> Path:
+        return self._lock_path.parent / SPENT_FILE
+
+    @staticmethod
+    def _hash(token: str) -> str:
+        return hashlib.sha256(("ic-connector-spent:" + token).encode("utf-8")).hexdigest()
+
+    def _spent(self) -> list:
+        data = read_json(self._spent_path()).get("spent")
+        return [h for h in data if isinstance(h, str)] if isinstance(data, list) else []
+
+    def _mark_spent(self, token: str) -> None:
+        spent = [h for h in self._spent() if h != self._hash(token)] + [self._hash(token)]
+        write_json(self._spent_path(), {"spent": spent[-SPENT_KEEP:]})
 
     @contextlib.contextmanager
     def lock(self):
@@ -133,10 +169,11 @@ class KeychainSession:
             self._write(entry)
             return True
 
-    def forget(self) -> None:
+    def forget(self) -> bool:
+        """Delete the entry. False when the keychain still holds it afterwards."""
         with self.lock():
-            self._access = None
-            self._delete()
+            self._give_up()
+            return self._gone()
 
     def drop_access(self) -> None:
         self._access = None
@@ -164,30 +201,65 @@ class KeychainSession:
             return self._access  # type: ignore[return-value]
 
     def _renew_locked(self, entry: Dict[str, Any]) -> None:
+        """Under the lock. The order is what keeps a single-use token from being sent twice:
+        1. a token already on the spent list is never sent: the session is given up;
+        2. the entry is taken out of the keychain and the delete is read back; if it is still there, nothing
+           is sent (the keychain is not working);
+        3. the token goes on the spent list (if that cannot be written, the entry is put back and nothing is
+           sent);
+        4. the refresh is sent on a fresh connection that is closed afterwards;
+        5. success: the new entry is written before the lock is released. The token is put back only when the
+           request provably never left this computer, or the service answered 429 (it did not use the token);
+           every other outcome may have reached the service, so the session is given up."""
         self._access = None
+        token = entry["refresh"]
+        if self._hash(token) in self._spent():
+            self._give_up()
+            raise SignedOut()
         self._delete()  # the tombstone: from here on a stop leaves no token to replay
+        if not self._gone():
+            raise SignedOut("The OS keychain did not let the connector update the session, so it was not "
+                            "renewed. Check the keychain, then run `ic-connector login` in a terminal window.")
         try:
-            http = httpx.Client(transport=self._transport, timeout=30)
-            resp = http.post(self._base_url + "/auth/refresh", json=RedactedDict(refresh_token=entry["refresh"]),
-                             headers={"Accept": "application/json"})
+            self._mark_spent(token)
+        except OSError:
+            self._write(entry)  # nothing was sent: the token is unused
+            raise ConnectorError("busy", "The connector could not update its folder. Try again in a moment.", 503)
+        fresh = self._transport.fresh()
+        http = httpx.Client(transport=fresh, timeout=30)
+        try:
+            resp = http.post(self._base_url + "/auth/refresh", json=RedactedDict(refresh_token=token),
+                             headers={"Accept": "application/json", "Connection": "close"})
+            body = resp.read()
         except NOT_SENT:
-            self._write(entry)  # provably never left: the token is unused, put it back
+            self._unmark_and_restore(entry)  # provably never left: the token is unused, put it back
             raise ConnectorError("network", UNREACHABLE, 0) from None
         except httpx.HTTPError:
-            raise SignedOut() from None  # it may have reached the service: the token counts as spent
+            self._give_up()  # it may have reached the service: the token counts as spent
+            raise SignedOut() from None
+        finally:
+            http.close()
+            fresh.close()
         if resp.status_code == 429:
-            self._write(entry)  # refused before use
+            self._unmark_and_restore(entry)  # refused before use
             raise ConnectorError("rate_limited", "Intelligence Cloud asked the connector to slow down. "
                                                  "Try again in a minute.", 429)
         try:
-            data = resp.json() if resp.status_code == 200 and resp.content else {}
+            data = json.loads(body) if resp.status_code == 200 and body else {}
         except ValueError:
             data = {}
         tokens = _tokens(data if isinstance(data, dict) else {})
         if tokens is None:
+            self._give_up()
             raise SignedOut()
         self._write({"refresh": tokens.refresh_token, "strict": entry.get("strict") is not False})
         self._access = Tokens(access_token=tokens.access_token, refresh_token="", expires_at=tokens.expires_at)
+
+    def _unmark_and_restore(self, entry: Dict[str, Any]) -> None:
+        h = self._hash(entry["refresh"])
+        with contextlib.suppress(OSError):
+            write_json(self._spent_path(), {"spent": [x for x in self._spent() if x != h]})
+        self._write(entry)
 
 
 # ---------------------------------------------------------------------------------------------- the client
@@ -272,16 +344,29 @@ class Terminal:
         print(text, file=sys.stderr if not sys.stdout.isatty() else sys.stdout)
 
 
-def windows_console(stdin: Any = None) -> bool:
-    """True only when standard input is a real Windows console. ``isatty()`` alone is also true for NUL; the
-    console API answers only for a console. Anything that cannot be determined is False."""
-    try:
-        import ctypes
+class _WindowsConsoleAPI:
+    """The two calls the console check needs, from msvcrt and kernel32."""
+
+    def get_osfhandle(self, fd: int) -> int:
         import msvcrt
+        return msvcrt.get_osfhandle(fd)
+
+    def get_console_mode(self, handle: int) -> bool:
+        import ctypes
         from ctypes import wintypes
-        handle = msvcrt.get_osfhandle((stdin or sys.stdin).fileno())
         mode = wintypes.DWORD()
         return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))  # type: ignore[attr-defined]
+
+
+def windows_console(stdin: Any = None, api: Any = None) -> bool:
+    """True only when standard input is a real Windows console. ``isatty()`` alone is also true for NUL; the
+    console API (``GetConsoleMode``) answers only for a console. Anything that cannot be determined is False."""
+    api = api if api is not None else _WindowsConsoleAPI()
+    try:
+        handle = api.get_osfhandle((stdin or sys.stdin).fileno())
+        if handle is None or handle == -1:
+            return False
+        return api.get_console_mode(handle) is True
     except Exception:
         return False
 

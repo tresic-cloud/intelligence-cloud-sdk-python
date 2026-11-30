@@ -199,13 +199,42 @@ def test_transcript_names_and_speakers_are_masked(signed_in):
     assert seg["text"] == "call me on 5551234567"  # numbers spoken in the text are not masked (documented)
 
 
-@pytest.mark.parametrize("name,masked", [
-    ("555/123/4567", "***4567"), ("555_123_4567", "***4567"), ("555\u2013123\u20134567", "***4567"),
-    ("555,123,4567", "***4567"), ("555\u00a0123\u00a04567", "***4567"), ("Cell 5551234567", "Cell ***4567"),
-    ("+1 555 867 5309", "***5309"), ("WIRELESS 555-867-5309", "WIRELESS ***5309"),
-    ("five5five 1234567", "five***five ***4567"), ("Room 12 ext 3456", "Room *** ext ***3456"),
-    ("Suite 1200 Desk", "Suite 1200 Desk"), ("Desk 2101", "Desk 2101"), ("", ""),
+@pytest.mark.parametrize("name,sdk,connector", [
+    ("555/123/4567", "***4567", "***4567"), ("555_123_4567", "***4567", "***4567"),
+    ("555\u2013123\u20134567", "***4567", "***4567"), ("555\u2014123\u20144567", "***4567", "***4567"),
+    ("555,123,4567", "***4567", "***4567"), ("555\u00a0123\u00a04567", "***4567", "***4567"),
+    ("Cell 5551234567", "Cell ***4567", "Cell ***4567"), ("+1 555 867 5309", "***5309", "***5309"),
+    ("WIRELESS 555-867-5309", "WIRELESS ***5309", "WIRELESS ***5309"),
+    ("\uff15\uff15\uff15\uff11\uff12\uff13\uff14", "***1234", "***1234"),          # fullwidth
+    ("\u0665\u0665\u0665\u0661\u0662\u0663\u0664", "***1234", "***1234"),          # Arabic-Indic
+    ("\u2460\u2461\u2462\u2463\u2464", "***2345", "***2345"),                        # circled
+    ("\u00b9\u00b2\u00b3\u2074\u2075", "***2345", "***2345"),                        # superscript
+    ("5\u200d5\u200d5\u200d1\u200d2", "***5512", "***5512"),                          # zero-width joiners
+    ("123 Main St Apt 45", "123 Main St Apt 45", "*** Main St Apt ***45"),
+    ("Room 101, Building 22", "Room 101, Building 22", "Room ***, Building ***22"),
+    ("five5five 1234567", "five5five ***4567", "five***five ***4567"),
+    ("Bob 1234 Ann 5", "Bob 1234 Ann 5", "Bob *** Ann ***5"),
+    ("Suite 1200 Desk", "Suite 1200 Desk", "Suite 1200 Desk"), ("Desk 2101", "Desk 2101", "Desk 2101"),
+    ("", "", ""),
 ])
-def test_mask_name_masks_every_run_once_five_digits_appear(name, masked):
+def test_masking_sdk_rule_and_connector_rule(name, sdk, connector):
+    from intelligence_cloud.connector.tools.common import mask_label
     from intelligence_cloud.conversations import mask_name
-    assert mask_name(name) == masked
+    assert mask_name(name) == sdk
+    assert mask_label(mask_name(name)) == connector
+
+
+def test_masking_is_linear_on_long_inputs():
+    import time
+    from intelligence_cloud.conversations import mask_name
+    for s in ("1" + " -" * 200_000 + "x", "1" * 400_000, "1-" * 200_000 + "a"):
+        t = time.perf_counter()
+        mask_name(s)
+        assert time.perf_counter() - t < 2.0
+
+
+def test_connector_masks_names_in_results_with_the_stricter_rule(signed_in):
+    for row in signed_in.api._call_rows:
+        row["caller_name"] = "Room 101 Building 22"
+    data = ok(signed_in.connector().call("find_calls"))
+    assert all(c["caller_name"] == "Room *** Building ***22" for c in data["calls"])

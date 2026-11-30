@@ -79,8 +79,13 @@ def test_serve_over_stdio_in_a_child_process(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path / "xdg"), APPDATA=str(tmp_path / "ad"),
                PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring")
     env.pop("IC_CONNECTOR_HOME", None)
-    params = StdioServerParameters(command=sys.executable, args=["-m", "intelligence_cloud.connector", "serve"],
-                                   env=env)
+    launcher = ("import sys, pathlib\n"
+                "from intelligence_cloud.connector import config\n"
+                f"config.passwd_home = lambda: pathlib.Path({str(tmp_path / 'account')!r})\n"
+                f"config.windows_local_appdata = lambda: pathlib.Path({str(tmp_path / 'account')!r})\n"
+                "from intelligence_cloud.connector import main\n"
+                "raise SystemExit(main(['serve']))\n")
+    params = StdioServerParameters(command=sys.executable, args=["-c", launcher], env=env)
     names, unknown = run(_stdio, params)
     assert names == STRICT
     assert unknown.is_error and unknown.structured_content["error"]["code"] == "unknown_tool"

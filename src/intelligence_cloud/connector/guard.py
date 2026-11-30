@@ -32,7 +32,11 @@ class ReadOnlyTransport(httpx.BaseTransport):
         self._host = (base.hostname or "").lower()
         self._scheme = base.scheme
         self._allowed = {base.path.rstrip("/") + p for p in auth_posts}
+        self._own_inner = inner is None
         self._inner = inner if inner is not None else httpx.HTTPTransport()
+        self._base_url = base_url
+        self._auth_posts = tuple(auth_posts)
+        self._closable = False
 
     def allows(self, request: httpx.Request) -> bool:
         if (request.url.host or "").lower() != self._host or request.url.scheme != self._scheme:
@@ -46,8 +50,18 @@ class ReadOnlyTransport(httpx.BaseTransport):
             raise ReadOnlyViolation()
         return self._inner.handle_request(request)
 
+    def fresh(self) -> "ReadOnlyTransport":
+        """The same guard over a new connection pool (for token renewal: no reused keep-alive connection).
+        An injected inner transport (tests) is shared."""
+        t = ReadOnlyTransport(self._base_url, httpx.HTTPTransport() if self._own_inner else self._inner,
+                              self._auth_posts)
+        t._closable = self._own_inner
+        return t
+
     def close(self) -> None:
-        """Kept open: the sign-in and the session share this transport for the life of the process."""
+        """The shared transport stays open for the life of the process; a fresh one closes its pool."""
+        if self._closable:
+            self._inner.close()
 
 
 class _DropAll(logging.Filter):
