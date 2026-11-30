@@ -10,12 +10,12 @@ from intelligence_cloud.testing import FakeAPI
 # helper -> (1-team customer, 10-team customer); each measured with a fresh client, so GET /me is included
 EXPECTED = {
     "create_customer": (35, 35),
-    "add_team (2nd team)": (None, 21),
-    "add_team (10th team)": (None, 21),
+    "add_team (2nd team)": (None, 25),
+    "add_team (10th team)": (None, 25),
     "create_customer, re-run": (19, 19),
     "add_base_user": (36, 90),
-    "add_base_manager (every team)": (29, 137),
-    "activate_alerts": (14, 86),
+    "add_base_manager (every team)": (33, 168),
+    "activate_alerts": (18, 117),
     "calls (one page)": (2, 2),
     "brief": (3, 3),
 }

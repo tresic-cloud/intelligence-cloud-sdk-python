@@ -73,10 +73,23 @@ def test_the_fake_catches_refresh_token_reuse(failure):
     me = api.client(role="user")
     me.conversations.calls()
     api.expire_access_tokens()
-    api.fail_next(**failure, path="/auth/refresh")
+    api.fail_next(**failure, path="/auth/refresh", after_processing=True)
     me.conversations.calls()  # renewal fails after the platform used the token: the client signs in
     kinds = [k for k, _ in api.auth_log]
     assert "refresh_reused" not in kinds and kinds[-2:] == ["refresh", "login"]
+
+
+@pytest.mark.parametrize("failure", [{"status": 429, "retry_after": 1}, {"network": "connect"}])
+def test_a_renewal_refused_before_processing_keeps_its_token(failure):
+    api = FakeAPI()
+    api.seed_calls(1)
+    me = api.client(role="user")
+    me.conversations.calls()
+    api.reset_log()
+    api.expire_access_tokens()
+    api.fail_next(**failure, path="/auth/refresh")  # before processing (the default): the token is unused
+    assert len(me.conversations.calls()) == 1
+    assert [k for k, _ in api.auth_log] == ["refresh"]  # the same token, sent again, worked: no reuse, no sign-in
 
 
 def test_the_fake_ends_every_session_when_a_refresh_token_is_reused():

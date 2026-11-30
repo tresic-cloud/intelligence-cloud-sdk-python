@@ -1,0 +1,182 @@
+[
+ {
+  "name": "the sample event",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "ok",
+  "reason": "every required field present"
+ },
+ {
+  "name": "missing version",
+  "raw": "{\"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "version is required"
+ },
+ {
+  "name": "missing is_test",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "is_test is required"
+ },
+ {
+  "name": "missing location_id",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "location_id is required"
+ },
+ {
+  "name": "missing timestamp",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "timestamp is required"
+ },
+ {
+  "name": "missing call",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "call is required"
+ },
+ {
+  "name": "missing location",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}}",
+  "result": "refused",
+  "reason": "location is required"
+ },
+ {
+  "name": "missing call.id",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "call.id is required"
+ },
+ {
+  "name": "missing call.call_type",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "call.call_type is required"
+ },
+ {
+  "name": "missing call.duration_seconds",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "call.duration_seconds is required"
+ },
+ {
+  "name": "missing call.call_date",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "call.call_date is required"
+ },
+ {
+  "name": "version is a number",
+  "raw": "{\"version\": 1, \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "version must be a string"
+ },
+ {
+  "name": "is_test is the string \"true\"",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": \"true\", \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "is_test must be a boolean"
+ },
+ {
+  "name": "call.id is a number",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": 5, \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "call.id must be a string"
+ },
+ {
+  "name": "call.call_date is a number",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": 20261102, \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "call.call_date must be a string"
+ },
+ {
+  "name": "duration_seconds is a string",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": \"184\", \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "duration_seconds must be an integer"
+ },
+ {
+  "name": "duration_seconds is 184.5",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184.5, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "an integer is a whole number"
+ },
+ {
+  "name": "duration_seconds is true",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": true, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "refused",
+  "reason": "a boolean is not an integer"
+ },
+ {
+  "name": "duration_seconds is 184.0",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184.0, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "ok",
+  "reason": "a whole-number JSON number is an integer"
+ },
+ {
+  "name": "location is a string",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": \"loc\"}",
+  "result": "refused",
+  "reason": "location must be an object"
+ },
+ {
+  "name": "call.caller_name is a number",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": 5, \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "ok",
+  "reason": "optional field of the wrong type: accepted, read as absent"
+ },
+ {
+  "name": "summary missing",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "ok",
+  "reason": "summary is optional"
+ },
+ {
+  "name": "summary is a string",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": \"text\", \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "ok",
+  "reason": "optional field of the wrong type"
+ },
+ {
+  "name": "location without id",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "ok",
+  "reason": "location.id is optional"
+ },
+ {
+  "name": "call_date is not a date",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"yesterday\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "ok",
+  "reason": "a string; the schema gives no format: call_date reads as None"
+ },
+ {
+  "name": "an unknown field",
+  "raw": "{\"version\": \"1.0\", \"type\": \"end_of_call_summary\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}, \"extra\": 1}",
+  "result": "ok",
+  "reason": "unknown fields are dropped"
+ },
+ {
+  "name": "another event type",
+  "raw": "{\"version\": \"1.0\", \"type\": \"something_new\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "unknown",
+  "reason": "UnknownEvent: answer 2xx"
+ },
+ {
+  "name": "type missing",
+  "raw": "{\"version\": \"1.0\", \"is_test\": true, \"location_id\": \"11111111-2222-4333-8444-555555555555\", \"timestamp\": \"2026-11-02T16:46:12Z\", \"call\": {\"id\": \"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\", \"call_type\": \"inbound\", \"duration_seconds\": 184, \"call_date\": \"2026-11-02\", \"caller_name\": \"Jordan Example\", \"caller_number\": \"5555550142\", \"callee_name\": \"Riverbend Service Desk\", \"callee_number\": \"2001\", \"platform\": \"netsapiens\"}, \"summary\": {\"text\": \"The caller asked to move a service appointment to Thursday morning. The agent confirmed the new time and sent a reminder.\", \"sentiment\": \"positive\"}, \"location\": {\"id\": \"11111111-2222-4333-8444-555555555555\", \"company_id\": \"66666666-7777-4888-8999-aaaaaaaaaaaa\", \"connector_id\": \"bbbbbbbb-cccc-4ddd-8eee-ffffffffffff\"}}",
+  "result": "unknown",
+  "reason": "UnknownEvent: answer 2xx"
+ },
+ {
+  "name": "a JSON array",
+  "raw": "[1, 2]",
+  "result": "refused",
+  "reason": "not an object"
+ },
+ {
+  "name": "not JSON",
+  "raw": "{",
+  "result": "refused",
+  "reason": "not JSON"
+ }
+]

@@ -244,7 +244,10 @@ def test_connector_spec_hides_secrets():
     assert "pbx.example.com" in text and cs.config["client_secret"] == "S3CRET"
 
 
-def test_connector_of_another_type_from_type_and_config(api, caplog):
+def test_connector_of_another_type_from_type_and_config(caplog):
+    # The published spec lists only "netsapiens", so strict mode would refuse another type: this test is
+    # about the SDK's generic path (a type the API adds later), so the fake runs without strictness.
+    api = FakeAPI(strict=False)
     caplog.set_level(logging.DEBUG)
     other = ic.ConnectorSpec(type="examplepbx", config={"host": "pbx.example.com", "domain": "rb.example",
                                                         "api_token": "T0KEN-SECRET"})

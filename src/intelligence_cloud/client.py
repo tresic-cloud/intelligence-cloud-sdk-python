@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import json
 import random
+import re
 import threading
 import time
 import uuid
@@ -69,14 +70,20 @@ def attempt_timeout(seconds: float) -> httpx.Timeout:
     return httpx.Timeout(connect=seconds * 0.2, write=seconds * 0.2, read=seconds * 0.5, pool=seconds * 0.1)
 
 
-def _retry_after_seconds(value: Optional[str]) -> Optional[float]:
-    """Retry-After in seconds, or None when absent or not a number of seconds."""
-    if not value:
+_RETRY_AFTER_RE = re.compile(r"^[0-9]{1,9}(\.[0-9]+)?$")
+
+
+def parse_retry_after(value: Optional[str]) -> Optional[float]:
+    """Retry-After as seconds (a float), the same in every SDK: only non-negative decimal seconds
+    (``[0-9]+(.[0-9]+)?``, at most 9 digits before the point) count. Anything else (an HTTP date, "INF",
+    "NaN", "1e2", a negative number, an empty value) is treated as if the header were absent (None),
+    so the client's own backoff applies."""
+    if value is None or not _RETRY_AFTER_RE.match(value):
         return None
-    try:
-        return max(0.0, float(value))
-    except ValueError:
-        return None
+    return float(value)
+
+
+_retry_after_seconds = parse_retry_after
 
 
 def check_app_url(app_url: str) -> str:
@@ -429,15 +436,9 @@ class Client:
     def _backoff(attempt: int, retry_after: Optional[str]) -> Optional[float]:  # noqa: D401
         """Seconds to wait before the next try, or None when Retry-After asks for more than
         MAX_RETRY_AFTER seconds."""
-        if retry_after:
-            try:
-                wait = max(0.0, float(retry_after))
-            except ValueError:
-                wait = -1.0
-            if wait > MAX_RETRY_AFTER:
-                return None
-            if wait >= 0:
-                return wait
+        wait = parse_retry_after(retry_after)
+        if wait is not None:
+            return None if wait > MAX_RETRY_AFTER else wait
         base = min(8.0, 0.5 * (2 ** attempt))
         return base + random.uniform(0, base / 2)
 
@@ -489,7 +490,7 @@ class Client:
         if status == 429:
             ra = resp.headers.get("Retry-After")
             raise RateLimitError(status, code, message, request_id,
-                                 retry_after=float(ra) if ra and ra.replace(".", "", 1).isdigit() else None,
+                                 retry_after=parse_retry_after(ra),
                                  public_message=public)
         raise ApiError(status, code, message, request_id, public_message=public)
 
@@ -499,10 +500,7 @@ class Client:
         op = _spec.operation(op_id)
         url_path = op["path"]
         for name in op["path_params"]:
-            value = path.get(name)
-            if not value or not isinstance(value, str):
-                from .errors import InvalidRequestError
-                raise InvalidRequestError(f"{op_id}: {name} is required")
+            value = _spec.check_path_value(path.get(name), f"{op_id}: {name}")
             url_path = url_path.replace("{" + name + "}", quote(value, safe=""))
         params = _spec.encode_query(op_id, query)
         if body is not None:

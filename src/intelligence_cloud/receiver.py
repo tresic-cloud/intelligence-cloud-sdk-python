@@ -16,7 +16,7 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Mapping, Optional, Protocol, Union
+from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple, Union
 
 from . import _spec
 from .errors import InvalidRequestError, PayloadTooLargeError, WebhookPayloadError
@@ -32,7 +32,7 @@ class AfterCallCall:
     id: str
     call_type: str
     duration_seconds: int
-    call_date: date
+    call_date: Optional[date]  # None when the string is not YYYY-MM-DD (the schema gives no format)
     caller_name: Optional[str] = None
     caller_number: Optional[str] = None
     callee_name: Optional[str] = None
@@ -63,7 +63,7 @@ class AfterCallEvent:
     type: str
     is_test: bool
     location_id: str
-    timestamp: datetime
+    timestamp: Optional[datetime]  # None when the string is not an RFC 3339 date-time
     call: AfterCallCall
     location: AfterCallLocation
     summary: Optional[AfterCallSummary] = None
@@ -79,30 +79,56 @@ class UnknownEvent:
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
 
 
+def _is_type(v: Any, typ: Any) -> bool:
+    """JSON types as every SDK reads them: an integer is a whole-number JSON number (12 or 12.0, never
+    true/false); a string, boolean, object or array is exactly that."""
+    if typ is int:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and float(v).is_integer()
+    if typ is bool:
+        return isinstance(v, bool)
+    return isinstance(v, typ)
+
+
 def _req(d: Mapping[str, Any], key: str, typ: Any, where: str) -> Any:
+    """A field the published schema marks required: refused when missing or of the wrong JSON type."""
     if key not in d:
         raise WebhookPayloadError(f"{where}.{key} is missing")
     v = d[key]
-    if typ is int and isinstance(v, bool):
+    if not _is_type(v, typ):
         raise WebhookPayloadError(f"{where}.{key} has the wrong type")
-    if not isinstance(v, typ):
-        raise WebhookPayloadError(f"{where}.{key} has the wrong type")
-    return v
+    return int(v) if typ is int else v
 
 
-def _ts(value: str, where: str) -> datetime:
+def _opt(d: Mapping[str, Any], key: str, typ: Any = str) -> Any:
+    """A field the schema does not mark required: None when absent or of the wrong JSON type."""
+    v = d.get(key)
+    return v if v is not None and _is_type(v, typ) else None
+
+
+def _str_list(d: Mapping[str, Any], key: str) -> List[str]:
+    v = d.get(key)
+    return [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+
+def _ts(value: str, where: str) -> Optional[datetime]:
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00").replace("z", "+00:00")).astimezone(timezone.utc)
     except (ValueError, AttributeError):
         try:
             return datetime.fromisoformat(_spec.format_datetime(value, where).replace("Z", "+00:00"))
         except Exception:
-            raise WebhookPayloadError(f"{where} is not an RFC 3339 timestamp") from None
+            return None
 
 
 def parse_after_call_event(body: Union[bytes, str, Mapping[str, Any]],
                            max_bytes: int = MAX_EVENT_BYTES) -> Union[AfterCallEvent, UnknownEvent]:
     """Parse and check an After Call webhook body. Fields outside the published schema are dropped.
+
+    The same rule in every SDK: the event is refused exactly when a field the published schema marks
+    required (version, type, is_test, location_id, timestamp, call, location; call.id, call.call_type,
+    call.duration_seconds, call.call_date) is missing or has the wrong JSON type. Other fields may be
+    absent, and are None when they have the wrong type. A ``type`` other than "end_of_call_summary" is
+    an :class:`UnknownEvent`. ``call_date`` and ``timestamp`` are None when their text is not a date.
 
     Returns :class:`AfterCallEvent`, or :class:`UnknownEvent` for any other event type (answer 2xx and
     ignore it). Raises :class:`PayloadTooLargeError` (answer 413) for a body over ``max_bytes`` and
@@ -114,7 +140,9 @@ def parse_after_call_event(body: Union[bytes, str, Mapping[str, Any]],
         if max_bytes and len(body) > max_bytes:
             raise PayloadTooLargeError(f"body is larger than {max_bytes} bytes")
         try:
-            body = json.loads(bytes(body).decode("utf-8-sig"))
+            body = loads_ijson(bytes(body))
+        except WebhookPayloadError:
+            raise
         except (ValueError, UnicodeDecodeError):
             raise WebhookPayloadError("body is not JSON") from None
     if not isinstance(body, Mapping):
@@ -124,35 +152,38 @@ def parse_after_call_event(body: Union[bytes, str, Mapping[str, Any]],
         return UnknownEvent(type=typ if isinstance(typ, str) else None,
                             version=ver if isinstance(ver, str) else None, raw=dict(body))
     data = _spec.project(dict(body), _spec.schema_by_name("AfterCallSummaryEvent"))
+    version = _req(data, "version", str, "event")
+    is_test = _req(data, "is_test", bool, "event")
+    location_id = _req(data, "location_id", str, "event")
+    stamp = _req(data, "timestamp", str, "event")
     call = _req(data, "call", dict, "event")
     loc = _req(data, "location", dict, "event")
+    call_id = _req(call, "id", str, "call")
+    call_type = _req(call, "call_type", str, "call")
+    duration = _req(call, "duration_seconds", int, "call")
+    call_date_text = _req(call, "call_date", str, "call")
     try:
-        call_date = date.fromisoformat(_req(call, "call_date", str, "call"))
+        call_date: Optional[date] = date.fromisoformat(call_date_text) if len(call_date_text) == 10 else None
     except ValueError:
-        raise WebhookPayloadError("call.call_date is not YYYY-MM-DD") from None
+        call_date = None
     summary = data.get("summary")
     return AfterCallEvent(
-        version=_req(data, "version", str, "event"),
+        version=version,
         type=data["type"],
-        is_test=_req(data, "is_test", bool, "event"),
-        location_id=_req(data, "location_id", str, "event"),
-        timestamp=_ts(_req(data, "timestamp", str, "event"), "timestamp"),
+        is_test=is_test,
+        location_id=location_id,
+        timestamp=_ts(stamp, "timestamp"),
         call=AfterCallCall(
-            id=_req(call, "id", str, "call"),
-            call_type=_req(call, "call_type", str, "call"),
-            duration_seconds=_req(call, "duration_seconds", int, "call"),
-            call_date=call_date,
-            caller_name=call.get("caller_name"),
-            caller_number=call.get("caller_number"),
-            callee_name=call.get("callee_name"),
-            callee_number=call.get("callee_number"),
-            platform=call.get("platform"),
+            id=call_id, call_type=call_type, duration_seconds=duration, call_date=call_date,
+            caller_name=_opt(call, "caller_name"), caller_number=_opt(call, "caller_number"),
+            callee_name=_opt(call, "callee_name"), callee_number=_opt(call, "callee_number"),
+            platform=_opt(call, "platform"),
         ),
-        location=AfterCallLocation(id=loc.get("id") or data["location_id"], company_id=loc.get("company_id"),
-                                   connector_id=loc.get("connector_id")),
+        location=AfterCallLocation(id=_opt(loc, "id") or location_id, company_id=_opt(loc, "company_id"),
+                                   connector_id=_opt(loc, "connector_id")),
         summary=AfterCallSummary(
-            text=summary.get("text"), sentiment=summary.get("sentiment"),
-            key_points=list(summary.get("key_points") or []), action_items=list(summary.get("action_items") or []),
+            text=_opt(summary, "text"), sentiment=_opt(summary, "sentiment"),
+            key_points=_str_list(summary, "key_points"), action_items=_str_list(summary, "action_items"),
         ) if isinstance(summary, dict) else None,
         raw=data,
     )
@@ -194,6 +225,128 @@ def _first_str(*values: Any) -> Optional[str]:
 
 
 
+# ---------------------------------------------------------------------- RFC 8785 canonical JSON
+
+
+def _no_duplicates(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise WebhookPayloadError("body has a duplicate object key")
+        out[k] = v
+    return out
+
+
+def _no_constant(name: str) -> Any:
+    raise WebhookPayloadError(f"body has {name}, which is not JSON")
+
+
+def loads_ijson(raw: Union[bytes, str]) -> Any:
+    """Parse a delivery body as I-JSON: UTF-8 (a leading byte-order mark is ignored), no duplicate object
+    keys, no NaN or Infinity. Lone surrogates are refused when the value is canonicalised."""
+    text = raw.decode("utf-8-sig") if isinstance(raw, (bytes, bytearray)) else raw.lstrip("\ufeff")
+    return json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+
+
+def es_number(x: float) -> str:
+    """A finite double as ECMAScript's Number::toString writes it (RFC 8785 section 3.2.2.3)."""
+    if x != x or x in (float("inf"), float("-inf")):
+        raise WebhookPayloadError("NaN and Infinity are not JSON")
+    if x == 0:
+        return "0"
+    if x < 0:
+        return "-" + es_number(-x)
+    # repr() gives the shortest digits that round-trip, as ECMAScript requires.
+    mant, _, exp = repr(x).partition("e")
+    int_part, _, frac = mant.partition(".")
+    digits = (int_part + frac).lstrip("0")
+    n = len(int_part.lstrip("0")) + (int(exp) if exp else 0)  # decimal point position
+    if not int_part.lstrip("0"):  # 0.000123: leading zeros in the fraction move the point left
+        n = (int(exp) if exp else 0) - (len(frac) - len(frac.lstrip("0")))
+    digits = digits.rstrip("0") or "0"
+    k = len(digits)
+    if k <= n <= 21:
+        return digits + "0" * (n - k)
+    if 0 < n <= 21:
+        return digits[:n] + "." + digits[n:]
+    if -6 < n <= 0:
+        return "0." + "0" * (-n) + digits
+    e = n - 1
+    sign = "+" if e >= 0 else "-"
+    return (digits if k == 1 else digits[0] + "." + digits[1:]) + "e" + sign + str(abs(e))
+
+
+_ESCAPES = {'"': '\\"', "\\": "\\\\", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def _es_string(value: str) -> str:
+    out = ['"']
+    for ch in value:
+        o = ord(ch)
+        if 0xD800 <= o <= 0xDFFF:
+            raise WebhookPayloadError("body has a lone surrogate, which is not I-JSON")
+        if ch in _ESCAPES:
+            out.append(_ESCAPES[ch])
+        elif o < 0x20:
+            out.append("\\u%04x" % o)
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def _utf16_key(k: str) -> bytes:
+    return k.encode("utf-16-be", "surrogatepass")
+
+
+def _canonical(value: Any, out: List[str]) -> None:
+    if value is None:
+        out.append("null")
+    elif value is True:
+        out.append("true")
+    elif value is False:
+        out.append("false")
+    elif isinstance(value, str):
+        out.append(_es_string(value))
+    elif isinstance(value, int):
+        try:
+            out.append(es_number(float(value)))  # every number is a double: beyond 2^53 precision is lost
+        except OverflowError:
+            raise WebhookPayloadError("body has a number too large for a double") from None
+    elif isinstance(value, float):
+        out.append(es_number(value))
+    elif isinstance(value, Mapping):
+        for k in value:
+            if not isinstance(k, str):
+                raise WebhookPayloadError("object keys must be strings")
+        out.append("{")
+        for i, k in enumerate(sorted(value, key=_utf16_key)):
+            if i:
+                out.append(",")
+            out.append(_es_string(k))
+            out.append(":")
+            _canonical(value[k], out)
+        out.append("}")
+    elif isinstance(value, (list, tuple)):
+        out.append("[")
+        for i, v in enumerate(value):
+            if i:
+                out.append(",")
+            _canonical(v, out)
+        out.append("]")
+    else:
+        raise WebhookPayloadError(f"{type(value).__name__} is not a JSON value")
+
+
+def canonical_json(value: Any) -> bytes:
+    """The RFC 8785 (JSON Canonicalization Scheme) form of a parsed JSON value, UTF-8 encoded: keys sorted
+    by UTF-16 code units, numbers as ECMAScript doubles, only the mandatory string escapes, no whitespace.
+    Lone surrogates, NaN and Infinity raise WebhookPayloadError."""
+    out: List[str] = []
+    _canonical(value, out)
+    return "".join(out).encode("utf-8")
+
+
 def _plain_id(value: Optional[str]) -> Optional[str]:
     return value if value is not None and ID_RE.match(value) else None
 
@@ -205,7 +358,9 @@ def _load(body: Union[bytes, str, Mapping[str, Any]], max_bytes: int) -> Mapping
         if max_bytes and len(body) > max_bytes:
             raise PayloadTooLargeError(f"body is larger than {max_bytes} bytes")
         try:
-            body = json.loads(bytes(body).decode("utf-8-sig"))
+            body = loads_ijson(bytes(body))
+        except WebhookPayloadError:
+            raise
         except (ValueError, UnicodeDecodeError):
             raise WebhookPayloadError("body is not JSON") from None
     if not isinstance(body, Mapping):
@@ -286,9 +441,8 @@ class MemoryDedupStore:
 
 
 def _canonical_hash(body: Any) -> str:
-    """A stable hash of a JSON body: keys sorted, no whitespace."""
-    text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    """SHA-256 (hex) of the RFC 8785 canonical form of ``body``."""
+    return hashlib.sha256(canonical_json(body)).hexdigest()
 
 
 def _as_event(item: Any) -> Any:
@@ -344,8 +498,8 @@ class Deduplicator:
 
     ``seen`` only checks; it records nothing, so a delivery whose storage failed is processed again
     when the sender retries. A delivery's identity is its event type, location and call (or alert) id
-    **and** its content (a SHA-256 of the canonical JSON body: the payload carries no per-delivery
-    version). A later delivery for the same call with changed content is not seen: upsert it.
+    **and** its content: the SHA-256 of the RFC 8785 canonical JSON (:func:`canonical_json`) of the event
+    as the SDK reads it (the payload carries no per-delivery version). A later delivery for the same call with changed content is not seen: upsert it.
 
     Takes an event object, a parsed body or the raw request bytes; a string that is not JSON is
     refused (InvalidRequestError), because an id alone cannot tell newer data apart. The same names in

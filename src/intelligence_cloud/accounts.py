@@ -27,8 +27,9 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 import httpx
 
 from ._base import Namespace, unwrap
-from ._spec import is_uuid
+from ._spec import check_path_value, is_uuid
 from .errors import (
+    NotFoundError,
     AccountError,
     ApiError,
     ConflictError,
@@ -234,6 +235,11 @@ class Team:
 
 @dataclass
 class Customer:
+    """A snapshot of the customer's layout. Every helper that takes it first checks it against the live
+    location list (one request) and re-reads the layout when it differs, updating this object in place;
+    group and rule ids are always read live for the teams a helper touches. ``refreshed_at`` is when it
+    was last read or checked."""
+
     company_id: str
     management: Optional[Team] = None
     teams: List[Team] = field(default_factory=list)
@@ -244,6 +250,7 @@ class Customer:
     sso_txt_record: Optional[Dict[str, str]] = None  # {"name": ..., "value": ...} for the customer's DNS
     created: List[str] = field(default_factory=list)
     existing: List[str] = field(default_factory=list)
+    refreshed_at: Optional[datetime] = None
 
 
 @dataclass
@@ -439,10 +446,43 @@ class Accounts(Namespace):
 
     def _resolve(self, customer: CustomerRef) -> Customer:
         if isinstance(customer, Customer):
-            return customer
+            return self._sync(customer)
         if isinstance(customer, str) and customer.strip():
             return self.get_customer(customer.strip())
         raise InvalidRequestError("customer: a Customer or a company id")
+
+    def _sync(self, cust: Customer) -> Customer:
+        """One live read (the company's locations). A Customer that carries a location the company does
+        not have is refused; one whose teams, Management or their active state differ is re-read in full
+        and updated in place."""
+        try:
+            live = list(self._c.locations.iter_company_locations(cust.company_id))
+        except NotFoundError:
+            raise InvalidRequestError("This Customer's company is not visible to this login") from None
+        by_id = {x.get("id"): x for x in live}
+        carried = self._locations(cust)
+        for t in carried:
+            if t.location_id not in by_id:
+                raise InvalidRequestError(f"This Customer carries a location that company {cust.company_id} "
+                                          "does not have: read it with get_customer(company_id)")
+        active = {x["id"] for x in live if x.get("is_active", True)}
+        if active != {t.location_id for t in carried}:
+            fresh = self.get_customer(cust.company_id)
+            cust.management, cust.teams, cust.pending = fresh.management, fresh.teams, fresh.pending
+            cust.sso_domain_id, cust.sso_txt_record = fresh.sso_domain_id, fresh.sso_txt_record
+        cust.refreshed_at = datetime.now(timezone.utc)
+        return cust
+
+    def _live(self, team: Team, need: Iterable[str] = ()) -> Team:
+        """Read the team's groups and rules now and put their ids on ``team``. Raises InvalidRequestError
+        when a group in ``need`` (Team.groups field names) is missing."""
+        fresh = self._read_team(team.location_id, team.name, team.kind)
+        team.groups, team.rules = fresh.groups, fresh.rules
+        missing = [TEAM_GROUPS[f] for f in need if getattr(team.groups, f) is None]
+        if missing:
+            raise InvalidRequestError(f"{team.name}: group {', '.join(missing)} is missing; run create_customer "
+                                      "(or add_team) again to restore the layout")
+        return team
 
     @staticmethod
     def _team(cust: Customer, team: TeamRef) -> Team:
@@ -508,6 +548,7 @@ class Accounts(Namespace):
             else:
                 cust.teams.append(team)
         cust.pending = self._pending(cust)
+        cust.refreshed_at = datetime.now(timezone.utc)
         for dom in unwrap(c.sso.list_company_domains(company_id)) or []:
             cust.sso_domain_id = dom.get("id")
             ver = dom.get("verification") or {}
@@ -580,7 +621,8 @@ class Accounts(Namespace):
         alerts = _check_alerts(spec.alerts)
         _check_connector_local(spec.connector)
         for f in ("reseller_id", "company_code", "company_id", "sso_domain"):
-            _str(getattr(spec, f), f, required=False)
+            if _str(getattr(spec, f), f, required=False) and f in ("reseller_id", "company_id"):
+                check_path_value(getattr(spec, f).strip(), f)
         for f in ("mfa_off", "reactivate"):
             if not isinstance(getattr(spec, f), bool):
                 raise InvalidRequestError(f"{f}: True or False")
@@ -667,6 +709,7 @@ class Accounts(Namespace):
             self._ensure_insights_hub(team)
             self._monitor_all_off(mgmt.location_id)
             result.pending = self._pending(result)
+            result.refreshed_at = datetime.now(timezone.utc)
         except (IntelligenceCloudError, httpx.HTTPError) as exc:
             self._stop(run, exc)
         _raise_connector_failure(failures, result)
@@ -905,6 +948,7 @@ class Accounts(Namespace):
         try:
             run.step = "copy_alerts"
             if first is not None:
+                self._live(first)
                 for key, d in RULES.items():
                     rid = getattr(first.rules, key)
                     if rid is None:
@@ -951,7 +995,7 @@ class Accounts(Namespace):
             self._team(customer, team)
         self._require_admin()
         cust = self._resolve(customer)
-        teams = self._teams(cust, team)
+        teams = [self._live(t, ALERT_GROUPS) for t in self._teams(cust, team)]
         settings = self._settings_from(alerts)
         changed: List[str] = []
         run = self._run(changed)
@@ -1026,8 +1070,9 @@ class Accounts(Namespace):
         people = self._index(cust)
         managers = {p.id for p in people.values() if p.license == "base_manager"}
         run = self._run(out)
+        targets = [self._live(t) for t in self._teams(cust, team)]
         try:
-            for t in self._teams(cust, team):
+            for t in targets:
                 run.step = f"activate:{t.name}"
                 missing = []
                 for f in ALERT_GROUPS:
@@ -1290,7 +1335,10 @@ class Accounts(Namespace):
                 self._c.products.disable_user_product(location_id, uid, key)
 
     def _join_groups(self, location_id: str, uid: str, group_ids: Iterable[str]) -> None:
-        want = [g for g in group_ids if g]
+        group_ids = list(group_ids)
+        if any(not g for g in group_ids):
+            raise InvalidRequestError("A group the person should join is missing; run create_customer again")
+        want = list(group_ids)
         current = self._c.groups.user_group_ids(location_id, uid)
         if any(g not in current for g in want):
             self._c.groups.set_user_group_membership(location_id, uid, {"group_ids": _uniq(current + want)})
@@ -1477,6 +1525,10 @@ class Accounts(Namespace):
         ts = _dedupe_teams([self._team(cust, x) for x in teams])
         if cust.management is None:
             raise InvalidRequestError("This customer has no Management location: run create_customer again")
+        for t in ts:
+            self._live(t, TEAM_GROUPS)
+        if company_reports:
+            self._live(cust.management, ["weekly_reports"])
         if own:
             self._need_connector(cust.management)
         self._check_existing(cust, person.email, "base_manager")
@@ -1510,6 +1562,8 @@ class Accounts(Namespace):
         cust = self._resolve(customer)
         if not cust.teams:
             raise InvalidRequestError("This customer has no team")
+        for t in cust.teams:
+            self._live(t, ALERT_GROUPS + ("insights_hub_access",))
         self._check_existing(cust, person.email, "integration")
         result = Member(user_id="", email=person.email, license="integration",
                         teams=[t.location_id for t in cust.teams])
@@ -1585,6 +1639,9 @@ class Accounts(Namespace):
             [t for t in cust.teams if t.location_id in p.teams]
         if not ts:
             raise InvalidRequestError("teams: the person is on no team; pass teams")
+        if to == "base_manager":
+            for t in ts:
+                self._live(t, TEAM_GROUPS)
         result = self._member(p)
         run = self._run(result)
         try:
@@ -1709,6 +1766,8 @@ class Accounts(Namespace):
             raise InvalidRequestError(f"User {user_id} is not on {src.name}")
         if p.license == "integration":
             raise InvalidRequestError(f"User {user_id} is an integration user; it is on every team already")
+        if p.license == "base_manager":
+            self._live(dst, TEAM_GROUPS)
         run = self._run(result)
         try:
             if p.license == "base_manager":
@@ -2071,11 +2130,11 @@ def _check_connector_local(cs: Optional[ConnectorSpec], required: bool = False) 
 
 def _check_customer_ref(customer: Any) -> None:
     if isinstance(customer, Customer):
-        if not isinstance(customer.company_id, str) or not customer.company_id:
-            raise InvalidRequestError("customer.company_id is required")
+        check_path_value(customer.company_id, "customer.company_id")
         return
     if not isinstance(customer, str) or not customer.strip():
         raise InvalidRequestError("customer: a Customer or a company id")
+    check_path_value(customer.strip(), "customer")
 
 
 def _check_team_ref(team: Any, required: bool = True) -> None:
@@ -2116,7 +2175,7 @@ def _check_invite(invite: Any) -> None:
 
 
 def _check_user_id(user_id: Any) -> None:
-    _str(user_id, "user_id")
+    check_path_value(_str(user_id, "user_id"), "user_id")
 
 
 def _dedupe_teams(teams: List[Team]) -> List[Team]:

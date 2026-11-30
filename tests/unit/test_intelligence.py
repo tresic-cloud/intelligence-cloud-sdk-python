@@ -152,13 +152,19 @@ def test_parse_after_call_event():
 @pytest.mark.parametrize("mutate", [
     lambda e: e.pop("call"),
     lambda e: e["call"].update(duration_seconds="284"),
-    lambda e: e["call"].update(call_date="yesterday"),
+    lambda e: e["call"].update(call_date=20261102),
 ])
 def test_parse_rejects_bad_events(mutate):
     bad = json.loads(json.dumps(EVENT))
     mutate(bad)
     with pytest.raises(ic.WebhookPayloadError):
         ic.parse_after_call_event(bad)
+
+
+def test_a_required_string_that_is_not_a_date_is_kept_as_none():
+    odd = json.loads(json.dumps(EVENT))
+    odd["call"]["call_date"] = "yesterday"
+    assert ic.parse_after_call_event(odd).call.call_date is None
 
 
 def test_parse_rejects_non_json():

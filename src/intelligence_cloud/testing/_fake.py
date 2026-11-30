@@ -6,7 +6,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, time as dtime, timedelta, timezone
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import httpx
@@ -88,10 +88,15 @@ class FakeAPI:
 
     - a path or method the published spec does not define (404);
     - a query parameter it does not define (400), or a query value of the wrong type (integer, boolean),
-      outside its enum, or not in its format (uuid, date-time) (400);
+      outside its enum or range, or not in its format (400);
     - a body missing a required top-level field, with a top-level field the spec does not define, or
       with a top-level field of the wrong JSON type, outside its enum or not in its format; for a list,
       each item's type, enum and format (422).
+
+    Formats use explicit patterns, the same in every SDK: whole number ``-?(0|[1-9][0-9]*)``; date
+    ``YYYY-MM-DD`` on a real calendar day; date-time RFC 3339 with seconds, "T" and "Z" or "+HH:MM"; uuid
+    hyphenated, all lower or all upper case. Body enums and formats come from the bundled spec.
+    Secret-named values (key, secret, token, password, pwd, credential, auth) are masked in the log.
 
     It does **not** check nested objects, rules that join several fields, or how the platform searches
     and sorts; its data is simpler than the platform's. Run once against a test company before release.
@@ -202,19 +207,24 @@ class FakeAPI:
         self._fail = (nth - 1, status)
 
     def fail_next(self, status: Optional[int] = None, *, network: Optional[str] = None,
-                  method: Optional[str] = None, path: Optional[str] = None, retry_after: Optional[float] = None) -> None:
+                  method: Optional[str] = None, path: Optional[str] = None, retry_after: Optional[float] = None,
+                  after_processing: bool = False) -> None:
         """Make the next request that matches ``method`` and the path regex ``path`` (without /api/v1;
         sign-in is "/auth/login", renewal "/auth/refresh") fail once: with HTTP ``status``, or with a
         ``network`` failure: "connect" (never left), "read_timeout" or "write_timeout" (left, no answer),
-        or "undecodable" (an answer that cannot be read). A renewal that fails in any way except
-        "connect" has already used its refresh token, as a gateway error after the platform would."""
+        or "undecodable" (an answer that cannot be read).
+
+        By default the failure comes **before** the platform acts on the request: nothing changes and a
+        renewal's refresh token is still unused. With ``after_processing=True`` the platform has acted
+        first (a write is applied, a refresh token is rotated) and the answer is lost, as with a gateway
+        error after the server. "connect" is always before."""
         if (status is None) == (network is None):
             raise ValueError("fail_next: give status or network")
         if network is not None and network not in NETWORK_FAILURES:
             raise ValueError(f"network: one of {NETWORK_FAILURES}")
         self._next_failures.append({"status": status, "network": network, "method": method,
                                     "path": re.compile("^" + path + "$") if path else None,
-                                    "retry_after": retry_after})
+                                    "retry_after": retry_after, "after": bool(after_processing)})
 
     def network_down(self, down: bool = True) -> None:
         """Every request fails as if there were no network (the client raises NetworkError)."""
@@ -346,9 +356,10 @@ class FakeAPI:
                 return refused
         elif op_id is None:
             return _error(501, "NOT_IMPLEMENTED", f"{request.method} {path} is not served by this fake")
+        before = failure is not None and not failure["after"]
+        if before:
+            return self._failure_response(failure, request)  # nothing happens on the server
         if path == "/auth/login":
-            if failure is not None:
-                return self._failure_response(failure, request)
             email = (body or {}).get("email")
             role = self._logins.get(email, self._role)
             self._auth_log.append(("login", str(email)))
@@ -359,7 +370,7 @@ class FakeAPI:
                 self._auth_log.append(("refresh", owner[1]))
                 issued = self._issue(*owner)
             if failure is not None:
-                return self._failure_response(failure, request)  # the token is used already
+                return self._failure_response(failure, request)  # after processing: the token is used already
             if owner is None:
                 return _error(401, "UNAUTHORIZED", "Invalid refresh token")
             return httpx.Response(200, json=issued)
@@ -369,11 +380,10 @@ class FakeAPI:
         if token not in self._access:
             return _error(401, "UNAUTHORIZED", "The access token is not valid")
         self._request_role = self._access[token][0]
-        self.requests.append(FakeRequest(request.method, path, dict(request.url.params), body, op_id))
+        logged = _masked(body)
+        self.requests.append(FakeRequest(request.method, path, dict(request.url.params), logged, op_id))
         self._calls.append((request.method, full))
-        self._bodies.append((request.method, full, body))
-        if failure is not None:
-            return self._failure_response(failure, request)
+        self._bodies.append((request.method, full, logged))
         if request.method != "GET" and self._fail is not None:
             left, status = self._fail
             if left == 0:
@@ -387,6 +397,8 @@ class FakeAPI:
                     out = fn(request, body, *m.groups())
                 except KeyError:
                     return _error(404, "NOT_FOUND", "Not found")
+                if failure is not None:  # after processing: applied, but the answer is lost
+                    return self._failure_response(failure, request)
                 if isinstance(out, httpx.Response):
                     return out
                 status, payload = out
@@ -946,24 +958,50 @@ class FakeAPI:
                            if g["location_id"] == lid and u["id"] in g["members"]]}
 
 
+_MASK_WORDS = ("key", "secret", "token", "password", "passwd", "pwd", "credential", "auth")
+
+
+def _masked(value: Any) -> Any:
+    """A copy with the values of secret-named fields replaced by "***", at any depth."""
+    if isinstance(value, dict):
+        return {k: ("***" if any(w in str(k).lower() for w in _MASK_WORDS) else _masked(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_masked(v) for v in value]
+    return value
+
+
 NETWORK_FAILURES = ("connect", "read_timeout", "write_timeout", "undecodable")
 _JSON_TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list, "object": dict}
 
 
+# Explicit patterns, the same in every SDK's testing module (no lenient library parsing).
+INTEGER_RE = re.compile(r"^-?(0|[1-9][0-9]*)$")
+DATE_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})$")
+DATE_TIME_RE = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?"
+                          r"(Z|[+-]([0-9]{2}):([0-9]{2}))$")
+UUID_RE = re.compile(r"^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+                     r"|[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})$")
+
+
+def _real_date(y: str, m: str, d: str) -> bool:
+    try:
+        date(int(y), int(m), int(d))
+        return True
+    except ValueError:
+        return False
+
+
 def _format_problem(fmt: Optional[str], value: str) -> Optional[str]:
-    if fmt == "uuid" and not _spec.is_uuid(value):
-        return "not a UUID"
+    if fmt == "uuid" and not UUID_RE.match(value):
+        return "not a UUID (hyphenated, all lower or all upper case)"
     if fmt == "date-time":
-        try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return "not an RFC 3339 date-time"
-        if parsed.tzinfo is None:
-            return "a date-time needs a time zone"
+        m = DATE_TIME_RE.match(value)
+        if (not m or not _real_date(*m.group(1, 2, 3)) or int(m.group(4)) > 23 or int(m.group(5)) > 59
+                or int(m.group(6)) > 59 or (m.group(9) and (int(m.group(9)) > 23 or int(m.group(10)) > 59))):
+            return "not an RFC 3339 date-time (YYYY-MM-DDTHH:MM:SS, then Z or +HH:MM)"
     if fmt == "date":
-        try:
-            datetime.strptime(value, "%Y-%m-%d")
-        except ValueError:
+        m = DATE_RE.match(value)
+        if not m or not _real_date(*m.groups()):
             return "not a date (YYYY-MM-DD)"
     return None
 
@@ -1011,10 +1049,9 @@ def _query_problem(q: Mapping[str, Any], raw: str) -> Optional[str]:
     for v in values:
         it = item.get("type")
         if it == "integer":
-            try:
-                n = int(v)
-            except ValueError:
+            if not INTEGER_RE.match(v):
                 return "must be a whole number"
+            n = int(v)
             if "minimum" in item and n < item["minimum"] or "maximum" in item and n > item["maximum"]:
                 return f"must be from {item.get('minimum')} to {item.get('maximum')}"
             continue

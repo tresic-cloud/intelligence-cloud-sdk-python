@@ -1,0 +1,94 @@
+[
+ {
+  "header": "0",
+  "seconds": 0.0
+ },
+ {
+  "header": "5",
+  "seconds": 5.0
+ },
+ {
+  "header": "1.5",
+  "seconds": 1.5
+ },
+ {
+  "header": "120",
+  "seconds": 120.0
+ },
+ {
+  "header": "007",
+  "seconds": 7.0
+ },
+ {
+  "header": "999999999",
+  "seconds": 999999999.0
+ },
+ {
+  "header": "999999999.25",
+  "seconds": 999999999.25
+ },
+ {
+  "header": "1234567890",
+  "seconds": null
+ },
+ {
+  "header": "-1",
+  "seconds": null
+ },
+ {
+  "header": "",
+  "seconds": null
+ },
+ {
+  "header": " 5",
+  "seconds": null
+ },
+ {
+  "header": "5 ",
+  "seconds": null
+ },
+ {
+  "header": "1e2",
+  "seconds": null
+ },
+ {
+  "header": "INF",
+  "seconds": null
+ },
+ {
+  "header": "NaN",
+  "seconds": null
+ },
+ {
+  "header": "Infinity",
+  "seconds": null
+ },
+ {
+  "header": "Wed, 21 Oct 2015 07:28:00 GMT",
+  "seconds": null
+ },
+ {
+  "header": "1.",
+  "seconds": null
+ },
+ {
+  "header": ".5",
+  "seconds": null
+ },
+ {
+  "header": "+5",
+  "seconds": null
+ },
+ {
+  "header": "0x10",
+  "seconds": null
+ },
+ {
+  "header": "1,5",
+  "seconds": null
+ },
+ {
+  "header": "5s",
+  "seconds": null
+ }
+]

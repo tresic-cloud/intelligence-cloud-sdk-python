@@ -183,6 +183,34 @@ def check_body(op_id: str, body: Mapping[str, Any]) -> None:
         raise InvalidRequestError(f"{op_id}: missing required field(s) {missing}")
 
 
+# A value placed in a URL path: 1-128 characters, not "." or "..", and none of / \ ? # %, whitespace or
+# control characters (a dot segment or a slash would change which resource the request reaches).
+_PATH_VALUE = re.compile(r"^[^/\\?#%\s\x00-\x1f\x7f-\x9f]{1,128}$")
+
+
+def check_path_value(value: Any, name: str) -> str:
+    """Refuse (InvalidRequestError, before any request) a path argument that could change the URL."""
+    if not isinstance(value, str) or value in (".", "..") or not _PATH_VALUE.match(value):
+        raise InvalidRequestError(f"{name}: an id of 1 to 128 characters without / \\ ? # %, spaces or "
+                                  "control characters, and not '.' or '..'")
+    return value
+
+
+MAX_TEXT = 200
+
+
+def check_text(value: Any, name: str, min_len: int = 1, max_len: int = MAX_TEXT) -> str:
+    """A free-text or number argument: a real string, trimmed, ``min_len`` to ``max_len`` characters."""
+    if not isinstance(value, str):
+        raise InvalidRequestError(f"{name}: a string")
+    v = value.strip()
+    if len(v) < min_len:
+        raise InvalidRequestError(f"{name}: at least {min_len} character{'s' if min_len > 1 else ''}")
+    if len(v) > max_len:
+        raise InvalidRequestError(f"{name}: at most {max_len} characters")
+    return v
+
+
 def is_uuid(value: Any) -> bool:
     if not isinstance(value, str):
         return False

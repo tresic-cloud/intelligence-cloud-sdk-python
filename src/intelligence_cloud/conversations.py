@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 from urllib.parse import quote
 
 from ._base import Namespace, Page, unwrap
-from ._spec import is_uuid
+from ._spec import check_path_value, check_text, is_uuid
 from .errors import InvalidRequestError, WrongLoginError
 from .intelligence import RecordingLink, _search_term
 from .receiver import ID_RE, FirstAlertEvent, parse_first_alert_event
@@ -195,7 +195,7 @@ class Reference:
 def _id(value: Any, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise InvalidRequestError(f"{name}: a non-empty id")
-    return value.strip()
+    return check_path_value(value.strip(), name)
 
 
 def _check_team(team: Any) -> None:
@@ -446,9 +446,7 @@ class Conversations(Namespace):
     def caller_history(self, number: str, *, limit: int = 10) -> List[CallBrief]:
         """Recent briefs for one caller (the last 31 days), for use before a callback. ``limit`` at most 50."""
         limit = self._limit(limit, MAX_HISTORY)
-        if number is None or not str(number).strip():
-            raise InvalidRequestError("number is required")
-        term = _search_term(number, None)
+        term = _search_term(check_text(number, "number", min_len=2), None)
         start, end = self._window(None, None, None, default_days=MAX_WINDOW_DAYS)
         self._require_user()
         rows = self._pages(lambda n, cur: self._c.calls.list_calls(
