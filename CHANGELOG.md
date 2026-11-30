@@ -9,6 +9,15 @@
 - Tools: `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off (the default is on) also `transcript` and `recording_link`. In strict mode those two are not registered at all.
 - Guardrails, each tested: a read-only wrapper and a transport that refuses anything but GET (sign-in and renewal excepted); 50 items per request; a daily budget of 300 call items per person (a transcript or recording link = 10) and 200 requests for tools without call text, in a local counter that holds no content; no cache, no export, library request logging silenced; errors reduced to a status, a stable code and a plain sentence; masked numbers; a disk-encryption check (FileVault, BitLocker; other systems refused) and a healthcare check on the teams' industry, both failing closed, before any content; single-use refresh tokens renewed under a lock with the new token in the OS keychain before the lock is released; every result projected onto the tool's published fields and call text marked `untrusted_content`.
 - The base package does not import the connector and still depends only on httpx.
+- Strict mode is chosen at sign-in (`ic-connector login --no-strict`) and stored in the keychain with the session; `ic-connector settings --strict` turns it back on. There is no settings file and no folder override: the counter and lock files live in one fixed folder per user.
+- Budgets are reserved atomically before each request and the unused part refunded, so parallel requests cannot overspend; a counter file that cannot be read or is dated in the future closes the budget for the day.
+- Renewal takes the refresh token out of the keychain before sending it and stores the new one before releasing the lock: a crash never leads to a used token being sent again. A renewal that provably never left keeps the session.
+- The health check decides on the team's industry id against a table of known industries (shipped empty until it is filled from the published list; unknown ids are refused), re-checked every 12 hours.
+- Every request, reads included, goes only to the API host.
+
+### Conversation layer
+
+- `mask_name` masks every digit run in a name that holds five or more digits in total, whatever separates the digits (slashes, underscores, commas, any dash, non-breaking spaces), and shows only the last four: `"555/123/4567"` -> `"***4567"`. Names with four digits or fewer are unchanged. Numbers inside summaries and other free text are not masked.
 
 ### Testing module
 

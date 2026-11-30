@@ -1,8 +1,8 @@
 """Read-only by construction, at the transport, and quiet logs.
 
 :class:`ReadOnlyTransport` wraps the HTTP transport every request of the connector goes through. It refuses
-any method but GET, except a POST to the sign-in, renewal and emailed-code endpoints. The refusal is raised
-before the request leaves this machine.
+any request to another host, and any method but GET except a POST to the sign-in, renewal and emailed-code
+endpoints. The refusal is raised before the request leaves this machine.
 
 :func:`quiet_logging` stops the HTTP and protocol libraries from logging request lines: a query string can hold
 a search term or a number the person typed, which is call content.
@@ -23,20 +23,23 @@ QUIET_LOGGERS = ("httpx", "httpcore", "hpack", "mcp", "mcp_types", "anyio", "key
 
 
 class ReadOnlyTransport(httpx.BaseTransport):
-    """An httpx transport that sends GET requests, and POST only to the sign-in endpoints under ``base_url``."""
+    """An httpx transport that sends GET requests, and POST only to the sign-in endpoints, to the host of
+    ``base_url`` only. Redirects are not followed by the clients that use it."""
 
     def __init__(self, base_url: str, inner: Optional[httpx.BaseTransport] = None,
                  auth_posts: Iterable[str] = policy.AUTH_POSTS):
         base = urlsplit(base_url)
         self._host = (base.hostname or "").lower()
+        self._scheme = base.scheme
         self._allowed = {base.path.rstrip("/") + p for p in auth_posts}
         self._inner = inner if inner is not None else httpx.HTTPTransport()
 
     def allows(self, request: httpx.Request) -> bool:
+        if (request.url.host or "").lower() != self._host or request.url.scheme != self._scheme:
+            return False  # every request, reads included, goes to the API's own host only
         if request.method == "GET":
             return True
-        return (request.method == "POST" and (request.url.host or "").lower() == self._host
-                and request.url.path in self._allowed)
+        return request.method == "POST" and request.url.path in self._allowed
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if not self.allows(request):
@@ -44,7 +47,7 @@ class ReadOnlyTransport(httpx.BaseTransport):
         return self._inner.handle_request(request)
 
     def close(self) -> None:
-        self._inner.close()
+        """Kept open: the sign-in and the session share this transport for the life of the process."""
 
 
 class _DropAll(logging.Filter):

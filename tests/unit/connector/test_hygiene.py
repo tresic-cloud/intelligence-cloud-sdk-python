@@ -122,7 +122,7 @@ def test_an_unexpected_exception_in_a_tool_is_reduced(signed_in, logs):
     def boom(reads, args, allowance):
         raise RuntimeError(f"{SENTINEL} fake-refresh-1 {RECORDING}y.wav")
     c = signed_in.connector()
-    c._by_name["find_calls"] = dataclasses.replace(c._by_name["find_calls"], run=boom)
+    c.tools = [dataclasses.replace(t, run=boom) if t.name == "find_calls" else t for t in c.tools]
     data, is_error = c.call("find_calls")
     assert is_error and data["error"] == {"status": 500, "code": "internal",
                                           "message": "The connector could not complete that request."}

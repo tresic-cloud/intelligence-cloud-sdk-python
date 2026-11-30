@@ -10,17 +10,31 @@ until a command runs, so the base install works without the extra. See ``docs/co
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import sys
 from typing import List, Optional
 
 EXTRA_MISSING = ("The connector needs the optional extra. Install it with:\n"
                  "    pip install \"intelligence-cloud[connector]\"")
-REQUIRED = ("mcp", "keyring")
+
+
+REQUIRED_MODULES = ("mcp", "mcp_types", "mcp.server.lowlevel", "mcp.server.stdio", "keyring")
 
 
 def missing_extra() -> List[str]:
-    return [name for name in REQUIRED if importlib.util.find_spec(name) is None]
+    """The extra's modules that cannot be imported. A missing package and a broken or partial install count
+    the same: both give the plain "install the extra" message, never a traceback."""
+    missing = []
+    for name in REQUIRED_MODULES:
+        try:
+            if importlib.util.find_spec(name.split(".")[0]) is None:
+                missing.append(name)
+                continue
+            importlib.import_module(name)
+        except Exception:  # noqa: BLE001 - ImportError, a broken dependency, a syntax error in a partial install
+            missing.append(name)
+    return missing
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -32,4 +46,4 @@ def main(argv: Optional[List[str]] = None) -> int:
     return run(argv)
 
 
-__all__ = ["main", "missing_extra", "EXTRA_MISSING"]
+__all__ = ["main", "missing_extra", "EXTRA_MISSING", "REQUIRED_MODULES"]

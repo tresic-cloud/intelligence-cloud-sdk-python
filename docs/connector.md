@@ -23,7 +23,8 @@ ic-connector login
 - Type your email; the password prompt does not show what you type. Use **your own user login**, the one you see your calls with in the app. An administrator login is refused.
 - If your company uses emailed sign-in codes, a code is sent to you; type it at the hidden prompt (`r` sends a new one). A session started with a code cannot be renewed: when it ends, run `ic-connector login` again.
 - The connector never takes a password from an argument, an environment variable or a pipe, and refuses to sign in without a real terminal.
-- Only the session's refresh token is kept, in your OS keychain (Keychain on a Mac, Credential Manager on Windows). The short-lived access token stays in memory.
+- Only the session's refresh token and your strict-mode choice are kept, in your OS keychain (Keychain on a Mac, Credential Manager on Windows). The short-lived access token stays in memory.
+- `ic-connector login --no-strict` signs in with strict mode off (see [Strict mode](#strict-mode)).
 - Sign-in runs the device check and the health check (below) and tells you the result.
 
 Other commands:
@@ -32,7 +33,7 @@ Other commands:
 |---|---|
 | `ic-connector status` | Who is signed in, strict mode, today's budget used and left, the device check and the health check. Never shows a token |
 | `ic-connector logout` | Forgets the session on this computer. Your other sessions (the web app) carry on |
-| `ic-connector settings [--strict \| --no-strict]` | Shows or changes strict mode. `--no-strict` works only in a terminal window |
+| `ic-connector settings [--strict]` | Shows strict mode, or turns it back on. Turning it off needs a new sign-in: `ic-connector login --no-strict` |
 | `ic-connector serve` | The MCP server over stdio. This is what the assistant starts; it never prompts |
 
 ## Register it with an assistant
@@ -43,7 +44,7 @@ The connector is a standard stdio MCP server. In your assistant's MCP settings, 
 ic-connector serve
 ```
 
-with no arguments and no environment variables (it needs none: the session is in the keychain). If the assistant cannot find the command, give the full path that `which ic-connector` (macOS) or `where ic-connector` (Windows) prints. Restart the assistant after changing strict mode.
+with no arguments and no environment variables (it needs none: the session is in the keychain). If the assistant cannot find the command, give the full path that `which ic-connector` (macOS) or `where ic-connector` (Windows) prints. Restart the assistant after signing in with `--no-strict`; turning strict mode back on applies from the next request.
 
 ## The tools
 
@@ -65,23 +66,29 @@ All tools are read-only. Results that carry text from calls include `"untrusted_
 
 ## Strict mode
 
-Strict mode is on by default. In strict mode `transcript` and `recording_link` are not registered at all: the assistant cannot see or call them. `ic-connector settings --no-strict` (in a terminal window) turns them on; each transcript or recording link costs 10 items of the daily budget. The setting is stored in a small file in the connector's folder that holds only `{"strict": true}` or `{"strict": false}`.
+Strict mode is on by default. In strict mode `transcript` and `recording_link` are not registered at all: the assistant cannot see or call them. Strict mode is chosen at sign-in and stored in the keychain with the session: `ic-connector login --no-strict` turns it off for that sign-in, so relaxing it always needs your password. `ic-connector settings --strict` turns it back on at any time without a password; a running connector follows from the next request. Each transcript or recording link costs 10 items of the daily budget.
 
 ## Guardrails
 
 | Guardrail | What it does |
 |---|---|
-| Read-only | Tools get a wrapper with the conversation reads only. Underneath, the HTTP transport refuses any method but GET, except the sign-in, renewal and sign-in-code requests, before anything leaves the computer |
+| Read-only | Tools get a wrapper with the conversation reads only. Underneath, the HTTP transport refuses any request to another host, and any method but GET except the sign-in, renewal and sign-in-code requests, before anything leaves the computer. Redirects are not followed |
 | Caps | At most 50 calls, alerts or tasks per request; windows of at most 31 days |
-| Daily budget | 300 call items a day per signed-in person (a call, alert or task = 1; an alert with its call = 2; a transcript or recording link = 10), and 200 requests a day for tools without call text (`whoami`, `topics`, `open_in_app`). It resets at local midnight and survives restarts. The counter file holds only the date, a hash of the user id and two counts |
-| Nothing on disk | No cache and no export tool. The connector writes only its setting, the counter and a random sign-in marker. Libraries that could log a request line are silenced (a search term is content) |
+| Daily budget | 300 call items a day per signed-in person (a call, alert or task = 1; an alert with its call = 2; a transcript or recording link = 10), and 200 requests a day for tools without call text (`whoami`, `topics`, `open_in_app`). Each request reserves the most it could cost before it runs, under a lock, and gives back what it did not use, so parallel requests cannot overspend. The day follows the computer's local date and resets at local midnight; the count survives restarts. The counter file holds only the date, a hash of the user id and two counts. If the file cannot be read or is dated in the future, the connector returns no call data for the rest of the day. A missing file counts as a new day: it cannot be told apart from first use |
+| Nothing on disk | No cache and no export tool. The connector writes only the counter, a random sign-in marker and lock files, in one fixed folder per user. Libraries that could log a request line are silenced (a search term is content) |
 | Plain errors | A failure reaches the assistant as a status, a stable code and one sentence the connector wrote: never the server's text, a URL, a token or a traceback |
-| Masked numbers | Caller numbers show as `***` and the last four digits; extensions stay as they are. A number you give `caller_history` is echoed back masked |
+| Masked numbers | Caller numbers show as `***` and the last four digits; extensions stay as they are. A name with five or more digits in it has every digit run masked, whatever separates the digits, and only its last four digits shown; transcript speaker names are masked the same way. A number you give `caller_history` is echoed back masked, or not at all when it is too short to mask. **Numbers spoken inside summaries, key points, task text and transcripts are not masked** |
 | Device check | Call data is returned only on a computer whose disk is encrypted: FileVault on macOS, BitLocker on the Windows system drive (read without administrator rights). Off, still encrypting, unreadable, or another system (such as Linux) is a refusal that says what to switch on |
-| Health check | The connector does not serve healthcare organisations. It reads the industry of each of your teams; if any is a healthcare industry, or an industry cannot be read, it refuses and tells you to ask your provider |
-| Session | Refresh tokens are single use. Each renewal runs under a lock, and the new token is saved to the keychain before the lock is released, so two assistants on one computer share one session safely. A failed renewal deletes the stored token and the tools answer "Signed out: run `ic-connector login` in a terminal window." |
+| Health check | The connector does not serve healthcare organisations. It reads the industry id of each of your teams and looks it up in a table of known industries shipped with the connector: a healthcare industry is refused, and so is an industry the table does not know or a team without one. A name that reads as healthcare is refused too. It is checked at every start and again every 12 hours. It sees the industries of your own teams only, not your whole company |
+| Session | Refresh tokens are single use, and sending a used one ends all your sessions, the web app included. Each renewal runs under a lock; the token is taken out of the keychain before the renewal is sent and the new one is saved before the lock is released. If the connector stops in between, no used token is left to send again: the next start says you are signed out. When the renewal provably never left the computer (no network), the token is put back and the tool says the service could not be reached. Any other failed renewal deletes the token and the tools answer "Signed out: run `ic-connector login` in a terminal window." |
 | Published fields only | Each tool's result is reduced to the fields listed above; anything the API adds later is dropped |
 
 ### Limits of these guardrails
 
-They prevent accidental and casual exposure: an assistant that over-reaches, a prompt hidden in a call, a laptop without disk encryption. They cannot stop a determined person who has the login, because that person could call the API directly. They do not control what your assistant does with the results it receives; choose an assistant whose data handling your organisation accepts.
+- They hold against an assistant whose only access to your computer is this connector. They prevent accidental and casual exposure: an assistant that over-reaches, a prompt hidden in a call, a laptop without disk encryption.
+- An assistant that can also run commands or read files as you on the same computer (coding assistants, for example) could read the keychain entry or the connector's files and call the service directly, or reset the daily counter. You approve such commands in those tools; the connector cannot prevent them.
+- They cannot stop a determined person who has the login, because that person could call the API directly. Controls that cannot be bypassed must sit on the service side.
+- The industry check sees the industries of your own teams only.
+- They do not control what your assistant does with the results it receives; choose an assistant whose data handling your organisation accepts.
+
+The table of known industries ships empty until it is filled from the service's published industry list; with an empty table the connector refuses everyone with the "could not confirm your teams' industry" message.

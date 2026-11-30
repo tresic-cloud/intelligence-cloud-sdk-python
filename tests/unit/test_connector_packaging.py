@@ -39,3 +39,15 @@ def test_version_matches_pyproject():
     assert re.search(r'^version = "(.+)"', text, re.M).group(1) == intelligence_cloud.__version__ == "0.4.0"
     assert 'ic-connector = "intelligence_cloud.connector:main"' in text
     assert re.search(r'^connector = \["mcp>=2\.3,<3", "keyring>=24,<26"\]', text, re.M)
+
+
+def test_a_broken_mcp_install_gives_the_plain_message(tmp_path):
+    """A partial install: the package is found but importing it fails. No traceback, the same message."""
+    pkg = tmp_path / "mcp"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("raise ImportError('half installed')\n")
+    done = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, %r)\n"
+                           "from intelligence_cloud.connector import main\nraise SystemExit(main(['status']))"
+                           % str(tmp_path)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 2
+    assert done.stderr.strip() == EXTRA_MISSING and "Traceback" not in done.stderr

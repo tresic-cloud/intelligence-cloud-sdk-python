@@ -25,11 +25,12 @@ READ_ONLY = types.ToolAnnotations(read_only_hint=True, destructive_hint=False, i
 
 
 def build_server(connector: Connector) -> Server:
-    tools = [types.Tool(name=t.name, description=t.description, input_schema=t.input_schema(),
-                        annotations=READ_ONLY) for t in connector.tools]
+    def listing() -> list:
+        return [types.Tool(name=t.name, description=t.description, input_schema=t.input_schema(),
+                           annotations=READ_ONLY) for t in connector.current_tools()]
 
     async def list_tools(ctx: Any, params: Any) -> types.ListToolsResult:
-        return types.ListToolsResult(tools=list(tools))
+        return types.ListToolsResult(tools=await anyio.to_thread.run_sync(listing))
 
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
         data, is_error = await anyio.to_thread.run_sync(connector.call, params.name, params.arguments)

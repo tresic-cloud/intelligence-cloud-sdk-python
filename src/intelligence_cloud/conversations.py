@@ -46,18 +46,30 @@ def _local_midnight(day: date) -> datetime:
     return datetime.combine(day, time()).astimezone()
 
 
-_NUMBER_RUN = re.compile(r"\+?\d[\d\s().-]*\d")
+# A run of digits and the non-letter characters between them (spaces, dots, dashes of any kind, slashes,
+# underscores, commas, brackets): "555/123/4567", "555_123_4567", "555\u2013123\u20134567" are one run.
+_NUMBER_RUN = re.compile(r"\+?\d(?:[\d_\W]*\d)?")
+_DIGIT = re.compile(r"\d")
 
 
 def mask_name(name: Optional[str]) -> Optional[str]:
-    """A name with any phone number in it (five or more digits) shown as ``***`` and its last four."""
+    """A name with any phone number in it shown masked. When the name holds five or more digits in total,
+    every run of digits (with the separators inside it) becomes ``***``, and the last run keeps its last four
+    digits: "Cell 555-123-4567" -> "Cell ***4567", "five5five 1234567" -> "five***five ***4567". A name with
+    four digits or fewer is shown as it is (an extension, a suite number)."""
     if not name:
         return name
-
-    def sub(m: "re.Match[str]") -> str:
-        digits = "".join(ch for ch in m.group(0) if ch.isdigit())
-        return "***" + digits[-4:] if len(digits) >= 5 else m.group(0)
-    return _NUMBER_RUN.sub(sub, name)
+    if len(_DIGIT.findall(name)) < 5:
+        return name
+    runs = list(_NUMBER_RUN.finditer(name))
+    out, pos = [], 0
+    for i, m in enumerate(runs):
+        out.append(name[pos:m.start()])
+        digits = _DIGIT.findall(m.group(0))
+        out.append("***" + ("".join(digits[-4:]) if i == len(runs) - 1 else ""))
+        pos = m.end()
+    out.append(name[pos:])
+    return "".join(out)
 
 
 def _parse_time(value: Any) -> Optional[datetime]:

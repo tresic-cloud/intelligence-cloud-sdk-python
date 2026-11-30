@@ -74,12 +74,51 @@ async def _stdio(params):
 
 
 def test_serve_over_stdio_in_a_child_process(tmp_path):
-    """The real command: no session, an empty keyring backend (never the OS keychain), its own folder. Only the
-    listing and a refused tool are used, so the device check (a real system command) never runs."""
-    env = dict(os.environ, IC_CONNECTOR_HOME=str(tmp_path), PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring")
+    """The real command: no session, an empty keyring backend (never the OS keychain), a home folder of its
+    own. Only the listing and a refused tool are used, so the device check (a real system command) never runs."""
+    env = dict(os.environ, HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path / "xdg"), APPDATA=str(tmp_path / "ad"),
+               PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring")
+    env.pop("IC_CONNECTOR_HOME", None)
     params = StdioServerParameters(command=sys.executable, args=["-m", "intelligence_cloud.connector", "serve"],
                                    env=env)
     names, unknown = run(_stdio, params)
     assert names == STRICT
     assert unknown.is_error and unknown.structured_content["error"]["code"] == "unknown_tool"
-    assert sorted(p.name for p in tmp_path.iterdir()) == []
+    made = sorted(p.name for p in tmp_path.rglob("*") if p.is_file())
+    assert made == ["session.lock"]  # only the empty lock file: no budget, no session, no setting
+
+
+async def _parallel(server, n, args):
+    async with Client(server, mode="legacy") as client:
+        results = []
+
+        async def one():
+            results.append(await client.call_tool("find_calls", args))
+        async with anyio.create_task_group() as tg:
+            for _ in range(n):
+                tg.start_soon(one)
+        return results
+
+
+def test_parallel_requests_through_the_protocol_stay_within_the_budget(world):
+    import time
+
+    import httpx
+    world.api.seed_calls(40, location_id=world.team.location_id)
+    assert world.login() == 0
+    inner = world.transport
+
+    class Slow(httpx.BaseTransport):
+        def handle_request(self, r):
+            if r.url.path.endswith("/calls"):
+                time.sleep(0.05)
+            return inner.handle_request(r)
+    c = world.connector(transport=Slow())
+    c.call("whoami")
+    uid = c._me.user_id
+    c.budget.spend(uid, "content", policy.DAILY_CONTENT_ITEMS - 10)
+    results = run(_parallel, build_server(c), 8, {"limit": 10})
+    returned = sum(r.structured_content.get("count", 0) for r in results if not r.is_error)
+    assert returned <= 10
+    assert sum(1 for r in results if r.is_error) >= 7
+    assert c.budget.usage(uid, "content").used <= policy.DAILY_CONTENT_ITEMS

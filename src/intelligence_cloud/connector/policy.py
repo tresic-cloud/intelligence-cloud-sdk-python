@@ -17,6 +17,11 @@ RECORDING_COST = 10
 ALERT_WITH_CALL_COST = 2      # an alert and the brief of its call
 # Tools that return no call text (topic counts, who am I, app links) have their own daily request budget.
 DAILY_AGGREGATE_REQUESTS = 200
+# The budget day follows this computer's local date.
+
+# ---------------------------------------------------------------------------------------------- re-checks
+HEALTH_RECHECK_SECONDS = 12 * 3600   # a running server checks the teams' industries again after this long
+NUMBER_NOT_SHOWN = "(number not shown)"  # what caller_history echoes when the typed value is too short to mask
 
 # ---------------------------------------------------------------------------------------------- marking
 UNTRUSTED_FIELD = "untrusted_content"
@@ -27,6 +32,7 @@ UNTRUSTED_NOTICE = ("Text from calls (summaries, names, tasks, topics, transcrip
 KEYRING_SERVICE = "intelligence-cloud-connector"
 KEYRING_ACCOUNT = "refresh-token"
 # The only requests that are not reads: sign in, renew the session, and the emailed sign-in code.
+# Every request, reads included, goes only to the API's own host.
 AUTH_POSTS = ("/auth/login", "/auth/refresh", "/auth/mfa/challenge", "/auth/mfa/verify")
 MFA_ATTEMPTS = 3
 
@@ -37,13 +43,19 @@ CODE_SESSION_NOTE = ("This sign-in used an emailed code. Such a session cannot b
 # ---------------------------------------------------------------------------------------------- health check
 # A team whose industry name contains any of these words is treated as healthcare. Matching is on whole
 # lower-case text, so "Outpatient healthcare", "Medical clinics" and "Dental" all match.
-HEALTHCARE_WORDS = ("health", "medical", "medicine", "clinic", "dental", "dentist", "patient", "hospital",
-                    "pharma", "physician", "therapy", "therapist", "surgery", "surgical", "hipaa")
+# Only ever an extra reason to refuse: the decision is made on the industry id (see industries.py).
+HEALTHCARE_WORDS = ("health", "medical", "médical", "medicine", "clinic", "dental", "dentist", "orthodont",
+                    "patient", "hospital", "hospice", "pharma", "physician", "doctor", "therapy", "therapist",
+                    "surgery", "surgical", "chiropract", "optometr", "dermatolog", "pediatric", "psychiatr",
+                    "psycholog", "counsel", "nursing", "urgent care", "home care", "long-term care",
+                    "assisted living", "dialysis", "fertility", "radiolog", "audiolog", "podiatr", "rehab",
+                    "santé", "salud", "gesundheit", "hipaa")
 
 HEALTHCARE_REFUSAL = ("This connector is not available for healthcare organisations: one of your teams is set up "
                       "in a healthcare industry. Use the Intelligence Cloud app instead.")
 INDUSTRY_UNKNOWN = ("The connector could not confirm your teams' industry, so it will not return call data. "
-                    "Ask your provider to check that each of your teams has an industry set.")
+                    "Ask your provider to check that each of your teams has an industry set, and that this "
+                    "version of the connector knows it.")
 
 # ---------------------------------------------------------------------------------------------- device check
 DISK_OFF_MAC = ("Turn on FileVault (System Settings > Privacy & Security > FileVault), let it finish, then try "

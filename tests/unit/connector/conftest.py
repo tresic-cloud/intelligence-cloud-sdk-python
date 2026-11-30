@@ -16,10 +16,18 @@ from intelligence_cloud.connector import checks  # noqa: E402
 from intelligence_cloud.connector.cli import Deps, run  # noqa: E402
 from intelligence_cloud.connector.core import Connector  # noqa: E402
 from intelligence_cloud.testing import FakeAPI  # noqa: E402
+from intelligence_cloud.testing._fake import VERTICAL  # noqa: E402
 
 BASE = "https://app.intelligence.cloud/api/v1"
 PASSWORD = "correct horse battery staple"
 DEVICE_ON = checks.CheckResult(True, "on", "FileVault is on.")
+HEALTH_VERTICAL = "00000000-0000-4000-8000-0000000000cc"  # a fictional healthcare industry id
+TABLE = {VERTICAL: False, HEALTH_VERTICAL: True}  # the fake's "Service providers" is known, not healthcare
+
+
+from intelligence_cloud.connector import policy as _policy  # noqa: E402
+
+KEY = (_policy.KEYRING_SERVICE, _policy.KEYRING_ACCOUNT)
 
 
 class MemoryKeyring:
@@ -119,28 +127,36 @@ class World:
 
     def deps(self, term: Any = None) -> Deps:
         return Deps(term=term, keyring=self.keyring, transport=self.transport, base_url=BASE, folder=self.folder,
-                    device_check=lambda: self.device, out=self.out)
+                    device_check=lambda: self.device, industry_table=TABLE, out=self.out)
 
-    def login(self, email: Optional[str] = None, password: str = PASSWORD) -> int:
+    def login(self, email: Optional[str] = None, password: str = PASSWORD, strict: bool = True) -> int:
         term = FakeTerminal([email or self.manager], [password])
         self.term = term
-        return run(["login"], self.deps(term))
+        return run(["login"] + ([] if strict else ["--no-strict"]), self.deps(term))
 
     def connector(self, strict: Optional[bool] = None, **kw: Any) -> Connector:
         opts = dict(folder=self.folder, keyring=self.keyring, transport=self.transport, base_url=BASE,
-                    strict=strict, device_check=lambda: self.device)
+                    strict=strict, device_check=lambda: self.device, industry_table=TABLE)
         opts.update(kw)
         return Connector(**opts)
 
     def output(self) -> str:
         return self.out.getvalue()
 
-    def set_industry(self, name: Optional[str]) -> None:
-        for lid in list(self.api._locations):
-            if name is None:
-                self.api._locations[lid].pop("vertical_id", None)
+    def set_industry(self, vertical_id: Optional[str], name: Optional[str] = None, only_first: bool = False) -> None:
+        """Give the locations another industry id (None: no industry) and optionally a name."""
+        for lid in list(self.api._locations)[:1 if only_first else None]:
+            loc = self.api._locations[lid]
+            if vertical_id is None:
+                loc.pop("vertical_id", None)
             else:
-                self.api._locations[lid]["vertical_name"] = name
+                loc["vertical_id"] = vertical_id
+            if name is not None:
+                loc["vertical_name"] = name
+
+    def stored(self) -> Optional[Dict[str, Any]]:
+        value = self.keyring.items.get(KEY)
+        return json.loads(value) if value else None
 
 
 @pytest.fixture

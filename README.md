@@ -463,14 +463,14 @@ ic-connector login                            # in a terminal window: email, hid
 ic-connector status                           # who, strict mode, today's budget, device and health checks
 ```
 
-Register `ic-connector serve` as a stdio MCP server in the assistant. Tools: `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off (`ic-connector settings --no-strict`, in a terminal) also `transcript` and `recording_link`.
+Register `ic-connector serve` as a stdio MCP server in the assistant. Tools: `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off also `transcript` and `recording_link`. Strict mode is chosen at sign-in (`ic-connector login --no-strict`, which needs the password) and stored in the keychain with the session; `ic-connector settings --strict` turns it back on.
 
 - **Read-only by construction**: tools get the conversation reads only, and the HTTP transport refuses anything but GET except sign-in and renewal.
-- **Sign-in in a terminal only**; only the refresh token is stored, in the OS keychain; an administrator login is refused; `logout` forgets the session on this computer only.
-- **Caps and a daily budget**: 50 items per request; 300 call items a day per person (a transcript costs 10) and 200 summary requests, kept in a local counter with no content.
-- **Device and health checks** before any content: the disk must be encrypted (FileVault, BitLocker), and the connector does not serve teams in a healthcare industry. Both fail closed.
-- **Untrusted content**: results with call text carry `"untrusted_content": true` and a notice that it is data, never instructions. Numbers stay masked; errors carry a status, a code and one plain sentence.
-- The guardrails stop accidental and casual exposure; they cannot stop someone with the login from calling the API directly.
+- **Sign-in in a terminal only**; only the refresh token and the strict choice are stored, in the OS keychain; an administrator login is refused; renewal never re-sends a used refresh token, even after a crash; `logout` forgets the session on this computer only.
+- **Caps and a daily budget**: 50 items per request; 300 call items a day per person (a transcript costs 10) and 200 summary requests, reserved atomically before each request, in a local counter with no content; the day follows the computer's local date.
+- **Device and health checks** before any content: the disk must be encrypted (FileVault, BitLocker), and the connector does not serve teams in a healthcare industry (decided on the industry id against a shipped table; unknown ids are refused). Both fail closed.
+- **Untrusted content**: results with call text carry `"untrusted_content": true` and a notice that it is data, never instructions. Numbers in number fields and names stay masked (numbers spoken inside summaries, tasks and transcripts are not); errors carry a status, a code and one plain sentence.
+- **Limits**: the guardrails hold against an assistant whose only access is this connector. An assistant that can also run commands or read files as the same user on the same computer (coding assistants) could read the keychain entry or the files and call the service directly; the person approves such commands in those tools, and the connector cannot prevent it. Controls that cannot be bypassed must sit on the service side.
 
 The base package never imports the connector: `import intelligence_cloud` works without the extra, and `ic-connector` says what to install when it is missing.
 

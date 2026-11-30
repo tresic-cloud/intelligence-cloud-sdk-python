@@ -6,7 +6,8 @@ projection, untrusted marking, error hygiene) are applied by the server to every
 tools without touching them.
 
 **Budget classes.** ``content`` tools return call text and spend call-content items (``cost`` per item, the
-tool reports how many items it returned). ``aggregate`` tools return no call text and spend one request.
+tool reports how many items it returned). Before a content tool runs, ``most(args) * cost`` is reserved; the
+unused part is refunded afterwards. ``aggregate`` tools return no call text and spend one request.
 
 **Fields.** ``fields`` is the explicit list of what a result may hold, nested: ``{"name": SCALAR,
 "calls": [{...}], "stats": {...}}``. :func:`project` keeps only those keys and only JSON scalars where a
@@ -42,6 +43,18 @@ class Output:
 Run = Callable[[Any, Dict[str, Any], Allowance], Output]
 
 
+def one(args: Dict[str, Any]) -> int:
+    return 1
+
+
+def limit_or(default: int) -> Callable[[Dict[str, Any]], int]:
+    """The most items a list tool can return for these arguments: its ``limit``, or ``default``."""
+    def most(args: Dict[str, Any]) -> int:
+        value = args.get("limit", default)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else default
+    return most
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
@@ -54,6 +67,7 @@ class ToolSpec:
     strict: bool = True                # False: registered only when strict mode is off
     required: Tuple[str, ...] = ()
     one_of: Tuple[Tuple[str, ...], ...] = field(default=())  # groups of mutually exclusive params
+    most: Callable[[Dict[str, Any]], int] = one  # the most items one call can return (reserved before it runs)
 
     def input_schema(self) -> Dict[str, Any]:
         schema: Dict[str, Any] = {"type": "object", "properties": self.params, "additionalProperties": False}

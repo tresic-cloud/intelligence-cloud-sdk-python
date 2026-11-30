@@ -31,13 +31,14 @@ def test_strict_and_open_tool_lists():
     assert [t.name for t in tools_for(False)] == OPEN
 
 
-def test_strict_is_the_default_and_comes_from_the_settings_file(world):
-    assert world.connector().strict is True
+def test_strict_is_the_default_and_comes_from_the_sign_in(world):
+    assert world.connector().strict is True  # no session: strict
+    assert world.login() == 0
     assert [t.name for t in world.connector().tools] == STRICT
-    from intelligence_cloud.connector.config import Settings
-    Settings(world.folder).set_strict(False)
+    assert world.stored()["strict"] is True
+    assert world.login(strict=False) == 0
+    assert world.stored()["strict"] is False
     assert [t.name for t in world.connector().tools] == OPEN
-    assert (world.folder / "settings.json").read_text() == '{"strict": false}'
 
 
 def test_strict_mode_refuses_the_transcript_tools_as_unknown(signed_in):
@@ -106,9 +107,12 @@ def test_alert_open_in_app_and_missing_alert(signed_in):
 
 
 def test_numbers_stay_masked_and_the_typed_number_is_echoed_masked(signed_in):
+    import json
     c = signed_in.connector()
     hist = ok(c.call("caller_history", {"number": "+1 555 555 0101"}))
     assert hist["number"] == "***0101"
+    short = ok(c.call("caller_history", {"number": "2101"}))
+    assert short["number"] == policy.NUMBER_NOT_SHOWN and "2101" not in json.dumps(short["number"])
     found = ok(c.call("find_calls", {"number": "+15555550101"}))
     for row in found["calls"]:
         assert row["caller_number"].startswith("***")
@@ -180,3 +184,28 @@ def test_limit_cap_is_fifty():
     for t in tools_for(False):
         if "limit" in t.params:
             assert t.params["limit"]["maximum"] == policy.MAX_LIST == 50
+
+
+def test_transcript_names_and_speakers_are_masked(signed_in):
+    from intelligence_cloud.connector.reads import ReadOnlyConversations
+    c = signed_in.connector(strict=False)
+    reads = c._signed_in()
+    segs = [{"time": 0.0, "speaker": "555/123/4567", "name": "Cell 555_123_4567", "text": "call me on 5551234567"}]
+    object.__setattr__(reads, "_transcript", lambda call_id: segs)
+    assert isinstance(reads, ReadOnlyConversations)
+    tr = ok(c.call("transcript", {"call_id": signed_in.call_ids[0]}))
+    seg = tr["segments"][0]
+    assert (seg["speaker"], seg["name"]) == ("***4567", "Cell ***4567")
+    assert seg["text"] == "call me on 5551234567"  # numbers spoken in the text are not masked (documented)
+
+
+@pytest.mark.parametrize("name,masked", [
+    ("555/123/4567", "***4567"), ("555_123_4567", "***4567"), ("555\u2013123\u20134567", "***4567"),
+    ("555,123,4567", "***4567"), ("555\u00a0123\u00a04567", "***4567"), ("Cell 5551234567", "Cell ***4567"),
+    ("+1 555 867 5309", "***5309"), ("WIRELESS 555-867-5309", "WIRELESS ***5309"),
+    ("five5five 1234567", "five***five ***4567"), ("Room 12 ext 3456", "Room *** ext ***3456"),
+    ("Suite 1200 Desk", "Suite 1200 Desk"), ("Desk 2101", "Desk 2101"), ("", ""),
+])
+def test_mask_name_masks_every_run_once_five_digits_appear(name, masked):
+    from intelligence_cloud.conversations import mask_name
+    assert mask_name(name) == masked

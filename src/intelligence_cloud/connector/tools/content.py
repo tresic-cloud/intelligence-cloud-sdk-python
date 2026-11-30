@@ -12,7 +12,8 @@ from .common import (
     ALERT_FIELDS, BRIEF_FIELDS, CALL_FIELDS, CALL_ID, DAY, SINCE, TASK_FIELDS, TEAM, UNTIL, alert_dict, bad,
     brief_dict, call_dict, day_arg, iso, limit_param, task_dict,
 )
-from .registry import SCALAR, Allowance, Output, ToolSpec
+from ...conversations import mask_name, mask_number
+from .registry import SCALAR, Allowance, Output, ToolSpec, limit_or
 
 HOLDER_NOTE = ("Who holds this alert is not available from the API. Open the link to see it, and to take or "
                "pass it, in the app.")
@@ -42,7 +43,13 @@ def caller_history(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Ou
     limit = _limit(args, policy.DEFAULT_HISTORY, allowance)
     briefs = reads.caller_history(number, limit=limit)
     calls = [brief_dict(b) for b in briefs]
-    return Output({"number": reads.masked(number), "calls": calls, "count": len(calls)}, items=len(calls))
+    return Output({"number": _echo(number), "calls": calls, "count": len(calls)}, items=len(calls))
+
+
+def _echo(number: str) -> str:
+    """The typed number, masked; a value too short to mask is never echoed."""
+    masked = mask_number(number)
+    return masked if isinstance(masked, str) and masked.startswith("***") else policy.NUMBER_NOT_SHOWN
 
 
 def open_tasks(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
@@ -69,9 +76,14 @@ def alert(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
 
 def transcript(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
     segments = reads.transcript(args["call_id"])
-    rows = [{"time": s.get("time"), "speaker": s.get("speaker"), "name": s.get("name"), "text": s.get("text")}
-            for s in segments if isinstance(s, dict)]
+    # Names and speaker labels can hold a number: masked like caller names. Numbers spoken in the text are not.
+    rows = [{"time": s.get("time"), "speaker": _masked_label(s.get("speaker")), "name": _masked_label(s.get("name")),
+             "text": s.get("text")} for s in segments if isinstance(s, dict)]
     return Output({"call_id": args["call_id"], "segments": rows}, items=1)
+
+
+def _masked_label(value: Any) -> Any:
+    return mask_name(value) if isinstance(value, str) else value
 
 
 def recording_link(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
@@ -95,7 +107,7 @@ TOOLS = [
                 "number": {"type": "string", "description": "A caller's number or an extension."},
                 "limit": limit_param(policy.DEFAULT_LIST, policy.MAX_LIST)},
         one_of=(("day", "since"), ("day", "until"), ("search", "number")),
-        run=find_calls, fields={"calls": [BRIEF_FIELDS], "count": SCALAR}),
+        most=limit_or(policy.DEFAULT_LIST), run=find_calls, fields={"calls": [BRIEF_FIELDS], "count": SCALAR}),
     ToolSpec(
         name="call",
         description=("One call: summary, key points, tasks, topics, sentiment, the alerts it raised and its app "
@@ -106,20 +118,20 @@ TOOLS = [
         description="Recent calls (last 31 days) with one number you give, before calling them back.",
         params={"number": {"type": "string", "description": "The caller's number."},
                 "limit": limit_param(policy.DEFAULT_HISTORY, policy.MAX_LIST)},
-        required=("number",), run=caller_history,
+        required=("number",), most=limit_or(policy.DEFAULT_HISTORY), run=caller_history,
         fields={"number": SCALAR, "calls": [BRIEF_FIELDS], "count": SCALAR}),
     ToolSpec(
         name="open_tasks",
         description="Open tasks from your calls, each with the id of the call it came from.",
         params={"due": {"type": "string", "description": "Only tasks due that day, YYYY-MM-DD."}, "team": TEAM,
                 "limit": limit_param(policy.MAX_LIST, policy.MAX_LIST)},
-        run=open_tasks, fields={"tasks": [TASK_FIELDS], "count": SCALAR}),
+        most=limit_or(policy.MAX_LIST), run=open_tasks, fields={"tasks": [TASK_FIELDS], "count": SCALAR}),
     ToolSpec(
         name="alerts",
         description="First Alert hits on your teams, newest first. Default: today; at most 31 days.",
         params={"since": SINCE, "until": UNTIL, "team": TEAM,
                 "limit": limit_param(policy.DEFAULT_LIST, policy.MAX_LIST)},
-        run=alerts, fields={"alerts": [ALERT_FIELDS], "count": SCALAR}),
+        most=limit_or(policy.DEFAULT_LIST), run=alerts, fields={"alerts": [ALERT_FIELDS], "count": SCALAR}),
     ToolSpec(
         name="alert",
         description=("One alert with the brief of its call and its app link. Who holds the alert is not "

@@ -7,8 +7,10 @@ one injectable function, ``run``, so tests never touch the machine.
 
 **Health check**: the connector does not serve a healthcare organisation. :func:`visible_industries` reads
 the industry of every team the signed-in user can see, from the published location fields a user login
-reads (``GET /locations``: ``vertical_name``). Any healthcare industry is a refusal; a team whose industry
-cannot be read, or no team at all, is a refusal too.
+reads (``GET /locations``: ``vertical_id``, ``vertical_name``), and decides on the id against the table in
+:mod:`.industries`. A healthcare id is a refusal; an id that is missing or not in the table is a refusal; a
+name that reads as healthcare is a refusal too. It sees the industries of the person's own teams only, not
+the whole company.
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
-from typing import Any, Callable, List, Optional, Sequence
+from typing import Any, Callable, List, Mapping, Optional, Sequence, Tuple
 
 from . import policy
 
@@ -57,10 +59,13 @@ def disk_encryption(platform: Optional[str] = None, run: Runner = run_command,
         out = run(["/usr/bin/fdesetup", "status"])
         if out is None:
             return CheckResult(False, "unreadable", policy.DISK_UNREADABLE)
-        text = out.strip().lower()
-        if "filevault is on" in text and "in progress" not in text:
+        lines = [ln.strip().lower() for ln in out.strip().splitlines() if ln.strip()]
+        text = " ".join(lines)
+        on, off = "filevault is on" in text, "filevault is off" in text
+        unfinished = any(w in text for w in ("in progress", "deferred", "restart", "pending"))
+        if on and not off and not unfinished and lines == ["filevault is on."]:
             return CheckResult(True, "on", "FileVault is on.")
-        if "filevault is off" in text or "in progress" in text:
+        if (off and not on) or (on and not off and unfinished):
             return CheckResult(False, "off", policy.DISK_OFF_MAC)
         return CheckResult(False, "unreadable", policy.DISK_UNREADABLE)
     if platform in ("win32", "cygwin"):
@@ -81,24 +86,40 @@ def disk_encryption(platform: Optional[str] = None, run: Runner = run_command,
 
 # ---------------------------------------------------------------------------------------------- health
 
-def visible_industries(reads: Any) -> List[Optional[str]]:
-    """The industry name of every team this login can see (None where the API gives none). ``reads`` is the
-    connector's read-only wrapper (anything with ``visible_locations()``)."""
-    out: List[Optional[str]] = []
+Industry = Tuple[Optional[str], Optional[str]]  # (vertical_id, vertical_name)
+
+
+def visible_industries(reads: Any) -> List[Industry]:
+    """``(vertical_id, vertical_name)`` of every team this login can see (None where the API gives none).
+    ``reads`` is the connector's read-only wrapper (anything with ``visible_locations()``)."""
+    out: List[Industry] = []
     for loc in reads.visible_locations():
-        name = loc.get("vertical_name") if isinstance(loc, dict) else None
-        out.append(name.strip() if isinstance(name, str) and name.strip() else None)
+        loc = loc if isinstance(loc, dict) else {}
+        vid, name = loc.get("vertical_id"), loc.get("vertical_name")
+        out.append((vid.strip().lower() if isinstance(vid, str) and vid.strip() else None,
+                    name.strip() if isinstance(name, str) and name.strip() else None))
     return out
 
 
 def is_healthcare(industry: str) -> bool:
+    """True when an industry name reads as healthcare. Only ever an extra reason to refuse."""
     low = industry.lower()
     return any(word in low for word in policy.HEALTHCARE_WORDS)
 
 
-def health(industries: Sequence[Optional[str]]) -> CheckResult:
-    if not industries or any(i is None for i in industries):
+def health(industries: Sequence[Industry], table: Mapping[str, bool]) -> CheckResult:
+    """Refuse when any team is healthcare (by id, or by name as an extra reason) or its industry id is not in
+    ``table``; and when there is no team at all."""
+    if not industries:
         return CheckResult(False, "unknown", policy.INDUSTRY_UNKNOWN)
-    if any(is_healthcare(i) for i in industries if i):
-        return CheckResult(False, "healthcare", policy.HEALTHCARE_REFUSAL)
+    known = {str(k).lower(): v for k, v in table.items()}
+    unknown = False
+    for vid, name in industries:
+        vid = vid.strip().lower() if isinstance(vid, str) and vid.strip() else None
+        if (vid is not None and known.get(vid) is True) or (name is not None and is_healthcare(name)):
+            return CheckResult(False, "healthcare", policy.HEALTHCARE_REFUSAL)
+        if vid is None or known.get(vid) is not False:
+            unknown = True
+    if unknown:
+        return CheckResult(False, "unknown", policy.INDUSTRY_UNKNOWN)
     return CheckResult(True, "ok", "None of your teams is in a healthcare industry.")

@@ -1,31 +1,38 @@
 """The connector without the protocol: one :meth:`Connector.call` that applies every guardrail to every tool.
 
-Order for each call: the tool must be registered in this mode; its arguments are checked; the device check;
-a stored session; who is signed in (a user login); the health check; the daily budget; the tool runs against
-the read-only wrapper; the result is projected onto the tool's field list and, when it carries call text,
-marked untrusted; the budget is spent. Any exception becomes a status, a stable code and a plain sentence.
+Order for each call: the tool must be registered and allowed in the current strict mode; its arguments are
+checked; the device check; a stored session; who is signed in (a user login); the health check; the daily
+budget is *reserved* (the most the call could cost, atomically, before it runs); the tool runs against the
+read-only wrapper; the unused part of the reservation is refunded (all of it on failure); the result is
+projected onto the tool's field list and, when it carries call text, marked untrusted. Any exception becomes
+a status, a stable code and a plain sentence.
+
+Strict mode comes from the keychain entry written at sign-in. The tools registered at start follow it; if
+the person tightens it while the server runs (``ic-connector settings --strict``), the transcript tools are
+refused from the next call on. Relaxing it needs a new sign-in and a restart.
 """
 from __future__ import annotations
 
 import secrets
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import httpx
 
 from ..client import DEFAULT_BASE_URL
 from ..errors import AuthError
 from . import budget as budgets
-from . import checks, policy
-from .config import Settings, home, read_json, write_json
+from . import checks, industries as known, policy
+from .config import home, read_json, write_json
 from .errors import ConnectorError, SignedOut, public_error
 from .guard import ReadOnlyTransport, quiet_logging
 from .reads import ReadOnlyConversations
-from .session import KeychainTokenStore, default_keyring, make_client
+from .session import KeychainSession, default_keyring, session_client
 from .tools.common import check_args
-from .tools.registry import AGGREGATE, CONTENT, Allowance, ToolSpec, by_name, project, tools_for
+from .tools.registry import CONTENT, Allowance, ToolSpec, by_name, project, tools_for
 
 SESSION_FILE = "session.json"  # a random marker of the current sign-in; no token, no email
 
@@ -55,23 +62,28 @@ class Connector:
                  transport: Optional[httpx.BaseTransport] = None, base_url: str = DEFAULT_BASE_URL,
                  strict: Optional[bool] = None,
                  device_check: Callable[[], checks.CheckResult] = checks.disk_encryption,
-                 industries: Callable[[Any], List[Optional[str]]] = checks.visible_industries,
+                 industries: Callable[[Any], List[checks.Industry]] = checks.visible_industries,
+                 industry_table: Optional[Mapping[str, bool]] = None,
                  clock: Callable[[], datetime] = datetime.now,
+                 monotonic: Callable[[], float] = time.monotonic,
                  client_options: Optional[Dict[str, Any]] = None):
         quiet_logging()
         self.folder = folder or home()
-        self.settings = Settings(self.folder)
-        self.strict = self.settings.strict if strict is None else bool(strict)
+        self.base_url = base_url
+        self.transport = ReadOnlyTransport(base_url, transport)
+        self.keychain = KeychainSession(keyring if keyring is not None else default_keyring(),
+                                        self.folder / "session.lock", self.transport, base_url)
+        # Tests may force strict mode on or off; shipped code reads it from the keychain entry only.
+        self.strict = self.keychain.strict() if strict is None else bool(strict)
+        self._strict_forced = strict is not None
         self.tools = tools_for(self.strict)
         self._by_name = by_name(self.tools)
         self.budget = budgets.Budget(self.folder, clock)
-        self.store = KeychainTokenStore(keyring if keyring is not None else default_keyring(),
-                                        self.folder / "session.lock")
         self.session = Session(self.folder)
-        self.base_url = base_url
-        self.transport = ReadOnlyTransport(base_url, transport)
         self._device_check = device_check
         self._industries = industries
+        self._table = dict(known.KNOWN_INDUSTRIES if industry_table is None else industry_table)
+        self._monotonic = monotonic
         self._client_options = dict(client_options or {})
         self._lock = threading.RLock()
         self._device: Optional[checks.CheckResult] = None
@@ -83,7 +95,8 @@ class Connector:
         self._reads: Optional[ReadOnlyConversations] = None
         self._me: Optional[Any] = None
         self._health: Optional[checks.CheckResult] = None
-        self.store._access = None
+        self._health_at = 0.0
+        self.keychain.drop_access()
 
     def _signed_in(self) -> ReadOnlyConversations:
         with self._lock:
@@ -91,12 +104,18 @@ class Connector:
             if marker != self._marker:
                 self._reset()
                 self._marker = marker
-            if not self.store.has_session():
+            if not self.keychain.has_session():
                 raise SignedOut()
             if self._reads is None:
-                self._reads = ReadOnlyConversations(make_client(self.store, self.transport, self.base_url,
-                                                                **self._client_options))
+                self._reads = ReadOnlyConversations(session_client(self.keychain, self.transport, self.base_url,
+                                                                   **self._client_options))
             return self._reads
+
+    def current_tools(self) -> List[ToolSpec]:
+        """The tools allowed now: those registered at start, less the non-strict ones once strict is on."""
+        if self.strict or self._strict_forced or not self.keychain.strict():
+            return list(self.tools)
+        return [t for t in self.tools if t.strict]
 
     def device(self) -> checks.CheckResult:
         """The device check, cached for this process once it passes (a refusal is checked again next time)."""
@@ -113,10 +132,14 @@ class Connector:
             return self._me
 
     def health(self, reads: ReadOnlyConversations) -> checks.CheckResult:
+        """Checked at start and again once ``HEALTH_RECHECK_SECONDS`` have passed; a refusal is checked again
+        at the next call."""
         with self._lock:
-            if self._health is not None and self._health.ok:
+            fresh = self._monotonic() - self._health_at < policy.HEALTH_RECHECK_SECONDS
+            if self._health is not None and self._health.ok and fresh:
                 return self._health
-            self._health = checks.health(self._industries(reads))
+            self._health = checks.health(self._industries(reads), self._table)
+            self._health_at = self._monotonic()
             return self._health
 
     def _gate(self) -> Tuple[ReadOnlyConversations, Any]:
@@ -147,23 +170,27 @@ class Connector:
             return public_error(exc).to_dict(), True
 
     def _call(self, name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-        spec: Optional[ToolSpec] = self._by_name.get(name) if isinstance(name, str) else None
+        spec: Optional[ToolSpec] = None
+        if isinstance(name, str):
+            spec = by_name(self.current_tools()).get(name)
         if spec is None:
             raise ConnectorError("unknown_tool", "There is no such tool in this connector.", 404)
         args = check_args(spec, arguments if isinstance(arguments, dict) else {})
         reads, me = self._gate()
         uid = me.user_id
         if spec.kind == CONTENT:
-            left = self.budget.available(uid, budgets.CONTENT, need=spec.cost)
-            allowance = Allowance(items=left // spec.cost)
+            kind, cost = budgets.CONTENT, spec.cost
+            most = max(1, spec.most(args)) * cost
         else:
-            self.budget.available(uid, budgets.AGGREGATE, need=1)
-            allowance = Allowance(items=0)
-        out = spec.run(reads, args, allowance)
-        if spec.kind == CONTENT:
-            usage = self.budget.spend(uid, budgets.CONTENT, out.items * spec.cost)
-        else:
-            usage = self.budget.spend(uid, budgets.AGGREGATE, 1)
+            kind, cost, most = budgets.AGGREGATE, 1, 1
+        reservation = self.budget.reserve(uid, kind, most, need=cost)
+        try:
+            out = spec.run(reads, args, Allowance(items=reservation.amount // cost))
+        except BaseException:
+            self.budget.refund(reservation)
+            raise
+        spent = min(reservation.amount, out.items * cost if spec.kind == CONTENT else 1)
+        usage = self.budget.refund(reservation, reservation.amount - spent)
         data = project(out.data, spec.fields)
         result: Dict[str, Any] = {}
         if out.content:
@@ -176,7 +203,7 @@ class Connector:
 
     # ------------------------------------------------------------------ status (for the terminal)
     def status(self) -> Dict[str, Any]:
-        out: Dict[str, Any] = {"strict": self.strict, "signed_in": False}
+        out: Dict[str, Any] = {"strict": self.keychain.strict(), "signed_in": False}
         dev = self.device()
         out["device"] = {"ok": dev.ok, "state": dev.state, "message": dev.message}
         try:
@@ -196,4 +223,4 @@ class Connector:
         return out
 
 
-__all__ = ["Connector", "Session", "AGGREGATE", "CONTENT"]
+__all__ = ["Connector", "Session"]

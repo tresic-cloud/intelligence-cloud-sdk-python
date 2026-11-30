@@ -2,10 +2,17 @@
 
 - Sign-in happens only in a real terminal: the email is typed, the password and any emailed code at a
   hidden prompt. There is no way to pass a password by argument, environment or pipe.
-- Only the refresh token is stored, in the OS keychain (``keyring``). The access token lives in memory.
-- Refresh tokens are single use. Every renewal runs under a lock file, and the new refresh token is written
-  to the keychain before the lock is released (the SDK client calls :meth:`KeychainTokenStore.set` inside
-  the store's ``lock()``). A renewal that fails deletes the stored token: the tools then say "signed out".
+- The keychain entry (``keyring``) holds the refresh token and the strict-mode choice made at sign-in, as
+  ``{"refresh": ..., "strict": true|false}``. The access token lives in memory. Relaxing strict mode needs a
+  new sign-in (``ic-connector login --no-strict``), so it needs the password; tightening it does not.
+- Refresh tokens are single use, and sending a used one ends every session of the person, the web app
+  included. So every renewal runs under the lock file in the connector's fixed folder and, **before the
+  refresh is sent, the entry is taken out of the keychain** (kept in memory). On success the new entry is
+  written before the lock is released. If the process stops in between, no token is left to replay: the
+  next start says "signed out". The entry is put back only when the request provably never left this
+  computer (no connection, or a 429 the service did not act on); then the tool says the service could not
+  be reached.
+- The SDK client never renews by itself: :class:`ConnectorClient` asks this session for the access token.
 - A session started with an emailed code cannot be renewed: when it ends, the person signs in again.
 - ``logout`` forgets the session on this computer only; the person's other sessions (the web app) go on.
 """
@@ -13,8 +20,10 @@ from __future__ import annotations
 
 import contextlib
 import getpass
+import json
 import os
 import sys
+import threading
 import time
 import warnings
 from dataclasses import dataclass
@@ -25,13 +34,17 @@ import httpx
 
 from .._redact import RedactedDict
 from ..auth import MemoryTokenStore, Tokens
-from ..client import DEFAULT_BASE_URL, Client
-from ..errors import AuthError, WrongLoginError
+from ..client import DEFAULT_BASE_URL, NOT_SENT, Client
+from ..errors import WrongLoginError
 from . import policy
 from .config import file_lock
 from .errors import ConnectorError, SignedOut
 from .guard import ReadOnlyTransport
 from .reads import ReadOnlyConversations
+
+KEYCHAIN_UNAVAILABLE = "The OS keychain is not available to the connector. " + policy.SIGNED_OUT
+UNREACHABLE = "Intelligence Cloud could not be reached. Check the network and try again."
+ACCESS_SKEW = 30.0  # renew this many seconds before the access token expires
 
 
 # ---------------------------------------------------------------------------------------------- keychain
@@ -41,57 +54,140 @@ def default_keyring() -> Any:
     return keyring
 
 
-class KeychainTokenStore:
-    """A :class:`~intelligence_cloud.TokenStore` that keeps the refresh token in the OS keychain and the
-    access token in this process's memory only."""
+class KeychainSession:
+    """The signed-in session: the keychain entry, the access token in memory, and renewal under the lock."""
 
-    def __init__(self, keyring: Any, lock_path: Path):
+    def __init__(self, keyring: Any, lock_path: Path, transport: ReadOnlyTransport,
+                 base_url: str = DEFAULT_BASE_URL, clock: Callable[[], float] = time.time):
+        if not isinstance(transport, ReadOnlyTransport):
+            raise ValueError("the session needs the read-only transport")
         self._kr = keyring
         self._lock_path = lock_path
-        self._access: Optional[Tokens] = None  # access token + expiry, held with the refresh token it came with
+        self._transport = transport
+        self._base_url = base_url.rstrip("/")
+        self._clock = clock
+        self._access: Optional[Tokens] = None
+        self._mutex = threading.RLock()
 
-    def _read(self) -> Optional[str]:
+    # ------------------------------------------------------------------ the entry
+    def _read(self) -> Optional[Dict[str, Any]]:
         try:
             value = self._kr.get_password(policy.KEYRING_SERVICE, policy.KEYRING_ACCOUNT)
         except Exception:  # keyring.errors.KeyringError and backend failures
-            raise SignedOut("The OS keychain is not available to the connector. " + policy.SIGNED_OUT) from None
-        return value or None
-
-    def get(self) -> Optional[Tokens]:
-        refresh = self._read()
-        if refresh is None:
-            self._access = None
+            raise SignedOut(KEYCHAIN_UNAVAILABLE) from None
+        if not value:
             return None
-        held = self._access
-        if held is None:
-            # No access token in this process yet: an expired pair makes the client renew under the lock.
-            return Tokens(access_token="", refresh_token=refresh, expires_at=1.0)
-        return Tokens(access_token=held.access_token, refresh_token=refresh, expires_at=held.expires_at)
-
-    def set(self, tokens: Optional[Tokens]) -> None:
-        if tokens is None:
-            self.forget()
-            return
         try:
-            self._kr.set_password(policy.KEYRING_SERVICE, policy.KEYRING_ACCOUNT, tokens.refresh_token)
-        except Exception:
-            self.forget()
-            raise AuthError(401, "keychain", "The session could not be saved to the keychain.",
-                            public_message="The session could not be saved to the keychain.") from None
-        self._access = Tokens(access_token=tokens.access_token, refresh_token="", expires_at=tokens.expires_at)
+            entry = json.loads(value)
+        except ValueError:
+            return None
+        if not isinstance(entry, dict) or not isinstance(entry.get("refresh"), str) or not entry["refresh"]:
+            return None
+        return entry
 
-    def forget(self) -> None:
-        self._access = None
+    def _write(self, entry: Dict[str, Any]) -> None:
+        try:
+            self._kr.set_password(policy.KEYRING_SERVICE, policy.KEYRING_ACCOUNT,
+                                  json.dumps({"refresh": entry["refresh"], "strict": entry.get("strict") is not False}))
+        except Exception:
+            self._delete()
+            raise SignedOut("The session could not be saved to the keychain. " + policy.SIGNED_OUT) from None
+
+    def _delete(self) -> None:
         with contextlib.suppress(Exception):
             self._kr.delete_password(policy.KEYRING_SERVICE, policy.KEYRING_ACCOUNT)
 
-    def has_session(self) -> bool:
-        return self._read() is not None
-
     @contextlib.contextmanager
     def lock(self):
-        with file_lock(self._lock_path):
+        with self._mutex, file_lock(self._lock_path):
             yield
+
+    # ------------------------------------------------------------------ what others ask
+    def has_session(self) -> bool:
+        """Read under the lock: while another process renews, the entry is briefly out of the keychain."""
+        with self.lock():
+            return self._read() is not None
+
+    def strict(self) -> bool:
+        """The strict-mode choice stored with the session. No session, or anything unreadable: strict."""
+        try:
+            with self.lock():
+                entry = self._read()
+        except SignedOut:
+            return True
+        return entry is None or entry.get("strict") is not False
+
+    def save(self, tokens: Tokens, strict: bool = True) -> None:
+        """Store a new sign-in (called by ``login`` only)."""
+        with self.lock():
+            self._write({"refresh": tokens.refresh_token, "strict": bool(strict)})
+            self._access = Tokens(access_token=tokens.access_token, refresh_token="", expires_at=tokens.expires_at)
+
+    def tighten(self) -> bool:
+        """Turn strict mode on for the stored session. Returns False when there is no session."""
+        with self.lock():
+            entry = self._read()
+            if entry is None:
+                return False
+            entry["strict"] = True
+            self._write(entry)
+            return True
+
+    def forget(self) -> None:
+        with self.lock():
+            self._access = None
+            self._delete()
+
+    def drop_access(self) -> None:
+        self._access = None
+
+    # ------------------------------------------------------------------ the access token
+    def _fresh(self, held: Optional[Tokens], stale: Optional[str]) -> bool:
+        if held is None or not held.access_token or (stale is not None and held.access_token == stale):
+            return False
+        return not held.expires_at or self._clock() < held.expires_at - ACCESS_SKEW
+
+    def access_token(self, stale: Optional[str] = None) -> Tokens:
+        """A usable access token, renewing under the lock when there is none or ``stale`` was refused."""
+        held = self._access
+        if self._fresh(held, stale):
+            return held  # type: ignore[return-value]
+        with self.lock():
+            held = self._access
+            if self._fresh(held, stale):
+                return held  # type: ignore[return-value]
+            entry = self._read()
+            if entry is None:
+                self._access = None
+                raise SignedOut()
+            self._renew_locked(entry)
+            return self._access  # type: ignore[return-value]
+
+    def _renew_locked(self, entry: Dict[str, Any]) -> None:
+        self._access = None
+        self._delete()  # the tombstone: from here on a stop leaves no token to replay
+        try:
+            http = httpx.Client(transport=self._transport, timeout=30)
+            resp = http.post(self._base_url + "/auth/refresh", json=RedactedDict(refresh_token=entry["refresh"]),
+                             headers={"Accept": "application/json"})
+        except NOT_SENT:
+            self._write(entry)  # provably never left: the token is unused, put it back
+            raise ConnectorError("network", UNREACHABLE, 0) from None
+        except httpx.HTTPError:
+            raise SignedOut() from None  # it may have reached the service: the token counts as spent
+        if resp.status_code == 429:
+            self._write(entry)  # refused before use
+            raise ConnectorError("rate_limited", "Intelligence Cloud asked the connector to slow down. "
+                                                 "Try again in a minute.", 429)
+        try:
+            data = resp.json() if resp.status_code == 200 and resp.content else {}
+        except ValueError:
+            data = {}
+        tokens = _tokens(data if isinstance(data, dict) else {})
+        if tokens is None:
+            raise SignedOut()
+        self._write({"refresh": tokens.refresh_token, "strict": entry.get("strict") is not False})
+        self._access = Tokens(access_token=tokens.access_token, refresh_token="", expires_at=tokens.expires_at)
 
 
 # ---------------------------------------------------------------------------------------------- the client
@@ -99,15 +195,46 @@ class KeychainTokenStore:
 CLIENT_OPTIONS = {"app_url", "sleep", "timeout", "deadline"}  # nothing that could unmask numbers or skip the guard
 
 
-def make_client(store: Any, transport: httpx.BaseTransport, base_url: str = DEFAULT_BASE_URL, **options: Any) -> Client:
-    """A client with no password (it can only renew), numbers masked, behind the read-only guard."""
-    if not isinstance(transport, ReadOnlyTransport):
-        raise ValueError("the connector's client needs the read-only transport")
+class ConnectorClient(Client):
+    """The SDK client with its token handling replaced: every access token comes from the session, which
+    renews with the tombstone rule above. The client never signs in or renews by itself."""
+
+    def __init__(self, session: KeychainSession, transport: ReadOnlyTransport, base_url: str, **options: Any):
+        super().__init__(None, None, base_url=base_url, transport=transport, mask_numbers=True,
+                         user_agent="ic-connector", **options)
+        self._session = session
+
+    def _current_tokens(self) -> Tokens:
+        return self._session.access_token()
+
+    def _renew(self, stale: Tokens) -> Tokens:
+        return self._session.access_token(stale=stale.access_token if stale is not None else "")
+
+    def login(self) -> Dict[str, Any]:  # never: sign-in happens in a terminal only
+        raise SignedOut()
+
+
+def _client_options(options: Dict[str, Any]) -> Dict[str, Any]:
     if set(options) - CLIENT_OPTIONS:
         raise ValueError("unsupported client option")
-    opts: Dict[str, Any] = {k: v for k, v in options.items() if v is not None}
+    return {k: v for k, v in options.items() if v is not None}
+
+
+def session_client(session: KeychainSession, transport: httpx.BaseTransport, base_url: str = DEFAULT_BASE_URL,
+                   **options: Any) -> Client:
+    """The client the tools read through: numbers masked, behind the read-only guard, tokens from the session."""
+    if not isinstance(transport, ReadOnlyTransport):
+        raise ValueError("the connector's client needs the read-only transport")
+    return ConnectorClient(session, transport, base_url, **_client_options(options))
+
+
+def make_client(store: Any, transport: httpx.BaseTransport, base_url: str = DEFAULT_BASE_URL,
+                **options: Any) -> Client:
+    """A client on a token store (sign-in only: the tokens just issued, before anything is stored)."""
+    if not isinstance(transport, ReadOnlyTransport):
+        raise ValueError("the connector's client needs the read-only transport")
     return Client(None, None, base_url=base_url, token_store=store, transport=transport, mask_numbers=True,
-                  user_agent="ic-connector", **opts)
+                  user_agent="ic-connector", **_client_options(options))
 
 
 # ---------------------------------------------------------------------------------------------- terminal
@@ -119,7 +246,7 @@ class Terminal:
         if sys.stdin is None or not sys.stdin.isatty():
             return False
         if os.name == "nt":
-            return True
+            return windows_console()
         try:
             open("/dev/tty").close()
         except OSError:
@@ -143,6 +270,20 @@ class Terminal:
 
     def say(self, text: str) -> None:
         print(text, file=sys.stderr if not sys.stdout.isatty() else sys.stdout)
+
+
+def windows_console(stdin: Any = None) -> bool:
+    """True only when standard input is a real Windows console. ``isatty()`` alone is also true for NUL; the
+    console API answers only for a console. Anything that cannot be determined is False."""
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+        handle = msvcrt.get_osfhandle((stdin or sys.stdin).fileno())
+        mode = wintypes.DWORD()
+        return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))  # type: ignore[attr-defined]
+    except Exception:
+        return False
 
 
 NO_TERMINAL = ("Signing in needs a terminal window: open Terminal (or PowerShell) and run `ic-connector login`. "
@@ -261,12 +402,7 @@ def check_user_login(tokens: Tokens, transport: ReadOnlyTransport, base_url: str
     return reads, me, store
 
 
-def save(store: KeychainTokenStore, tokens: Tokens) -> None:
-    with store.lock():
-        store.set(tokens)
-
-
 Factory = Callable[[], ReadOnlyConversations]
 
-__all__ = ["KeychainTokenStore", "Terminal", "sign_in", "check_user_login", "save", "make_client", "LoginFailed",
-           "WrongLoginError", "default_keyring"]
+__all__ = ["KeychainSession", "ConnectorClient", "Terminal", "sign_in", "check_user_login", "session_client",
+           "make_client", "LoginFailed", "WrongLoginError", "default_keyring", "windows_console"]
