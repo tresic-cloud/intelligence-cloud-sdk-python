@@ -17,6 +17,7 @@ from ._base import Page
 from ._version import __version__
 from .auth import MemoryTokenStore, Tokens, TokenStore
 from .errors import (
+    NetworkError,
     EXTENSION_CONFLICT_MESSAGE,
     ApiError,
     AuthError,
@@ -32,6 +33,7 @@ from .errors import (
 )
 
 DEFAULT_BASE_URL = "https://app.intelligence.cloud/api/v1"
+DEFAULT_APP_URL = "https://app.intelligence.cloud"  # the app's own address; providers often use their own
 
 # Test endpoints whose error text is never surfaced (only success and the HTTP status).
 SANITIZED_ERRORS = {"testConnector", "testFirstAlertWebhook", "testAfterCallWebhook"}
@@ -54,11 +56,22 @@ def check_base_url(base_url: str) -> str:
     raise InvalidRequestError("base_url must be an https:// URL (http:// only for localhost)")
 
 
+def check_app_url(app_url: str) -> str:
+    """The app address for page links: https only, trailing slash removed."""
+    parts = urlsplit(app_url or "")
+    if parts.scheme != "https" or not parts.hostname:
+        raise InvalidRequestError("app_url must be an https:// URL")
+    return app_url.rstrip("/")
+
+
 class Client:
     """Signs in with an integration user's email and password and calls the API.
 
     One client per credential. Admin (reseller admin) and frontline logins see different data:
-    use one client for each.
+    use one client for each. ``client.accounts`` needs an administrator login and
+    ``client.conversations`` a user login. ``mask_numbers=False`` shows caller numbers in full in
+    ``client.conversations`` (by default only their last four digits are shown). ``app_url`` is the
+    app's address for call and alert page links (default https://app.intelligence.cloud).
 
     >>> client = Client(email="integration@example.com", password="...")
     >>> client.intelligence.whoami()["role"]
@@ -78,6 +91,8 @@ class Client:
         sleep: Callable[[float], None] = time.sleep,
         login_rate_limit_wait: float = LOGIN_RATE_LIMIT_WAIT,
         keep_unknown_fields: bool = False,
+        mask_numbers: bool = True,
+        app_url: str = DEFAULT_APP_URL,
     ):
         self.base_url = check_base_url(base_url).rstrip("/")
         self._email = email
@@ -88,6 +103,11 @@ class Client:
         self._sleep = sleep
         self._login_wait = max(0.0, float(login_rate_limit_wait))
         self.keep_unknown_fields = keep_unknown_fields
+        # client.conversations shows caller numbers as their last four digits unless this is False.
+        self.mask_numbers = mask_numbers
+        # The app's address for links to call and alert pages (client.conversations.reference).
+        self.app_url = check_app_url(app_url)
+        self._writes = 0  # write requests attempted; account helpers use it to tell a clean stop from a partial one
         ua = f"intelligence-cloud-python/{__version__}"
         if user_agent:
             ua = f"{user_agent} {ua}"
@@ -99,8 +119,9 @@ class Client:
             FirstAlertAPI, GroupsAPI, InsightsAPI, InsightsHubAPI, LocationsAPI, ProductsAPI,
             ResellersAPI, SsoAPI, TasksAPI, UsersAPI, WebhooksAPI,
         )
+        from .accounts import Accounts
+        from .conversations import Conversations
         from .intelligence import Intelligence
-        from .workflows import Workflows
 
         self.resellers = ResellersAPI(self)
         self.companies = CompaniesAPI(self)
@@ -120,7 +141,8 @@ class Client:
         self.insights = InsightsAPI(self)
         self.webhooks = WebhooksAPI(self)
         self.intelligence = Intelligence(self)
-        self.workflows = Workflows(self)
+        self.accounts = Accounts(self)
+        self.conversations = Conversations(self)
 
     def __repr__(self) -> str:
         return f"Client(base_url={self.base_url!r}, email={self._email!r})"
@@ -233,7 +255,7 @@ class Client:
                 resp = self._send_with_retries("POST", "/auth/refresh", op_id="refresh",
                                                json_body={"refresh_token": refresh_token}, auth=False,
                                                retry_429=False)
-            except httpx.HTTPError:
+            except NetworkError:
                 resp = None
             if resp is None or resp.status_code != 429:
                 break
@@ -273,8 +295,18 @@ class Client:
             h.update(headers)
         if tokens is not None:
             h["Authorization"] = f"Bearer {tokens.access_token}"
-        return self._http.request(method, self._url(path), params=params or None,
-                                  json=json_body, headers=h)
+        failed = None
+        try:
+            return self._http.request(method, self._url(path), params=params or None,
+                                      json=json_body, headers=h)
+        except httpx.HTTPError as exc:
+            kind = ("timeout" if isinstance(exc, httpx.TimeoutException)
+                    else "transport" if isinstance(exc, httpx.TransportError)
+                    else "decoding" if isinstance(exc, httpx.DecodingError) else "transport")
+            failed = (kind, type(exc).__name__)
+        # Raised outside the except block so the HTTP library's error, which holds the request, is not kept
+        # on this error as its context.
+        raise NetworkError(*failed)
 
     def _send_with_retries(self, method: str, path: str, *, op_id: str, params=None, json_body=None,
                            headers: Optional[Dict[str, str]] = None, auth: bool = True,
@@ -290,12 +322,12 @@ class Client:
             try:
                 resp = self._send_raw(method, path, op_id=op_id, tokens=tokens, params=params,
                                       json_body=json_body, headers=headers)
-            except (httpx.TransportError,) as exc:
-                if idempotent and attempt < self._max_retries:
+            except NetworkError as exc:
+                if exc.kind != "decoding" and idempotent and attempt < self._max_retries:
                     self._sleep(self._backoff(attempt, None) or 0.0)
                     attempt += 1
                     continue
-                raise exc
+                raise
             if resp.status_code == 401 and auth and not refreshed:
                 refreshed = True
                 self._renew(tokens)  # type: ignore[arg-type]
@@ -400,6 +432,8 @@ class Client:
     def _request(self, op_id: str, path: Mapping[str, Any], query: Mapping[str, Any], body: Any,
                  headers: Optional[Dict[str, str]] = None) -> httpx.Response:
         op, url_path, params = self._build(op_id, path, query, body)
+        if op["method"] != "GET":
+            self._writes += 1
         resp = self._send_with_retries(op["method"], url_path, op_id=op_id, params=params,
                                        json_body=dict(body) if body is not None else None, headers=headers)
         if resp.status_code >= 400:

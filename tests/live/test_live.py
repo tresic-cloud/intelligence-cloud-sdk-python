@@ -3,16 +3,18 @@
 Everything comes from the environment; nothing about the test tenant is written here.
   IC_RESELLER_USER / IC_RESELLER_PASSWORD     reseller admin integration user
   IC_FRONTLINE_USER / IC_FRONTLINE_PASSWORD   frontline integration user, READ ONLY (shapes and counts only)
-  SBX_NS_API_URL / SBX_NS_DOMAIN / SBX_NA_API_KEY   phone-system connector settings for the test company
+  SBX_NS_API_URL / SBX_NS_DOMAIN / SBX_NS_API_KEY   phone-system connector settings for the test company
   IC_LIVE_COMPANY_NAME        the test company this suite creates (or finds) and deactivates at the end
   IC_LIVE_COMPANY_CODE        its company code (optional)
-  IC_LIVE_LOCATION_NAME       its location (default "SDK Test - Main")
+  IC_LIVE_LOCATION_NAME       its first team (default "SDK Test - Main"); Management is "<company> - Management"
   IC_LIVE_COMPANY_SEARCH      a company-name prefix with at least one match, for the paging check
                               (default: IC_LIVE_COMPANY_NAME)
   IC_LIVE_EMAIL_PREFIX / IC_LIVE_EMAIL_DOMAIN   test users are <prefix>-<n>@<domain>
                               (n = 0 is the company's primary contact, who is always emailed an invitation)
   IC_LIVE_SSO_DOMAIN          a domain to claim and release (optional; the SSO step is skipped without it)
-  IC_LIVE_THREAT_PHRASES_FILE Customer Threat phrases, one per line
+  IC_LIVE_THREAT_PHRASES_FILE Customer Threat phrases, one per line (optional: the alert is left pending)
+  IC_LIVE_UPSET_PHRASES_FILE  Upset Customer phrases, one per line (optional: the alert is left pending)
+  IC_LIVE_MANAGER_EXTENSION   the manager's own extension, captured at Management (optional)
   IC_LIVE_EXPECT_CONNECTOR    the connector status the test key reaches: "active" or "error" (default "error")
   IC_LIVE_FREE_EXTENSION      an extension no other location monitors
   IC_LIVE_CONFLICT_EXTENSION  an extension another location monitors (optional; the 409 check is skipped)
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -150,33 +153,44 @@ def test_admin_errors(admin):
         admin.users.list_company_users(str(uuid.uuid4()), product="insights-hub")  # type: ignore[call-arg]
 
 
-# ====================================================================== admin: Seat lifecycle
+# ====================================================================== admin: account layer
 
-def _threat_phrases(admin):
-    if "phrases" not in STATE:
-        with open(env("IC_LIVE_THREAT_PHRASES_FILE")) as fh:
-            STATE["phrases"] = [line.strip() for line in fh if line.strip()]
-    return STATE["phrases"]
+def _phrases(name):
+    path = os.environ.get(name)
+    if not path:
+        return None
+    with open(path) as fh:
+        return [line.strip() for line in fh if line.strip()] or None
 
 
-def _spec_for(admin):
-    return ic.SeatCustomerSpec(
-        company_name=COMPANY, admin_name="SDK Test Admin", admin_email=email(0),
-        admin_phone="+15555550100", company_code=os.environ.get("IC_LIVE_COMPANY_CODE") or None,
-        mfa_off=True, reactivate=True,
-        threat_phrases=_threat_phrases(admin),
-        location=ic.LocationSpec(name=LOCATION, street="1 Example Way", city="Springfield", state="IL",
-                                 country="US", zipcode="62701", vertical=STATE["vertical"]),
-        connector=ic.ConnectorSpec(api_url=env("SBX_NS_API_URL"), domain=env("SBX_NS_DOMAIN"),
-                                   api_key=env("SBX_NA_API_KEY"), name=f"{LOCATION} - NetSapiens", timeout=90),
-        sso_domain=SSO_DOMAIN or None,
+def _alerts():
+    threat, upset = _phrases("IC_LIVE_THREAT_PHRASES_FILE"), _phrases("IC_LIVE_UPSET_PHRASES_FILE")
+    return ic.AlertSettings(customer_threat=ic.AlertSetting(phrases=threat) if threat else None,
+                            upset_customer=ic.AlertSetting(phrases=upset) if upset else None)
+
+
+def _connector():
+    return ic.ConnectorSpec.netsapiens(env("SBX_NS_API_URL"), env("SBX_NS_DOMAIN"), env("SBX_NS_API_KEY"), timeout=90)
+
+
+def _spec_for(admin, **kw):
+    base = dict(
+        company_name=COMPANY, company_code=os.environ.get("IC_LIVE_COMPANY_CODE") or None,
+        admin=ic.PersonSpec(email(0), "SDK Test", "Admin", phone_number="+15555550100"),
+        team=ic.TeamSpec(name=LOCATION, street="1 Example Way", city="Springfield", state="IL",
+                         country="US", zipcode="62701", vertical=STATE["vertical"]),
+        connector=_connector(), alerts=_alerts(), mfa_off=True, reactivate=True,
+        sso_domain=SSO_DOMAIN or None, company_id=STATE.get("company_id"),
     )
+    base.update(kw)
+    return ic.CustomerSpec(**base)
 
 
 @pytest.fixture(scope="module")
 def customer(admin):
-    cust = admin.workflows.provision_seat_customer(_spec_for(admin))
+    cust = admin.accounts.create_customer(_spec_for(admin))
     STATE["customer"] = cust
+    STATE["company_id"] = cust.company_id
     yield cust
     _cleanup(admin, cust)
 
@@ -194,143 +208,158 @@ def _cleanup(admin, cust):
             errors.append(f"{fn.__name__}: {type(exc).__name__}")
     for uid in STATE.get("users", []):
         attempt(admin.users.deactivate_company_user, cust.company_id, uid)
-    if cust.connector_id:
-        attempt(admin.connectors.deactivate_connector, cust.location_id, cust.connector_id, timeout=60)
+    for t in [cust.management] + cust.teams:
+        if t is None:
+            continue
+        if t.connector_id:
+            attempt(admin.connectors.deactivate_connector, t.location_id, t.connector_id, timeout=60)
+        attempt(admin.intelligence.set_first_alert_webhook, t.location_id, None)
+        attempt(admin.locations.deactivate_location, cust.company_id, t.location_id)
     if cust.sso_domain_id:
         attempt(admin.sso.remove_company_domain, cust.company_id, cust.sso_domain_id)
-    attempt(admin.intelligence.set_first_alert_webhook, cust.location_id, None)
-    attempt(admin.locations.deactivate_location, cust.company_id, cust.location_id)
     attempt(admin.companies.deactivate_company, cust.company_id)
     assert not errors, errors
 
 
-def test_provision_seat_customer(admin, customer):
-    assert customer.company_id and customer.location_id
-    assert customer.manager_alerts_group_id and customer.insights_hub_group_id
-    assert customer.upset_customer_rule_id and customer.customer_threat_rule_id
+def _no_monitor_all_no_rules_at_management(admin, cust):
+    for t in [cust.management] + cust.teams:
+        assert unwrap(admin.insights_hub.get_insights_hub_config(t.location_id))["monitor_all_numbers"] is False
+    assert list(admin.first_alert.iter_alert_rules(cust.management.location_id)) == []
+
+
+def test_create_customer(admin, customer):
+    team, mgmt = customer.teams[0], customer.management
+    assert customer.company_id and team.location_id and mgmt.location_id and mgmt.kind == "management"
+    assert all(getattr(team.groups, f) for f in ("customer_threats", "upset_customers", "low_sentiment_calls",
+                                                 "insights_hub_access", "weekly_reports"))
+    assert mgmt.groups.weekly_reports and team.rules.low_sentiment
     company = unwrap(admin.companies.get_company(customer.company_id))
     assert company["mfa_enforced"] is False and company["is_active"]
-    assert customer.connector_status == EXPECT_CONNECTOR
+    assert team.connector_status in (("active", "connected") if EXPECT_CONNECTOR == "active" else ("error",))
     if EXPECT_CONNECTOR == "error":
-        assert customer.connector_state_reason == "invalid_permissions"
+        assert team.connector_state_reason == "invalid_permissions"
     if SSO_DOMAIN:
         assert customer.sso_txt_record and customer.sso_txt_record["name"] == "_ic-verify." + SSO_DOMAIN
-    threat = unwrap(admin.first_alert.get_alert_rule(customer.location_id, customer.customer_threat_rule_id))
-    kw = next(t for t in threat["triggers"] if t["trigger_type"] == "keyword_match")["config"]
-    assert sorted(kw["keywords"]) == sorted(_threat_phrases(admin))
-    assert [g["id"] for g in threat["groups"]] == [customer.manager_alerts_group_id]
-    setup = unwrap(admin.insights_hub.get_insights_hub_setup(customer.location_id))
-    assert customer.insights_hub_group_id in setup["group_access"]
-    assert unwrap(admin.insights_hub.get_insights_hub_config(customer.location_id))["monitor_all_numbers"] is False
-    raw_keys(admin, "getConnector", {"locationId": customer.location_id, "connectorId": customer.connector_id})
+    low = unwrap(admin.first_alert.get_alert_rule(team.location_id, team.rules.low_sentiment))
+    assert low["enabled"] is False and [g["id"] for g in low["groups"]] == [team.groups.low_sentiment_calls]
+    setup = unwrap(admin.insights_hub.get_insights_hub_setup(team.location_id))
+    assert team.groups.insights_hub_access in setup["group_access"]
+    _no_monitor_all_no_rules_at_management(admin, customer)
+    raw_keys(admin, "getConnector", {"locationId": team.location_id, "connectorId": team.connector_id})
     raw_keys(admin, "getCompany", {"companyId": customer.company_id})
 
 
-def test_provision_is_idempotent(admin, customer):
-    again = admin.workflows.provision_seat_customer(_spec_for(admin))
-    assert not [x for x in again.created if x != "connector"]
-    assert again.location_id == customer.location_id
-    assert again.customer_threat_rule_id == customer.customer_threat_rule_id
-    got = admin.workflows.get_seat_customer(customer.company_id)
-    assert got.manager_alerts_group_id == customer.manager_alerts_group_id
-    assert got.connector_id == customer.connector_id
+def test_create_customer_is_idempotent(admin, customer):
+    start = admin._writes
+    again = admin.accounts.create_customer(_spec_for(admin))
+    if EXPECT_CONNECTOR == "active":
+        assert admin._writes == start  # a re-run writes nothing
+    assert again.teams[0].location_id == customer.teams[0].location_id
+    assert again.teams[0].rules == customer.teams[0].rules
+    got = admin.accounts.get_customer(customer.company_id)
+    assert got.management.location_id == customer.management.location_id
+    assert got.teams[0].groups == customer.teams[0].groups
+
+
+def test_alert_levels_change_without_touching_phrases(admin, customer):
+    team = customer.teams[0]
+    admin.accounts.set_alerts(customer, ic.AlertSettings(low_sentiment=ic.AlertSetting(sentiment_below=-45)))
+    low = unwrap(admin.first_alert.get_alert_rule(team.location_id, team.rules.low_sentiment))
+    assert low["triggers"][0]["config"]["threshold"] == -45
+    admin.accounts.set_alerts(customer, ic.AlertSettings(low_sentiment=ic.AlertSetting(sentiment_below=-40)))
 
 
 def test_connector_polling_to_error(admin, customer):
     if EXPECT_CONNECTOR != "error":
         pytest.skip("the test key connects")
-    out = unwrap(admin.connectors.deactivate_connector(customer.location_id, customer.connector_id, timeout=60))
+    team = customer.teams[0]
+    out = unwrap(admin.connectors.deactivate_connector(team.location_id, team.connector_id, timeout=60))
     assert out["status"] == "inactive"
     with pytest.raises(ic.ConnectorError) as e:
-        admin.connectors.reactivate_connector(customer.location_id, customer.connector_id, timeout=90)
+        admin.connectors.reactivate_connector(team.location_id, team.connector_id, timeout=90)
     assert e.value.state_reason == "invalid_permissions"
-    ok = unwrap(admin.connectors.test_connector(customer.location_id, {"type": "netsapiens", "config": {
-        "api_url": env("SBX_NS_API_URL"), "domain": env("SBX_NS_DOMAIN"), "api_key": env("SBX_NA_API_KEY")}}))
+    ok = unwrap(admin.connectors.test_connector(team.location_id, {"type": "netsapiens", "config": {
+        "api_url": env("SBX_NS_API_URL"), "domain": env("SBX_NS_DOMAIN"), "api_key": env("SBX_NS_API_KEY")}}))
     assert set(ok) == {"success"}
 
 
-def test_add_manager(admin, customer):
-    mgr = admin.workflows.add_manager(customer, ic.UserSpec(email(2), "SDK", "Manager",
-                                                            send_invitation=False))
-    assert not mgr.invited
-    for rid in (customer.upset_customer_rule_id, customer.customer_threat_rule_id):
-        assert unwrap(admin.first_alert.get_alert_rule(customer.location_id, rid))["enabled"]  # switched on
+def test_add_base_manager(admin, customer):
+    team, mgmt = customer.teams[0], customer.management
+    own = os.environ.get("IC_LIVE_MANAGER_EXTENSION") if EXPECT_CONNECTOR == "active" else None
+    mgr = admin.accounts.add_base_manager(customer, ic.PersonSpec(email(2), "SDK", "Manager"),
+                                          teams=[team], line=own, invite=False)
+    assert not mgr.invited and mgr.license == "base_manager"
     STATE.setdefault("users", []).append(mgr.user_id)
     STATE["manager"] = mgr.user_id
-    row = unwrap(admin.users.get_location_user(customer.location_id, mgr.user_id))
-    assert set(row["enabled_products"]) == {"after-call-copilot", "first-alert-copilot", "insights-hub"}
-    access = unwrap(admin.insights_hub.get_user_insights_hub_access(customer.location_id, mgr.user_id))
-    assert access["enabled"] is True
-    prefs = admin.first_alert.get_alert_notification_preferences(customer.location_id, mgr.user_id)
-    assert prefs["emailNotifications"]["masterEnabled"] is True
-    assert {a["alertId"] for a in prefs["emailNotifications"]["alerts"]} == {
-        customer.upset_customer_rule_id, customer.customer_threat_rule_id}
-    raw_keys(admin, "getAlertNotificationPreferences", {"locationId": customer.location_id, "userId": mgr.user_id})
+    for lid in (team.location_id, mgmt.location_id):
+        row = unwrap(admin.users.get_location_user(lid, mgr.user_id))
+        assert set(row["enabled_products"]) == {"after-call-copilot", "first-alert-copilot", "insights-hub"}
+    prefs = admin.first_alert.get_alert_notification_preferences(team.location_id, mgr.user_id)
+    assert prefs["emailNotifications"]["masterEnabled"] is False  # alert email off for managers too
+    raw_keys(admin, "getAlertNotificationPreferences", {"locationId": team.location_id, "userId": mgr.user_id})
 
 
-def test_add_frontline_user_mapping_422(admin, customer):
-    # the connector is not active: the user is created (not invited), the mapping is refused
+def test_add_base_user_mapping_422(admin, customer):
+    # the connector is not active: the person is created (not invited), the mapping is refused
     if EXPECT_CONNECTOR != "error":
         pytest.skip("the test key connects")
-    with pytest.raises(ic.ExtensionMappingError) as e:
-        admin.workflows.add_frontline_user(customer, ic.UserSpec(email(1), "SDK", "Agent",
-                                                                 send_invitation=False), FREE_EXT)
-    assert e.value.cause.status == 422
-    uid = e.value.user_id
+    with pytest.raises(ic.AccountError) as e:
+        admin.accounts.add_base_user(customer, ic.PersonSpec(email(1), "SDK", "Agent"),
+                                     team=customer.teams[0], line=FREE_EXT, invite=False)
+    assert isinstance(e.value.cause, ic.ExtensionMappingError) and e.value.cause.cause.status == 422
+    uid = e.value.result.user_id
     STATE.setdefault("users", []).append(uid)
-    STATE["frontline"] = uid
-    row = unwrap(admin.users.get_location_user(customer.location_id, uid))
+    STATE["base_user"] = uid
+    row = unwrap(admin.users.get_location_user(customer.teams[0].location_id, uid))
     assert row["enabled_products"] == ["after-call-copilot"]
     raw_keys(admin, "getCompanyUser", {"companyId": customer.company_id, "userId": uid})
 
 
-def test_add_frontline_user_mapping_success(admin, customer):
-    """With an active connector: the end user's line maps, and reaches managers, First Alert and Insights Hub."""
+def test_add_base_user_mapping_success(admin, customer):
+    """With an active connector: the line maps, and reaches the manager, First Alert and Insights Hub."""
     if EXPECT_CONNECTOR != "active":
         pytest.skip("needs a read/write phone-system key (IC_LIVE_EXPECT_CONNECTOR=active)")
-    user = admin.workflows.add_frontline_user(customer, ic.UserSpec(email(1), "SDK", "Agent",
-                                                                    send_invitation=False), FREE_EXT)
+    team = customer.teams[0]
+    user = admin.accounts.add_base_user(customer, ic.PersonSpec(email(1), "SDK", "Agent"),
+                                        team=team, line=FREE_EXT, invite=False)
     STATE.setdefault("users", []).append(user.user_id)
-    STATE["frontline"] = user.user_id
-    assert admin.users.user_numbers(customer.company_id, user.user_id, customer.connector_id) == [FREE_EXT]
-    assert FREE_EXT in admin.users.user_numbers(customer.company_id, STATE["manager"], customer.connector_id)
-    assert FREE_EXT in admin.workflows._fa_numbers(customer) and FREE_EXT in admin.workflows._ih_numbers(customer)
+    STATE["base_user"] = user.user_id
+    assert admin.users.user_numbers(customer.company_id, user.user_id, team.connector_id) == [FREE_EXT]
+    assert FREE_EXT in admin.users.user_numbers(customer.company_id, STATE["manager"], team.connector_id)
+    assert FREE_EXT in admin.accounts._fa_numbers(team) and FREE_EXT in admin.accounts._ih_numbers(team)
+    out = admin.accounts.activate_alerts(customer)
+    assert out["no_manager"] == []
 
 
-def test_classification(admin, customer):
-    assert [u["id"] for u in admin.workflows.list_frontline_users(customer)] == [STATE["frontline"]]
-    assert [u["id"] for u in admin.workflows.list_managers(customer)] == [STATE["manager"]]
-
-
-def test_change_user_extension_422(admin, customer):
-    if EXPECT_CONNECTOR != "error":
-        pytest.skip("the test key connects")
-    with pytest.raises(ic.ExtensionMappingError) as e:
-        admin.workflows.change_user_extension(customer, STATE["frontline"], FREE_EXT, FREE_EXT + "0")
-    assert e.value.cause.status == 422
+def test_license_report(admin, customer):
+    rep = admin.accounts.license_report(customer)
+    assert rep["base_manager"] == 1 and rep["teams"] == 1
+    if EXPECT_CONNECTOR == "active":
+        assert rep["base_user"] == 1
 
 
 def test_extension_conflict_409_is_sanitised(admin, customer):
     if not CONFLICT_EXT:
         pytest.skip("IC_LIVE_CONFLICT_EXTENSION not set")
+    team = customer.teams[0]
     with pytest.raises((ic.ConflictError, ic.ValidationError)) as e:
         admin.after_call_settings.update_user_after_call_settings(
-            customer.location_id, STATE["manager"],
-            {"connector_mappings": [{"connector_id": customer.connector_id, "monitored_numbers": [CONFLICT_EXT]}]})
+            team.location_id, STATE["manager"],
+            {"connector_mappings": [{"connector_id": team.connector_id, "monitored_numbers": [CONFLICT_EXT]}]})
     STATE["conflict_status"] = e.value.status
     if isinstance(e.value, ic.ConflictError):
         assert e.value.message == "Extension is already monitored at another location."
         assert e.value.extensions == [CONFLICT_EXT]
 
 
-def test_sync_numbers(admin, customer):
-    diff = admin.workflows.sync_numbers(customer, dry_run=True)
+def test_sync_lines(admin, customer):
+    diff = admin.accounts.sync_lines(customer, dry_run=True)
     assert not diff["applied"]
-    assert admin.workflows.sync_numbers(customer)["applied"]
+    assert admin.accounts.sync_lines(customer)["applied"]
 
 
 def test_webhook_configuration(admin, customer):
-    lid = customer.location_id
+    lid = customer.teams[0].location_id
     token = uuid.uuid4().hex
     out = admin.intelligence.set_after_call_webhook(lid, f"https://example.com/ic-sdk/{token}", enabled=False)
     assert out["enabled"] is False
@@ -350,17 +379,14 @@ def test_webhook_configuration(admin, customer):
 
 
 def test_remove_users(admin, customer):
-    again = admin.workflows.provision_seat_customer(
-        ic.SeatCustomerSpec(**{**vars(_spec_for(admin)), "threat_phrases": None, "connector": None, "sso_domain": None}))
-    assert again.customer_threat_rule_id == customer.customer_threat_rule_id  # re-run without phrases keeps the rule
-    out = admin.workflows.remove_user(customer, STATE["frontline"])
-    assert out["kind"] == "frontline"
-    out = admin.workflows.remove_user(customer, STATE["manager"])
-    assert out["kind"] == "manager"
-    for uid in (STATE["frontline"], STATE["manager"]):
+    out = admin.accounts.remove_user(customer, STATE["manager"])
+    assert out["license"] == "base_manager"
+    admin.accounts.remove_user(customer, STATE["base_user"])
+    for uid in (STATE["base_user"], STATE["manager"]):
         assert unwrap(admin.users.get_company_user(customer.company_id, uid))["status"] == "deactivated"
-        assert not admin.groups.user_group_ids(customer.location_id, uid)
-    assert admin.workflows.list_managers(customer) == []
+        assert not admin.groups.user_group_ids(customer.teams[0].location_id, uid)
+    assert admin.accounts.list_members(customer, license="base_manager") == []
+    _no_monitor_all_no_rules_at_management(admin, customer)
 
 
 # ====================================================================== frontline: read only
@@ -369,6 +395,116 @@ def test_frontline_identity(frontline):
     me = frontline.intelligence.require_frontline()
     assert me["role"] == "frontline_user"
     raw_keys(frontline, "getMe", {})
+    assert frontline.conversations.me().user_id == me["id"]
+
+
+def test_conversation_layer(frontline, admin):
+    with pytest.raises(ic.WrongLoginError):
+        admin.conversations.calls()
+    briefs = frontline.conversations.calls(since=NOW - timedelta(days=2), limit=5)
+    assert len(briefs) <= 5
+    for b in briefs:
+        assert b.caller_number is None or len(b.caller_number) <= 7  # masked to the last four digits
+        assert repr(b).startswith("CallBrief(id=")
+
+
+APP = "https://app.intelligence.cloud"
+_LONG_DIGITS = re.compile(r"\d{5,}")
+
+
+def _masked(*values):
+    """No run of five or more digits is left in a name or number field."""
+    return all(v is None or not _LONG_DIGITS.search(v) for v in values)
+
+
+def _brief_ok(b):
+    assert isinstance(b, ic.conversations.CallBrief) and b.id
+    assert _masked(b.caller_number, b.callee_number, b.caller_name, b.callee_name)
+    assert b.link == f"{APP}/after-call-copilot/calls/{b.id}"
+    assert repr(b).startswith("CallBrief(id=") and (b.summary is None or b.summary not in repr(b))
+    assert all(isinstance(x, str) for x in b.key_points + b.topics + b.alerts)
+    assert all(isinstance(t, ic.conversations.TaskBrief) for t in b.tasks)
+
+
+def _alert_ok(a):
+    assert isinstance(a, ic.conversations.AlertBrief) and a.id
+    assert _masked(a.caller_number, a.callee_number, a.caller_name, a.callee_name)
+    assert a.link == f"{APP}/first-alert-copilot/alerts/{a.id}"
+    assert all(isinstance(x, str) for x in a.alerts + a.topics) and a.holder is None
+
+
+def test_conversation_layer_on_real_data(frontline):
+    """Every conversation helper against the login's own data. Compares types, counts, masking and links only."""
+    conv = frontline.conversations
+    me, teams = conv.me(), conv.teams()
+    assert me.user_id and me.lines is None and all(t.location_id and t.name for t in teams)
+
+    briefs = conv.calls(since=NOW - timedelta(days=7), limit=10)
+    assert len(briefs) <= 10
+    for b in briefs:
+        _brief_ok(b)
+        assert b.key_points == [] and b.tasks == []  # list results carry the summary fields only
+    if not briefs:
+        pytest.skip("no calls in the last 7 days for this login")
+    whens = [b.when for b in briefs if b.when]
+    assert whens == sorted(whens, reverse=True)  # newest first
+
+    first = conv.brief(briefs[0].id)
+    _brief_ok(first)
+    assert first.id == briefs[0].id
+    ref = conv.reference(first)
+    assert (ref.kind, ref.id, ref.link) == ("call", first.id, first.link)
+    transcript = conv.transcript(first.id)
+    assert isinstance(transcript, list) and all(set(seg) <= {"time", "speaker", "name", "text"} for seg in transcript)
+    link = conv.recording_link(first.id)
+    assert link is None or (link.url.startswith("https://") and link.url not in repr(link))
+
+    # caller history needs a full number: read one with the lower-level helper and keep it in memory only
+    raw = frontline.intelligence.search_calls(date_from=NOW - timedelta(days=7), limit=10).items
+    number = next((c.get("caller_number") for c in raw if _LONG_DIGITS.search(c.get("caller_number") or "")), None)
+    if number:
+        history = conv.caller_history(number, limit=3)
+        assert len(history) <= 3
+        for b in history:
+            _brief_ok(b)
+
+    alerts = conv.alerts(since=NOW - timedelta(days=14), limit=10)
+    assert len(alerts) <= 10
+    for a in alerts:
+        _alert_ok(a)
+    if alerts:
+        one = conv.alert(alerts[0].id)
+        assert one is not None and one.id == alerts[0].id
+        _alert_ok(one)
+        if one.call is not None:
+            _brief_ok(one.call)
+        ref = conv.reference(one)
+        assert (ref.kind, ref.id, ref.link) == ("alert", one.id, one.link)
+    with pytest.raises(ic.InvalidRequestError):
+        conv.alerts(status="open")  # the API has no status filter
+
+    tasks = conv.open_tasks()
+    assert len(tasks) <= 200 and all(isinstance(t, ic.conversations.TaskBrief) and t.id for t in tasks)
+
+    if teams:
+        view = conv.team_view(teams[0], since=NOW - timedelta(days=2))
+        assert view.team == teams[0].location_id and all(isinstance(v, int) for v in view.counts.values())
+        for b in view.briefs:
+            _brief_ok(b)
+        for a in view.alerts:
+            _alert_ok(a)
+
+    try:
+        topics = conv.topics(since=NOW - timedelta(days=7))
+    except ic.ApiError as exc:  # the login has no Insights Hub access
+        assert exc.status in (403, 404)
+    else:
+        assert all(isinstance(v, int) for v in topics.calls.values())
+        assert all({"name", "call_count"} <= set(t) for t in topics.topics)
+
+    for bad in ({"since": NOW - timedelta(days=40)}, {"limit": 201}, {"day": NOW.date(), "since": NOW}):
+        with pytest.raises(ic.InvalidRequestError):
+            conv.calls(**bad)
 
 
 def test_frontline_calls(frontline):
