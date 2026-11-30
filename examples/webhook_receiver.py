@@ -13,8 +13,10 @@ Register https://<your host>/ic/after-call/<token> as the location's After Call 
 - A delivery is stored by its call id (upsert_key) in a persistent queue (SQLite) BEFORE it is
   acknowledged, so nothing is lost on restart. A later delivery for the same call can carry newer data:
   it replaces the stored entry and re-opens it. Only an exact re-delivery (same call, same content) is
-  skipped, which the Deduplicator recognises. Its default store is per process: with several workers,
-  pass Deduplicator(store=...) a shared store, or rely on the queue's upsert alone.
+  skipped: the Deduplicator checks with seen(event) and is told remember(event) only after the queue
+  write succeeded, so a delivery whose write failed (answered 503) is processed when it is retried.
+  Its default store is per process: with several workers pass Deduplicator(store=...) a shared store
+  (has/add), or rely on the queue's upsert alone.
 - A worker reads each queued call with the person's login (the event is only a notification) and then
   upserts your copy on call.id. A 404 means drop it.
 
@@ -108,10 +110,14 @@ class Handler(BaseHTTPRequestHandler):
         except WebhookPayloadError:
             return self._answer(400)
         if isinstance(event, AfterCallEvent) and not event.is_test:
-            if dedup.is_duplicate(event):
+            if dedup.seen(event):  # an exact re-delivery we already stored
                 print(f"call {dedup.upsert_key(event)}: exact re-delivery, skipped")
-            else:
-                calls.put(dedup.upsert_key(event))  # upsert by call id, before the acknowledgement
+                return self._answer(204)
+            try:
+                calls.put(dedup.upsert_key(event))  # upsert by call id: the durable write
+            except sqlite3.Error:
+                return self._answer(503)  # not remembered: the sender's retry is processed
+            dedup.remember(event)  # only after the write succeeded
         return self._answer(204)
 
     def log_message(self, *args):  # don't log request lines: the path holds the secret token

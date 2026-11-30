@@ -120,7 +120,7 @@ def raw(api):
 
 def test_unknown_path_is_refused():
     api = FakeAPI()
-    r = raw(api).get("/calls/export")
+    r = raw(api).get("/calls/export/all")
     assert r.status_code == 404 and r.json()["error"]["code"] == "NOT_FOUND"
     assert raw(api).delete("/companies/x").status_code == 404  # a method the path does not have
 

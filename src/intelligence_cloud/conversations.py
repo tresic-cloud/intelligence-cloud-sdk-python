@@ -21,7 +21,7 @@ from ._base import Namespace, Page, unwrap
 from ._spec import is_uuid
 from .errors import InvalidRequestError, WrongLoginError
 from .intelligence import RecordingLink, _search_term
-from .receiver import FirstAlertEvent, parse_first_alert_event
+from .receiver import ID_RE, FirstAlertEvent, parse_first_alert_event
 
 MAX_WINDOW_DAYS = 31
 MAX_LIMIT = 200
@@ -205,13 +205,20 @@ def _check_team(team: Any) -> None:
         raise InvalidRequestError("team: a TeamRef, a location id or a team name")
 
 
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 def _check_due(due: Any) -> None:
-    if due is None or isinstance(due, date):
+    """A date or "YYYY-MM-DD", the same on every Python version (3.11 also parses "20261102")."""
+    if due is None or (isinstance(due, date) and not isinstance(due, datetime)):
         return
-    try:
-        date.fromisoformat(str(due))
-    except ValueError:
-        raise InvalidRequestError("due: a date (YYYY-MM-DD)") from None
+    if isinstance(due, str) and _DATE_RE.match(due):
+        try:
+            date.fromisoformat(due)
+            return
+        except ValueError:
+            pass
+    raise InvalidRequestError("due: a date (YYYY-MM-DD)")
 
 
 class Conversations(Namespace):
@@ -237,8 +244,8 @@ class Conversations(Namespace):
         return mask_name(name) if self._c.mask_numbers else name
 
     def _link(self, kind: str, item_id: str) -> Optional[str]:
-        if not item_id:
-            return None
+        if not isinstance(item_id, str) or not ID_RE.match(item_id):
+            return None  # only plain ids go into an app link
         page = "after-call-copilot/calls" if kind == "call" else "first-alert-copilot/alerts"
         return f"{self._c.app_url}/{page}/{quote(item_id, safe='')}"
 
@@ -553,6 +560,8 @@ class Conversations(Namespace):
             kind, item = "call", call_or_alert.strip()
         else:
             raise InvalidRequestError("reference: a CallBrief, an AlertBrief, a FirstAlertEvent or a call id")
+        if not ID_RE.match(item):
+            raise InvalidRequestError("reference: an id of letters, digits, '-' and '_' (at most 128)")
         return Reference(kind=kind, id=item, link=self._link(kind, item))
 
     @staticmethod

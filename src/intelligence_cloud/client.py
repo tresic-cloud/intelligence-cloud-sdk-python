@@ -56,6 +56,19 @@ def check_base_url(base_url: str) -> str:
     raise InvalidRequestError("base_url must be an https:// URL (http:// only for localhost)")
 
 
+DEFAULT_DEADLINE = 120.0
+# Failures raised before the request left this machine: the server cannot have acted on them.
+NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.LocalProtocolError,
+            httpx.UnsupportedProtocol)
+
+
+def attempt_timeout(seconds: float) -> httpx.Timeout:
+    """httpx times each phase separately; split ``seconds`` across them so that one attempt stays within
+    ``seconds`` (a response that keeps sending bytes slowly can still run past it: httpx times the gap
+    between reads, not the whole read)."""
+    return httpx.Timeout(connect=seconds * 0.2, write=seconds * 0.2, read=seconds * 0.5, pool=seconds * 0.1)
+
+
 def _retry_after_seconds(value: Optional[str]) -> Optional[float]:
     """Retry-After in seconds, or None when absent or not a number of seconds."""
     if not value:
@@ -104,6 +117,8 @@ class Client:
         keep_unknown_fields: bool = False,
         mask_numbers: bool = True,
         app_url: str = DEFAULT_APP_URL,
+        deadline: float = DEFAULT_DEADLINE,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self.base_url = check_base_url(base_url).rstrip("/")
         self._email = email
@@ -112,6 +127,14 @@ class Client:
         self._auth_lock = threading.Lock()
         self._max_retries = max_retries
         self._sleep = sleep
+        self._clock = clock
+        if not isinstance(deadline, (int, float)) or isinstance(deadline, bool) or deadline <= 0:
+            raise InvalidRequestError("deadline: a number of seconds above 0")
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
+            raise InvalidRequestError("timeout: a number of seconds above 0")
+        self._deadline = float(deadline)
+        self._timeout = float(timeout)
+        self._local = threading.local()  # the current request's deadline, per thread
         self._login_wait = max(0.0, float(login_rate_limit_wait))
         self.keep_unknown_fields = keep_unknown_fields
         # client.conversations shows caller numbers as their last four digits unless this is False.
@@ -122,7 +145,8 @@ class Client:
         ua = f"intelligence-cloud-python/{__version__}"
         if user_agent:
             ua = f"{user_agent} {ua}"
-        self._http = httpx.Client(timeout=timeout, transport=transport, headers={"User-Agent": ua})
+        self._http = httpx.Client(timeout=attempt_timeout(self._timeout), transport=transport,
+                                  headers={"User-Agent": ua})
         self._spent_refresh_tokens: set = set()
 
         from .resources import (
@@ -177,7 +201,7 @@ class Client:
 
     def login(self) -> Dict[str, Any]:
         """Sign in now and return the signed-in user. The client also signs in by itself on first use."""
-        with self._auth_lock, self._store_lock():
+        with self._budget(), self._auth_lock, self._store_lock():
             return self._login_locked()
 
     def logout(self) -> None:
@@ -188,7 +212,8 @@ class Client:
         tokens = self._store.get()
         if tokens is None:
             return
-        resp = self._send_raw("POST", "/auth/logout", op_id="logout", tokens=tokens)
+        with self._budget():
+            resp = self._send_raw("POST", "/auth/logout", op_id="logout", tokens=tokens)
         self._store.set(None)
         if resp.status_code >= 400 and resp.status_code != 401:
             self._raise(resp, "logout")
@@ -208,7 +233,8 @@ class Client:
                 ra = _retry_after_seconds(resp.headers.get("Retry-After"))
                 if ra is None or ra <= self._login_wait:
                     waited = True
-                    self._sleep(ra if ra is not None else self._login_wait)
+                    if not self._wait(ra if ra is not None else self._login_wait):
+                        break  # the deadline cannot cover the wait: RateLimitError below
                     continue
             break
         if resp.status_code >= 400:
@@ -257,8 +283,10 @@ class Client:
     def _renew_locked(self, tokens: Tokens) -> None:
         """Rotate the refresh token. A refresh token is used once.
 
-        A 429 means the token was not used: wait and send the same token again (it never turns into a
-        sign-in, which has a much lower limit). Any other failure: sign in again.
+        The token may be sent again only after a 429 (the server did not use it), or after a network
+        failure that provably never left this machine. Anything else (a 5xx, a failure after the
+        request left, an unreadable response) may have used it: it is never sent again, and the client
+        signs in instead. Sending a used refresh token ends every session of the login.
         """
         refresh_token = tokens.refresh_token
         if refresh_token in self._spent_refresh_tokens:
@@ -275,9 +303,8 @@ class Client:
             if resp is None or resp.status_code != 429:
                 break
             wait = self._backoff(attempt, resp.headers.get("Retry-After"))
-            if attempt >= self._max_retries or wait is None:
+            if attempt >= self._max_retries or wait is None or not self._wait(wait):
                 self._raise(resp, "refresh")
-            self._sleep(wait)  # type: ignore[arg-type]
             attempt += 1
         self._spent_refresh_tokens.add(refresh_token)
         if resp is not None and resp.status_code == 200:
@@ -312,15 +339,18 @@ class Client:
             h["Authorization"] = f"Bearer {tokens.access_token}"
         failed = None
         sent = True
+        remaining = self._remaining()
+        if remaining <= 0:
+            raise NetworkError("timeout", "deadline reached", request_sent=False)
         try:
-            return self._http.request(method, self._url(path), params=params or None,
-                                      json=json_body, headers=h)
+            return self._http.request(method, self._url(path), params=params or None, json=json_body,
+                                      headers=h, timeout=attempt_timeout(min(self._timeout, remaining)))
         except httpx.HTTPError as exc:
             kind = ("timeout" if isinstance(exc, httpx.TimeoutException)
                     else "transport" if isinstance(exc, httpx.TransportError)
                     else "decoding" if isinstance(exc, httpx.DecodingError) else "transport")
             failed = (kind, type(exc).__name__)
-            sent = not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
+            sent = not isinstance(exc, NOT_SENT)
         # Raised outside the except block so the HTTP library's error, which holds the request, is not kept
         # on this error as its context.
         raise NetworkError(*failed, request_sent=sent)
@@ -350,7 +380,8 @@ class Client:
             except NetworkError as exc:
                 if (exc.kind != "decoding" and idempotent and attempt < self._max_retries
                         and not (only_unsent and exc.request_sent)):
-                    self._sleep(self._backoff(attempt, None) or 0.0)
+                    if not self._wait(self._backoff(attempt, None) or 0.0):
+                        raise NetworkError("timeout", "deadline reached", request_sent=exc.request_sent) from None
                     attempt += 1
                     continue
                 raise
@@ -358,15 +389,41 @@ class Client:
                 refreshed = True
                 self._renew(tokens)  # type: ignore[arg-type]
                 continue
-            retryable = (resp.status_code == 429 and retry_429) or (resp.status_code >= 500 and idempotent)
+            # only_unsent (token renewal): a 5xx may come after the server used the request, so never resend
+            retryable = ((resp.status_code == 429 and retry_429)
+                         or (resp.status_code >= 500 and idempotent and not only_unsent))
             if retryable and attempt < self._max_retries:
                 wait = self._backoff(attempt, resp.headers.get("Retry-After"))
-                if wait is None:
-                    return resp  # Retry-After above MAX_RETRY_AFTER: fail now rather than block
-                self._sleep(wait)
+                if wait is None or not self._wait(wait):
+                    return resp  # Retry-After above the limit, or past the deadline: fail now, never wait first
                 attempt += 1
                 continue
             return resp
+
+    # ------------------------------------------------------------------ the deadline
+
+    @contextlib.contextmanager
+    def _budget(self) -> Iterator[None]:
+        """Start the deadline for one API request, unless one is running (sign-in inside a request)."""
+        if getattr(self._local, "deadline_at", None) is not None:
+            yield
+            return
+        self._local.deadline_at = self._clock() + self._deadline
+        try:
+            yield
+        finally:
+            self._local.deadline_at = None
+
+    def _remaining(self) -> float:
+        at = getattr(self._local, "deadline_at", None)
+        return float("inf") if at is None else at - self._clock()
+
+    def _wait(self, seconds: float) -> bool:
+        """Sleep ``seconds`` if the deadline leaves room; otherwise return False without sleeping."""
+        if seconds > self._remaining():
+            return False
+        self._sleep(seconds)
+        return True
 
     @staticmethod
     def _backoff(attempt: int, retry_after: Optional[str]) -> Optional[float]:  # noqa: D401
@@ -460,8 +517,9 @@ class Client:
         op, url_path, params = self._build(op_id, path, query, body)
         if op["method"] != "GET":
             self._writes += 1
-        resp = self._send_with_retries(op["method"], url_path, op_id=op_id, params=params,
-                                       json_body=dict(body) if body is not None else None, headers=headers)
+        with self._budget():
+            resp = self._send_with_retries(op["method"], url_path, op_id=op_id, params=params,
+                                           json_body=dict(body) if body is not None else None, headers=headers)
         if resp.status_code >= 400:
             self._raise(resp, op_id)
         return resp

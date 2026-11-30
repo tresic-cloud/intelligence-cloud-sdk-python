@@ -274,37 +274,61 @@ def _uniq(values: Iterable[str]) -> List[str]:
 
 
 def _line(value: Any, name: str = "line") -> str:
-    v = str(value).strip() if value is not None else ""
-    if not v:
+    return _str(value, name)
+
+
+def _str(value: Any, name: str, required: bool = True) -> Optional[str]:
+    """A string argument: refused (InvalidRequestError, before any request) when it is not a string, or
+    empty when required. Returns it stripped, or None when it is optional and absent."""
+    if value is None and not required:
+        return None
+    if not isinstance(value, str):
+        raise InvalidRequestError(f"{name}: a string" + ("" if required else " or None"))
+    v = value.strip()
+    if required and not v:
         raise InvalidRequestError(f"{name} is required")
     return v
 
 
-def _check_setting(key: str, s: Optional[AlertSetting]) -> None:
+def _list(value: Any, name: str) -> List[Any]:
+    """A list argument, materialised once (a generator is read a single time)."""
+    if value is None or isinstance(value, (str, bytes, Team, Mapping)):
+        raise InvalidRequestError(f"{name}: a list")
+    try:
+        return list(value)
+    except TypeError:
+        raise InvalidRequestError(f"{name}: a list") from None
+
+
+def _check_setting(key: str, s: Optional[AlertSetting]) -> Optional[AlertSetting]:
+    """The setting checked and copied, with ``phrases`` as a list read once."""
     if s is None:
-        return
+        return None
     if not isinstance(s, AlertSetting):
         raise InvalidRequestError(f"alerts.{key} must be an AlertSetting")
     if s.sentiment_below is not None:
         lvl = s.sentiment_below
         if isinstance(lvl, bool) or not isinstance(lvl, int) or not -100 <= lvl <= -1:
             raise InvalidRequestError(f"alerts.{key}.sentiment_below: a whole number from -100 to -1")
+    phrases = None
     if s.phrases is not None:
         if not RULES[key].has_phrases:
             raise InvalidRequestError(f"alerts.{key} has no phrases; set sentiment_below only")
-        if isinstance(s.phrases, str) or not all(isinstance(p, str) for p in s.phrases):
+        phrases = _list(s.phrases, f"alerts.{key}.phrases")
+        if not all(isinstance(p, str) for p in phrases):
             raise InvalidRequestError(f"alerts.{key}.phrases must be a list of strings")
-        if not [p for p in s.phrases if p.strip()]:
+        if not [p for p in phrases if p.strip()]:
             raise InvalidRequestError(f"alerts.{key}.phrases is empty; pass None to keep the current phrases")
+    return AlertSetting(phrases=phrases, sentiment_below=s.sentiment_below)
 
 
-def _check_alerts(alerts: Optional[AlertSettings]) -> None:
+def _check_alerts(alerts: Optional[AlertSettings]) -> Optional[AlertSettings]:
+    """The settings checked and copied (lists read once)."""
     if alerts is None:
-        return
+        return None
     if not isinstance(alerts, AlertSettings):
         raise InvalidRequestError("alerts must be an AlertSettings")
-    for key in RULES:
-        _check_setting(key, getattr(alerts, key))
+    return AlertSettings(**{key: _check_setting(key, getattr(alerts, key)) for key in RULES})
 
 
 def _clean_phrases(phrases: Optional[List[str]]) -> Optional[List[str]]:
@@ -549,14 +573,17 @@ class Accounts(Namespace):
         c = self._c
         if not isinstance(spec, CustomerSpec):
             raise InvalidRequestError("spec must be a CustomerSpec")
-        if not (spec.company_name or "").strip():
-            raise InvalidRequestError("company_name is required")
+        _str(spec.company_name, "company_name")
         _check_person(spec.admin)
-        if not (spec.admin.phone_number or "").strip():
-            raise InvalidRequestError("admin.phone_number is required for the primary contact")
+        _str(spec.admin.phone_number, "admin.phone_number")
         _check_team_spec(spec.team)
-        _check_alerts(spec.alerts)
+        alerts = _check_alerts(spec.alerts)
         _check_connector_local(spec.connector)
+        for f in ("reseller_id", "company_code", "company_id", "sso_domain"):
+            _str(getattr(spec, f), f, required=False)
+        for f in ("mfa_off", "reactivate"):
+            if not isinstance(getattr(spec, f), bool):
+                raise InvalidRequestError(f"{f}: True or False")
         if spec.team.name == spec.company_name + MANAGEMENT_SUFFIX:
             raise InvalidRequestError(f"{spec.team.name!r} is the Management location; name the team differently")
         me = self._require_admin()
@@ -633,7 +660,7 @@ class Accounts(Namespace):
             self._ensure_groups(mgmt, result)
 
             run.step = "rules"
-            settings = self._settings_from(spec.alerts)
+            settings = self._settings_from(alerts)
             self._ensure_rules(team, settings, result)
 
             run.step = "insights_hub"
@@ -863,7 +890,7 @@ class Accounts(Namespace):
         _check_customer_ref(customer)
         _check_team_spec(team)
         _check_connector_local(connector, required=True)
-        _check_alerts(alerts)
+        alerts = _check_alerts(alerts)
         self._require_admin()
         self._check_connector(connector, required=True)
         cust = self._resolve(customer)
@@ -917,7 +944,11 @@ class Accounts(Namespace):
         _check_team_ref(team, required=False)
         if alerts is None:
             raise InvalidRequestError("alerts is required")
-        _check_alerts(alerts)
+        alerts = _check_alerts(alerts)
+        if all(getattr(alerts, k) is None for k in RULES):
+            raise InvalidRequestError("alerts sets nothing: give at least one AlertSetting")
+        if isinstance(customer, Customer) and team is not None:
+            self._team(customer, team)
         self._require_admin()
         cust = self._resolve(customer)
         teams = self._teams(cust, team)
@@ -941,6 +972,8 @@ class Accounts(Namespace):
         _check_customer_ref(customer)
         _check_team_ref(team, required=False)
         _check_connector_local(connector, required=True)
+        if isinstance(customer, Customer) and team is not None:
+            self._team(customer, team)
         self._require_admin()
         self._check_connector(connector, required=True)
         cust = self._resolve(customer)
@@ -985,6 +1018,8 @@ class Accounts(Namespace):
         Returns ``{"switched_on": [rule ids], "no_manager": [{"location_id", "team", "missing"}]}``."""
         _check_customer_ref(customer)
         _check_team_ref(team, required=False)
+        if isinstance(customer, Customer) and team is not None:
+            self._team(customer, team)
         self._require_admin()
         cust = self._resolve(customer)
         out: Dict[str, Any] = {"switched_on": [], "no_manager": []}
@@ -1172,6 +1207,8 @@ class Accounts(Namespace):
         _check_team_ref(team, required=False)
         if license is not None and license not in LICENSES:
             raise InvalidRequestError(f"license: one of {list(LICENSES)}")
+        if isinstance(customer, Customer) and team is not None:
+            self._team(customer, team)
         self._require_admin()
         cust = self._resolve(customer)
         lid = self._team(cust, team).location_id if team is not None else None
@@ -1386,6 +1423,9 @@ class Accounts(Namespace):
         _check_person(person)
         _check_team_ref(team)
         line = _line(line)
+        _check_invite(invite)
+        if isinstance(customer, Customer):
+            self._team(customer, team)
         self._require_admin()
         cust = self._resolve(customer)
         t = self._team(cust, team)
@@ -1421,11 +1461,17 @@ class Accounts(Namespace):
         group with ``company_reports=True``); alert email off. The invitation is sent last."""
         _check_customer_ref(customer)
         _check_person(person)
-        if isinstance(teams, (str, Team)) or not teams:
+        teams = _list(teams, "teams")
+        if not teams:
             raise InvalidRequestError("teams: a list of one or more teams")
         for x in teams:
             _check_team_ref(x)
         own = _line(line) if line is not None else None
+        _check_invite(invite)
+        _check_bool(company_reports, "company_reports")
+        if isinstance(customer, Customer):
+            for x in teams:
+                self._team(customer, x)
         self._require_admin()
         cust = self._resolve(customer)
         ts = _dedupe_teams([self._team(cust, x) for x in teams])
@@ -1459,6 +1505,7 @@ class Accounts(Namespace):
         _check_person(person)
         if person.auth_method != "password":
             raise InvalidRequestError("An integration user signs in with a password: set auth_method='password'")
+        _check_invite(invite)
         self._require_admin()
         cust = self._resolve(customer)
         if not cust.teams:
@@ -1517,10 +1564,14 @@ class Accounts(Namespace):
         if to not in ("base_user", "base_manager"):
             raise InvalidRequestError('to: "base_user" or "base_manager"')
         if teams is not None:
-            if isinstance(teams, (str, Team)) or not teams:
+            teams = _list(teams, "teams")
+            if not teams:
                 raise InvalidRequestError("teams: a list of one or more teams")
             for x in teams:
                 _check_team_ref(x)
+            if isinstance(customer, Customer):
+                for x in teams:
+                    self._team(customer, x)
         if line is not None:
             _line(line)
         self._require_admin()
@@ -1638,8 +1689,12 @@ class Accounts(Namespace):
         _check_user_id(user_id)
         _check_team_ref(from_team)
         _check_team_ref(to_team)
-        if isinstance(from_team, str) and from_team == to_team:
+        if (from_team.location_id if isinstance(from_team, Team) else from_team) == \
+                (to_team.location_id if isinstance(to_team, Team) else to_team):
             raise InvalidRequestError("from_team and to_team are the same team")
+        if isinstance(customer, Customer):
+            if self._team(customer, from_team).location_id == self._team(customer, to_team).location_id:
+                raise InvalidRequestError("from_team and to_team are the same team")
         self._require_admin()
         cust = self._resolve(customer)
         src, dst = self._team(cust, from_team), self._team(cust, to_team)
@@ -1794,6 +1849,7 @@ class Accounts(Namespace):
         team whose alert groups are left with no Base Manager (its alerts are not changed)."""
         _check_customer_ref(customer)
         _check_user_id(user_id)
+        _check_bool(keep_lines, "keep_lines")
         self._require_admin()
         cust = self._resolve(customer)
         p, people = self._person(cust, user_id, include_inactive=True)
@@ -1835,8 +1891,7 @@ class Accounts(Namespace):
         have not signed in. Returns the ids invited."""
         _check_customer_ref(customer)
         if user_ids is not None:
-            if isinstance(user_ids, str):
-                raise InvalidRequestError("user_ids: a list of user ids")
+            user_ids = _list(user_ids, "user_ids")
             for u in user_ids:
                 _check_user_id(u)
         self._require_admin()
@@ -1875,6 +1930,7 @@ class Accounts(Namespace):
         Returns ``{"teams": {location_id: {"team", "lines", "other", "first_alert", "insights_hub",
         "holders"}}, "applied"}``."""
         _check_customer_ref(customer)
+        _check_bool(dry_run, "dry_run")
         self._require_admin()
         cust = self._resolve(customer)
         people = self._index(cust)
@@ -1927,6 +1983,7 @@ class Accounts(Namespace):
         webhook, stop each connector (ends the phone-system subscription), deactivate the integration
         users, then deactivate the company. Ask your Tresic contact about retention of the customer's data."""
         _check_customer_ref(customer)
+        _check_bool(deactivate_company, "deactivate_company")
         self._require_admin()
         cust = self._resolve(customer)
         c = self._c
@@ -2003,12 +2060,19 @@ def _check_connector_local(cs: Optional[ConnectorSpec], required: bool = False) 
         return
     if not isinstance(cs, ConnectorSpec):
         raise InvalidRequestError("connector must be a ConnectorSpec")
-    if not isinstance(cs.type, str) or not cs.type.strip():
-        raise InvalidRequestError("connector.type is required")
+    _str(cs.type, "connector.type")
+    _str(cs.name, "connector.name", required=False)
+    if isinstance(cs.timeout, bool) or not isinstance(cs.timeout, (int, float)) or cs.timeout < 0:
+        raise InvalidRequestError("connector.timeout: a number of seconds")
+    for k in cs.config:
+        if not isinstance(k, str):
+            raise InvalidRequestError("connector.config: setting names must be strings")
 
 
 def _check_customer_ref(customer: Any) -> None:
     if isinstance(customer, Customer):
+        if not isinstance(customer.company_id, str) or not customer.company_id:
+            raise InvalidRequestError("customer.company_id is required")
         return
     if not isinstance(customer, str) or not customer.strip():
         raise InvalidRequestError("customer: a Customer or a company id")
@@ -2026,8 +2090,11 @@ def _check_team_ref(team: Any, required: bool = True) -> None:
 def _check_person(person: Any) -> None:
     if not isinstance(person, PersonSpec):
         raise InvalidRequestError("person must be a PersonSpec")
-    if not (person.email or "").strip() or "@" not in person.email:
-        raise InvalidRequestError("person.email is required")
+    if "@" not in _str(person.email, "person.email"):
+        raise InvalidRequestError("person.email: an email address")
+    _str(person.first_name, "person.first_name")
+    _str(person.last_name, "person.last_name")
+    _str(person.phone_number, "person.phone_number", required=False)
     if person.auth_method not in ("password", "sso"):
         raise InvalidRequestError('person.auth_method: "password" or "sso"')
 
@@ -2036,13 +2103,20 @@ def _check_team_spec(team: Any) -> None:
     if not isinstance(team, TeamSpec):
         raise InvalidRequestError("team must be a TeamSpec")
     for f in ("name", "street", "city", "state", "country", "zipcode", "vertical"):
-        if not str(getattr(team, f) or "").strip():
-            raise InvalidRequestError(f"team.{f} is required")
+        _str(getattr(team, f), f"team.{f}")
+
+
+def _check_bool(value: Any, name: str) -> None:
+    if not isinstance(value, bool):
+        raise InvalidRequestError(f"{name}: True or False")
+
+
+def _check_invite(invite: Any) -> None:
+    _check_bool(invite, "invite")
 
 
 def _check_user_id(user_id: Any) -> None:
-    if not isinstance(user_id, str) or not user_id.strip():
-        raise InvalidRequestError("user_id is required")
+    _str(user_id, "user_id")
 
 
 def _dedupe_teams(teams: List[Team]) -> List[Team]:

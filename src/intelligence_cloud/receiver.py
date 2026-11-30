@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -18,9 +19,11 @@ from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Union
 
 from . import _spec
-from .errors import PayloadTooLargeError, WebhookPayloadError
+from .errors import InvalidRequestError, PayloadTooLargeError, WebhookPayloadError
 
 AFTER_CALL_EVENT_TYPE = "end_of_call_summary"
+# An id that may go into an app link or a key: letters, digits, "-" and "_", at most 128.
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 MAX_EVENT_BYTES = 262_144  # 256 KB; answer 413 to anything larger
 
 
@@ -111,7 +114,7 @@ def parse_after_call_event(body: Union[bytes, str, Mapping[str, Any]],
         if max_bytes and len(body) > max_bytes:
             raise PayloadTooLargeError(f"body is larger than {max_bytes} bytes")
         try:
-            body = json.loads(bytes(body).decode("utf-8"))
+            body = json.loads(bytes(body).decode("utf-8-sig"))
         except (ValueError, UnicodeDecodeError):
             raise WebhookPayloadError("body is not JSON") from None
     if not isinstance(body, Mapping):
@@ -161,8 +164,8 @@ class FirstAlertEvent:
     ``client.conversations.alert(event.alert_id)``. Printing it shows only the alert id and time.
 
     **The First Alert payload is not final.** The published schema is an open object (alert id, rule,
-    location, call, time). The parser needs only an alert id: any non-empty string under ``alert_id``,
-    ``alert.id`` or ``id``. Rule, location, call and time are read from the shapes seen today
+    location, call, time). The parser needs only an alert id: letters, digits, "-" and "_" (at most
+    128) under ``alert_id``, else ``alert.id``, else ``id``; the first of these present decides. Rule, location, call and time are read from the shapes seen today
     (``rule_name``/``rule.name``/``rule``/``alert_name``, ``location_id``/``location.id``,
     ``call_id``/``call.id``, ``timestamp``/``fired_at``/``created_at``) and are None when absent. ``raw`` is
     the whole payload as received, for anything the parser does not read yet."""
@@ -191,6 +194,10 @@ def _first_str(*values: Any) -> Optional[str]:
 
 
 
+def _plain_id(value: Optional[str]) -> Optional[str]:
+    return value if value is not None and ID_RE.match(value) else None
+
+
 def _load(body: Union[bytes, str, Mapping[str, Any]], max_bytes: int) -> Mapping[str, Any]:
     if isinstance(body, str):
         body = body.encode("utf-8")
@@ -198,7 +205,7 @@ def _load(body: Union[bytes, str, Mapping[str, Any]], max_bytes: int) -> Mapping
         if max_bytes and len(body) > max_bytes:
             raise PayloadTooLargeError(f"body is larger than {max_bytes} bytes")
         try:
-            body = json.loads(bytes(body).decode("utf-8"))
+            body = json.loads(bytes(body).decode("utf-8-sig"))
         except (ValueError, UnicodeDecodeError):
             raise WebhookPayloadError("body is not JSON") from None
     if not isinstance(body, Mapping):
@@ -219,9 +226,17 @@ def parse_first_alert_event(body: Union[bytes, str, Mapping[str, Any]],
         return v if isinstance(v, Mapping) else {}
 
     alert, rule, call, loc = sub("alert"), sub("rule"), sub("call"), sub("location")
-    alert_id = _first_str(data.get("alert_id"), alert.get("id"), data.get("id"))
-    if alert_id is None:
-        raise WebhookPayloadError("event has no alert id")
+    # The first place that has an id decides: a top-level alert_id that is not a string is refused rather
+    # than passed over for a nested one.
+    if "alert_id" in data:
+        raw_id = data.get("alert_id")
+    elif "id" in alert:
+        raw_id = alert.get("id")
+    else:
+        raw_id = data.get("id")
+    alert_id = raw_id.strip() if isinstance(raw_id, str) else None
+    if not alert_id or not ID_RE.match(alert_id):
+        raise WebhookPayloadError("event has no valid alert id (letters, digits, '-' and '_', at most 128)")
     stamp = _first_str(data.get("timestamp"), data.get("fired_at"), data.get("created_at"), alert.get("created_at"))
     try:
         when = _ts(stamp, "timestamp") if stamp else None
@@ -231,8 +246,8 @@ def parse_first_alert_event(body: Union[bytes, str, Mapping[str, Any]],
         alert_id=alert_id,
         rule=_first_str(data.get("rule_name"), rule.get("name"), data.get("rule") if isinstance(data.get("rule"), str) else None,
                         data.get("alert_name"), alert.get("rule_name"), alert.get("name")),
-        location_id=_first_str(data.get("location_id"), loc.get("id"), alert.get("location_id")),
-        call_id=_first_str(data.get("call_id"), call.get("id"), alert.get("call_id")),
+        location_id=_plain_id(_first_str(data.get("location_id"), loc.get("id"), alert.get("location_id"))),
+        call_id=_plain_id(_first_str(data.get("call_id"), call.get("id"), alert.get("call_id"))),
         timestamp=when,
         is_test=data.get("is_test") is True,
         raw=dict(data),
@@ -240,9 +255,11 @@ def parse_first_alert_event(body: Union[bytes, str, Mapping[str, Any]],
 
 
 class DedupStore(Protocol):
-    """Remembers which keys were seen. ``add`` returns True when the key is new."""
+    """Remembers delivery keys. ``has`` only checks; ``add`` records (after your durable write)."""
 
-    def add(self, key: str) -> bool: ...
+    def has(self, key: str) -> bool: ...
+
+    def add(self, key: str) -> None: ...
 
 
 class MemoryDedupStore:
@@ -253,15 +270,19 @@ class MemoryDedupStore:
         self._keys: "OrderedDict[str, None]" = OrderedDict()
         self._lock = threading.Lock()
 
-    def add(self, key: str) -> bool:
+    def has(self, key: str) -> bool:
         with self._lock:
             if key in self._keys:
                 self._keys.move_to_end(key)
-                return False
+                return True
+            return False
+
+    def add(self, key: str) -> None:
+        with self._lock:
             self._keys[key] = None
+            self._keys.move_to_end(key)
             if len(self._keys) > self.max_size:
                 self._keys.popitem(last=False)
-            return True
 
 
 def _canonical_hash(body: Any) -> str:
@@ -299,8 +320,9 @@ def delivery_key(event: Any) -> str:
     """The identity of one exact delivery: event type, location, call (or alert) id, and a SHA-256 of the
     canonical JSON body. A re-delivery of the same content has the same key; a later delivery with
     newer data does not."""
-    if isinstance(event, str) and not event.lstrip().startswith("{"):
-        return "id:" + event.strip()  # a bare id (an alert id): alerts do not change once raised
+    if isinstance(event, str) and not event.lstrip("\ufeff \t\r\n").startswith("{"):
+        raise InvalidRequestError("seen(event) and remember(event) take the event, its parsed body or the "
+                                  "raw request body, not an id: an id alone cannot tell newer data apart")
     ev = _as_event(event)
     if isinstance(ev, AfterCallEvent):
         return f"{ev.type}:{ev.location_id}:{ev.call.id}:{_canonical_hash(ev.raw)}"
@@ -310,32 +332,47 @@ def delivery_key(event: Any) -> str:
 
 
 class Deduplicator:
-    """Spots exact re-deliveries, and never hides newer data.
+    """Recognises an exact re-delivery, and never hides newer data or loses an event.
 
-    ``is_duplicate(event)`` is True only when the same delivery arrives again: the same event type,
-    location and call id **and** the same content (a SHA-256 of the canonical JSON body, because the
-    payload carries no per-delivery version). A later delivery for the same call with changed content
-    is not a duplicate: store it under ``upsert_key(event)`` (the call id) and replace the earlier copy.
+    Check, store, then remember::
 
-    It accepts an event object, a parsed body or the raw request bytes. A bare string that is not JSON
-    is taken as an exact id (for First Alert alert ids). The same name and meaning in every SDK:
-    ``is_duplicate`` (Python), ``isDuplicate`` (PHP, TypeScript).
+        if dedup.seen(event):                      # an exact re-delivery you already stored
+            return 204
+        store.upsert(upsert_key(event), event)     # your durable write, keyed on the call id
+        dedup.remember(event)                      # only after the write succeeded
+        return 204                                 # on a storage failure answer 5xx and do not remember
 
-    The default store is in memory, per process: with more than one worker or process, pass a shared
-    ``store`` whose ``add(key)`` returns True only for a new key (for example a cache's set-if-absent
-    with an expiry).
+    ``seen`` only checks; it records nothing, so a delivery whose storage failed is processed again
+    when the sender retries. A delivery's identity is its event type, location and call (or alert) id
+    **and** its content (a SHA-256 of the canonical JSON body: the payload carries no per-delivery
+    version). A later delivery for the same call with changed content is not seen: upsert it.
+
+    Takes an event object, a parsed body or the raw request bytes; a string that is not JSON is
+    refused (InvalidRequestError), because an id alone cannot tell newer data apart. The same names in
+    every SDK: ``seen``/``remember`` (Python), ``seen``/``remember`` (PHP, TypeScript).
+
+    The default store is in memory, per process: with more than one worker or process pass a shared
+    ``store`` with ``has(key)`` and ``add(key)``, for example a cache key with an expiry.
     """
 
     def __init__(self, max_size: int = 10_000, store: Optional[DedupStore] = None):
         self.store = store or MemoryDedupStore(max_size)
 
-    def is_duplicate(self, event: Union[AfterCallEvent, FirstAlertEvent, bytes, str, Mapping[str, Any]]) -> bool:
-        """True for an exact re-delivery; otherwise records the delivery and returns False."""
-        if event is None or event == "" or event == b"":
-            raise ValueError("an event is required")
-        return not self.store.add(delivery_key(event))
+    def seen(self, event: Union[AfterCallEvent, FirstAlertEvent, bytes, str, Mapping[str, Any]]) -> bool:
+        """True when this exact delivery was remembered before. Records nothing."""
+        return bool(self.store.has(delivery_key(_present(event))))
+
+    def remember(self, event: Union[AfterCallEvent, FirstAlertEvent, bytes, str, Mapping[str, Any]]) -> None:
+        """Record this delivery. Call it after your durable write succeeded."""
+        self.store.add(delivery_key(_present(event)))
 
     @staticmethod
     def upsert_key(event: Union[AfterCallEvent, FirstAlertEvent, bytes, str, Mapping[str, Any]]) -> str:
         """The call id (After Call) or alert id (First Alert) to store the delivery under."""
         return upsert_key(event)
+
+
+def _present(event: Any) -> Any:
+    if event is None or event == "" or event == b"":
+        raise InvalidRequestError("an event is required")
+    return event

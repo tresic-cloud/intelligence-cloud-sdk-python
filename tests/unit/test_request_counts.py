@@ -10,7 +10,8 @@ from intelligence_cloud.testing import FakeAPI
 # helper -> (1-team customer, 10-team customer); each measured with a fresh client, so GET /me is included
 EXPECTED = {
     "create_customer": (35, 35),
-    "add_team (each further team)": (None, 21),
+    "add_team (2nd team)": (None, 21),
+    "add_team (10th team)": (None, 21),
     "create_customer, re-run": (19, 19),
     "add_base_user": (36, 90),
     "add_base_manager (every team)": (29, 137),
@@ -36,14 +37,16 @@ def measure(teams: int) -> dict:
     start = len(api.requests)
     cust = api.client(role="admin").accounts.create_customer(_spec())
     out["create_customer"] = len(api.requests) - start
-    if teams > 1:
+    out["add_team (2nd team)"] = out["add_team (10th team)"] = None
+    for i in range(1, teams):
         start = len(api.requests)
         api.client(role="admin").accounts.add_team(cust, ic.TeamSpec(
-            "Riverbend - Team 2", "101 River Rd", "Springfield", "IL", "US", "62701", "service-providers"),
-            ic.ConnectorSpec.netsapiens("https://pbx.example.com/ns-api/v2", "riverbend2.example.com", "example-key"))
-        out["add_team (each further team)"] = len(api.requests) - start
-    else:
-        out["add_team (each further team)"] = None
+            f"Riverbend - Team {i + 1}", f"{100 + i} River Rd", "Springfield", "IL", "US", "62701", "service-providers"),
+            ic.ConnectorSpec.netsapiens("https://pbx.example.com/ns-api/v2", f"riverbend{i + 1}.example.com", "example-key"))
+        if i == 1:
+            out["add_team (2nd team)"] = len(api.requests) - start
+        if i == 9:
+            out["add_team (10th team)"] = len(api.requests) - start
     start = len(api.requests)
     api.client(role="admin").accounts.create_customer(ic.CustomerSpec(**{**vars(_spec()), "company_id": cust.company_id}))
     out["create_customer, re-run"] = len(api.requests) - start

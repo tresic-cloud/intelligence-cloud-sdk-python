@@ -206,7 +206,8 @@ class AccountError(IntelligenceCloudError):
             seen.add(id(err))
             if isinstance(err, error_type):
                 return err
-            err = getattr(err, "cause", None) or err.__cause__
+            nxt = getattr(err, "cause", None)
+            err = nxt if isinstance(nxt, BaseException) else err.__cause__
         return None
 
 

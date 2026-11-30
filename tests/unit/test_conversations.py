@@ -30,23 +30,23 @@ def call_row(i=0, **kw):
 @pytest.fixture
 def api():
     a = FakeAPI(role="frontline_user")
-    a.me_extra = {"email": "jordan.reyes@example.com", "first_name": "Jordan", "last_name": "Reyes",
+    a._me_extra = {"email": "jordan.reyes@example.com", "first_name": "Jordan", "last_name": "Reyes",
                   "company_id": new_id(), "location_ids": [LOC]}
-    a.visible_locations = [{"id": LOC, "location_name": "Riverbend - Main"},
+    a._visible_locations = [{"id": LOC, "location_name": "Riverbend - Main"},
                            {"id": MGMT, "location_name": "Riverbend Auto Group - Management"}]
-    a.call_rows = [call_row()]
-    a.call_details[CALL] = dict(call_row(), analysis={
+    a._call_rows = [call_row()]
+    a._call_details[CALL] = dict(call_row(), analysis={
         "summary": {"text": SUMMARY, "key_points": ["Billed twice"], "action_items": ["Refund"]},
         "sentiment": {"overall": "negative"}, "topics": [{"name": "Billing"}]},
         tasks=[{"id": new_id(), "title": "Call back", "status": "pending", "due_date": "2026-11-03"}],
         vcon={"recording_url": "https://media.example.com/rec?sig=SECRET", "recording_url_expires_at": "2026-11-02T18:41:07Z"})
-    a.alert_rows = [{"id": ALERT, "call_id": CALL, "call_date": "2026-11-02T16:41:07Z", "caller_name": "Morgan Diaz",
+    a._alert_rows = [{"id": ALERT, "call_id": CALL, "call_date": "2026-11-02T16:41:07Z", "caller_name": "Morgan Diaz",
                      "caller_number": "+15555550142", "callee_name": "Jordan Reyes", "callee_number": "2102",
                      "summary": SUMMARY, "sentiment": "negative", "sentiment_score": -46,
                      "keywords": ["Upset Customer"], "topics": []}]
-    a.task_rows = [{"id": new_id(), "title": "Call back", "status": "pending", "due_date": "2026-11-03",
+    a._task_rows = [{"id": new_id(), "title": "Call back", "status": "pending", "due_date": "2026-11-03",
                     "call_id": CALL}, {"id": new_id(), "title": "Done", "status": "done", "call_id": CALL}]
-    a.insights = {"stats": {"total_calls": 10, "answered_calls": 8, "unanswered_calls": 2},
+    a._insights = {"stats": {"total_calls": 10, "answered_calls": 8, "unanswered_calls": 2},
                   "topic_call_volumes": [{"name": "Billing", "slug": "billing", "call_count": 4}],
                   "trending_topics": [{"name": "Billing", "slug": "billing", "call_count": 4, "percentage_change": 50,
                                        "previous_call_count": 2, "trend_data": []},
@@ -55,7 +55,7 @@ def api():
 
 
 def data_requests(api):
-    return [p for _, p in api.calls if not p.endswith("/me")]
+    return [p for _, p in api._calls if not p.endswith("/me")]
 
 
 def test_caller_numbers_are_masked_by_default(api):
@@ -111,7 +111,7 @@ def test_limits_are_enforced_before_any_request(api):
 
 
 def test_calls_follow_pages_up_to_the_limit(api):
-    api.call_rows = [call_row(i) for i in range(260)]
+    api._call_rows = [call_row(i) for i in range(260)]
     conv = api.client().conversations
     assert len(conv.calls(limit=150)) == 150
     assert api.count("GET", r"/calls") == 2
@@ -120,12 +120,12 @@ def test_calls_follow_pages_up_to_the_limit(api):
 
 def test_day_window(api):
     api.client().conversations.calls(day=date(2026, 11, 2), team=LOC)
-    _, path, _ = api.bodies[-1]
+    _, path, _ = api._bodies[-1]
     assert path.endswith("/calls")
 
 
 def test_administrator_login_gets_wrong_login_error(api):
-    api.role = "reseller_admin"
+    api._role = "reseller_admin"
     conv = api.client().conversations
     for fn in (conv.calls, conv.me, conv.teams, conv.open_tasks, conv.alerts, lambda: conv.brief(CALL),
                lambda: conv.transcript(CALL), lambda: conv.caller_history("5555550142"),

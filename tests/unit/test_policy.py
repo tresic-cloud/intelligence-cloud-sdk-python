@@ -270,21 +270,63 @@ def test_deduplicator_rule():
     body = json.loads(SAMPLE.read_text())
     d = ic.Deduplicator()
     raw = json.dumps(body).encode()
-    assert d.is_duplicate(raw) is False
-    assert d.is_duplicate(raw) is True  # identical re-delivery
-    assert d.is_duplicate(ic.parse_after_call_event(raw)) is True  # the same delivery, parsed
-    assert d.is_duplicate(json.dumps(body, indent=2, sort_keys=True)) is True  # formatting does not matter
+    assert d.seen(raw) is False
+    assert d.seen(raw) is False  # seen() only checks: nothing is recorded until remember()
+    d.remember(raw)
+    assert d.seen(raw) is True  # identical re-delivery
+    assert d.seen(ic.parse_after_call_event(raw)) is True  # the same delivery, parsed
+    assert d.seen(json.dumps(body, indent=2, sort_keys=True)) is True  # formatting does not matter
+    assert d.seen("\ufeff" + json.dumps(body)) is True and d.seen(b"\xef\xbb\xbf" + raw) is True  # a BOM
     newer = json.loads(json.dumps(body))
     newer["summary"]["text"] = "Updated summary."
-    assert d.is_duplicate(newer) is False  # same call, newer data: never dropped
+    assert d.seen(newer) is False  # same call, newer data: never dropped
     assert ic.upsert_key(newer) == body["call"]["id"] == d.upsert_key(raw)
     other = json.loads(json.dumps(body))
     other["call"]["id"] = "0193b6d0-0000-7a3b-8c4d-000000000002"
-    assert d.is_duplicate(other) is False  # different call
+    assert d.seen(other) is False  # different call
     alert = {"alert_id": "0193b6e1-1e2f-7a3b-8c4d-5e6f7a8b9c02", "rule_name": "Upset Customer"}
-    assert d.is_duplicate(alert) is False and d.is_duplicate(json.dumps(alert)) is True
-    assert ic.upsert_key(alert) == alert["alert_id"]
-    assert d.is_duplicate("0193b6e1-alert") is False and d.is_duplicate("0193b6e1-alert") is True  # a bare id
+    d.remember(alert)
+    assert d.seen(json.dumps(alert)) is True and ic.upsert_key(alert) == alert["alert_id"]
+
+
+def test_an_id_alone_is_refused():
+    d = ic.Deduplicator()
+    for bare in (json.loads(SAMPLE.read_text())["call"]["id"], "0193b6e1-alert"):
+        with pytest.raises(ic.InvalidRequestError) as e:
+            d.seen(bare)
+        assert "seen(event)" in str(e.value)
+        with pytest.raises(ic.InvalidRequestError):
+            d.remember(bare)
+    assert not hasattr(d, "is_duplicate")
+
+
+def test_a_failed_store_is_processed_again_on_retry():
+    """The receiver pattern: if seen -> 2xx; upsert; remember; 2xx. A storage failure answers 5xx unremembered."""
+    d = ic.Deduplicator()
+    stored, fail = {}, {"next": True}
+
+    def receive(body: bytes) -> int:
+        ev = ic.parse_after_call_event(body)
+        if d.seen(ev):
+            return 204
+        try:
+            if fail["next"]:
+                fail["next"] = False
+                raise OSError("disk full")
+            stored[ic.upsert_key(ev)] = ev.raw
+        except OSError:
+            return 503
+        d.remember(ev)
+        return 204
+    raw = SAMPLE.read_bytes()
+    assert receive(raw) == 503 and stored == {}  # the store failed: not remembered
+    assert receive(raw) == 204 and len(stored) == 1  # the sender's retry is processed
+    first = dict(next(iter(stored.values())))
+    assert receive(raw) == 204 and next(iter(stored.values())) == first  # exact re-delivery skipped
+    newer = json.loads(raw)
+    newer["summary"]["text"] = "The refund was approved."
+    assert receive(json.dumps(newer).encode()) == 204
+    assert next(iter(stored.values()))["summary"]["text"] == "The refund was approved."  # newer data replaces
 
 
 def test_deduplicator_uses_a_shared_store():
@@ -292,12 +334,13 @@ def test_deduplicator_uses_a_shared_store():
         def __init__(self):
             self.keys = set()
 
+        def has(self, key):
+            return key in self.keys
+
         def add(self, key):
-            if key in self.keys:
-                return False
             self.keys.add(key)
-            return True
     store = Shared()
     a, b = ic.Deduplicator(store=store), ic.Deduplicator(store=store)
     raw = SAMPLE.read_bytes()
-    assert a.is_duplicate(raw) is False and b.is_duplicate(raw) is True
+    a.remember(raw)
+    assert b.seen(raw) is True

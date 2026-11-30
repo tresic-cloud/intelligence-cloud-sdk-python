@@ -49,7 +49,7 @@ admin = Client(os.environ["IC_ADMIN_EMAIL"], os.environ["IC_ADMIN_PASSWORD"])
 data = Client(os.environ["IC_USER_EMAIL"], os.environ["IC_USER_PASSWORD"])
 ```
 
-`Client(email, password, *, base_url="https://app.intelligence.cloud/api/v1", token_store=None, timeout=30, ...)`: email and password first (by position or keyword), everything else by keyword; also `user_agent=` (prefixed to the SDK's own), `max_retries=3`, `login_rate_limit_wait=60` (seconds; `0` raises `RateLimitError` at once, better inside a web request) and `keep_unknown_fields=False` (see "Rules the SDK applies for you"), `mask_numbers=True` and `app_url="https://app.intelligence.cloud"` (see "Conversation layer"). `base_url` must be `https://` (`http://` only for `localhost`). If you pass your own `transport=`, keep certificate verification on.
+`Client(email, password, *, base_url="https://app.intelligence.cloud/api/v1", token_store=None, timeout=30, ...)`: email and password first (by position or keyword), everything else by keyword; also `user_agent=` (prefixed to the SDK's own), `max_retries=3`, `login_rate_limit_wait=60` (seconds; `0` raises `RateLimitError` at once, better inside a web request) and `keep_unknown_fields=False` (see "Rules the SDK applies for you"), `mask_numbers=True` and `app_url="https://app.intelligence.cloud"` (see "Conversation layer"), and `deadline=120` (see "Retries"; `clock=` replaces the clock for tests). `base_url` must be `https://` (`http://` only for `localhost`). If you pass your own `transport=`, keep certificate verification on.
 
 ### Sign-in, tokens and sign-out
 
@@ -263,13 +263,13 @@ One policy, the same in every SDK:
 |---|---|
 | Network failure (no connection, timeout) or 5xx on a read, update, delete, or user create (which carries an idempotency key, reused on every try) | Retries up to `max_retries` (3) times with exponential backoff and jitter: about 0.5, 1 and 2 seconds plus up to half again |
 | The same on sign-in | Retried the same way |
-| The same on token renewal | 5xx retried; a network failure retried only when the request never left (a refresh token is used once and must never be sent twice) |
+| Token renewal | The refresh token is sent again **only** after a 429 (the server did not use it) or after a network failure that provably never left this machine (no connection made, no free connection in the pool, a request that could not be written). Any other outcome (a 5xx, a timeout after the request left, an unreadable answer) may have used it: it is never resent, and the client signs in instead. Sending a used refresh token ends every session of that login |
 | Network failure or 5xx on any other create | Not retried: the error is raised, so nothing is created twice |
 | 429 with `Retry-After` within the limit (60 s; for sign-in, `login_rate_limit_wait`, default 60 s) | Waits `Retry-After` (backoff when absent), then retries; sign-in waits once |
 | 429 with `Retry-After` above the limit | Raises `RateLimitError` at once with `.retry_after` set; it never waits first and then fails |
 | 401 on a request | Renews the token once and retries |
 
-Worst case with the defaults (`timeout=30`, `max_retries=3`), one call can block for about: **2 minutes 5 seconds** when the network fails every try (4 tries × 30 s timeout + about 5 s of backoff); **3 minutes** when every try answers 429 with `Retry-After: 60` (3 waits of 60 s); and **1 minute** more on the first call if sign-in answers 429 within `login_rate_limit_wait`. Inside a web request, pass `login_rate_limit_wait=0`, a smaller `timeout` and `max_retries=1`.
+**Bounds.** One API request, including the sign-in or token renewal it needs and every retry and wait, never runs past **`deadline`** (default **120 seconds**). When the time left cannot cover the next wait, the client stops at once: `RateLimitError` (with `.retry_after`) after a 429, `NetworkError` with `kind` `"timeout"` after network failures, or the last 5xx as an `ApiError`. Each attempt gets at most `timeout` (30 s) or the time left, whichever is less, split across httpx's phases (connect 20%, write 20%, read 50%, pool 10%); a response that keeps sending bytes slowly can still outlast `timeout`, because httpx times the gap between reads, not the whole read, but never the deadline beyond one such gap. Helpers that make many requests (`create_customer`) apply the deadline to each request. Connector settle waits are not counted: they have their own `timeout` (600 s). Inside a web request, pass a smaller `deadline` (for example 10), `login_rate_limit_wait=0` and `max_retries=1`.
 
 ## Error handling
 
@@ -336,8 +336,8 @@ admin.intelligence.test_first_alert_webhook(location_id)
 - `parse_after_call_event` refuses bodies over 256 KB (`PayloadTooLargeError`: answer 413) and returns `UnknownEvent` for event types it doesn't handle: answer 2xx and ignore them. Answer 400 only for a body that isn't JSON or a malformed After Call event, and 404 for a wrong token.
 - Treat an event as a notification. Before you write anything from it into another system, read the call with `get_call(event.call.id)` using your frontline integration user; a `NotFoundError` means drop the event.
 - **Store by call id and upsert.** The same call can arrive again (retries, calls with several legs), and **a later delivery can carry newer data**: it replaces the earlier one. Store each delivery durably under `upsert_key(event)` (the call id) before acknowledging. Never drop a delivery because its call id was seen before.
-- `Deduplicator.is_duplicate(event)` is True only for an **exact re-delivery**: the same event type, location and call id and the same content (a SHA-256 of the canonical JSON body, because the payload carries no version marker). A later delivery with newer data is not a duplicate. It takes an event, a parsed body or the raw bytes. Use it to skip repeat work, never to skip an update.
-- Its default store is **in memory and per process**: with more than one worker or process it misses repeats the others saw. Pass a shared store whose `add(key)` returns True only for a new key, for example `Deduplicator(store=RedisStore(redis_client))` where `RedisStore.add` is `return bool(r.set("ic:" + key, 1, nx=True, ex=86400))`.
+- **Check, store, remember.** `Deduplicator.seen(event)` only checks whether this exact delivery was remembered; `remember(event)` records it and is called **after** your durable write. In order: parse → if `seen(event)`: answer 2xx → upsert under `upsert_key(event)` → `remember(event)` → answer 2xx. If the write fails, answer 5xx and do not remember: the sender's retry is then processed. An exact re-delivery is the same event type, location and call id with the same content (a SHA-256 of the canonical JSON body, because the payload carries no version marker); a later delivery with newer data is not seen. It takes an event, a parsed body or the raw bytes; a plain id is refused, because an id alone cannot tell newer data apart.
+- Its default store is **in memory and per process**: with more than one worker or process it misses deliveries the others remembered. Pass a shared store with `has(key)` and `add(key)`, for example `Deduplicator(store=RedisStore(r))` where `has` is `return bool(r.exists("ic:" + key))` and `add` is `r.set("ic:" + key, 1, ex=86400)`.
 - To test locally, post the sample event: `curl -X POST http://localhost:8080/ic/after-call/$IC_WEBHOOK_TOKEN -H 'Content-Type: application/json' -d @examples/after-call-sample.json`, or run `python examples/webhook_receiver.py --self-test` (from the source distribution).
 
 FastAPI:
@@ -366,9 +366,14 @@ async def after_call(token: str, request: Request, background: BackgroundTasks):
         raise HTTPException(status_code=413)
     except WebhookPayloadError:
         raise HTTPException(status_code=400)
-    if isinstance(event, AfterCallEvent) and not event.is_test and not dedup.is_duplicate(event):
+    if not isinstance(event, AfterCallEvent) or event.is_test or dedup.seen(event):
+        return {"ok": True}                          # other types, tests and exact re-deliveries
+    try:
         store.upsert(upsert_key(event), event.raw)   # durable, keyed on the call id: newer data replaces older
-        background.add_task(handle, upsert_key(event))  # read the call with get_call, then upsert your copy
+    except StorageError:
+        raise HTTPException(status_code=503)         # not remembered: the sender's retry is processed
+    dedup.remember(event)                            # only after the write
+    background.add_task(handle, upsert_key(event))   # read the call with get_call, then upsert your copy
     return {"ok": True}
 ```
 
@@ -398,11 +403,11 @@ def after_call(token):
     return {"ok": True}
 ```
 
-`is_duplicate` has the same name and meaning in all three SDKs (`isDuplicate` in PHP and TypeScript). The in-memory store keeps the last 10,000 delivery keys.
+`seen` and `remember` have the same names and meaning in all three SDKs. The in-memory store keeps the last 10,000 delivery keys.
 
 ### Receive First Alert
 
-The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the time. **The First Alert payload is not final yet.** `parse_first_alert_event` returns a `FirstAlertEvent`: `alert_id` (any non-empty string under `alert_id`, `alert.id` or `id`), and `rule`, `location_id`, `call_id` and `timestamp` when the delivery carries them in the shapes known today; `raw` holds the whole payload. Take the alert id, answer 2xx at once, then fetch the alert and its call with a login in every alert group:
+The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the time. **The First Alert payload is not final yet.** `parse_first_alert_event` returns a `FirstAlertEvent`: `alert_id` (letters, digits, `-` and `_`, at most 128 characters, under `alert_id`, else `alert.id`, else `id`; the first present decides, and anything else is refused), and `rule`, `location_id`, `call_id` and `timestamp` when the delivery carries them in the shapes known today; `raw` holds the whole payload. Take the alert id, answer 2xx at once, then fetch the alert and its call with a login in every alert group:
 
 ```python
 @app.post("/ic/alerts/{token}")
@@ -410,13 +415,15 @@ async def first_alert(token: str, request: Request, background: BackgroundTasks)
     if not hmac.compare_digest(token.encode(), ALERT_TOKEN.encode()):   # IC_ALERT_WEBHOOK_TOKEN, 32+ characters
         raise HTTPException(status_code=404)
     try:
-        alert_id = parse_first_alert_event(await request.body()).alert_id
+        event = parse_first_alert_event(await request.body())
     except PayloadTooLargeError:
         raise HTTPException(status_code=413)
     except WebhookPayloadError:
         raise HTTPException(status_code=400)
-    if not alert_dedup.is_duplicate(alert_id):          # a bare alert id is an exact key: alerts do not change
-        background.add_task(handle_alert, alert_id)
+    if not alert_dedup.seen(event):
+        alert_queue.put(event.alert_id)                 # durable
+        alert_dedup.remember(event)                     # after the write
+        background.add_task(handle_alert, event.alert_id)
     return {"ok": True}
 
 def handle_alert(alert_id: str):
@@ -429,8 +436,9 @@ If your receiver was unavailable, read the window you missed once and skip alert
 
 ```python
 for alert in data.intelligence.iter_alerts(date_from=went_down - timedelta(minutes=30), date_to=came_back):
-    if not alert_dedup.is_duplicate(alert["id"]):
+    if alert["id"] not in handled:                     # your own store of handled alert ids
         handle_alert(alert["id"])
+        handled.add(alert["id"])
 ```
 
 Alerts are dated by their call, so start the window 30 minutes before the receiver went down.
@@ -482,11 +490,14 @@ def test_resumes_after_a_stop():
 | `seed_customer(*, teams=1, people=True)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `company_id`, `base_users`, `managers`) |
 | `seed_calls(n=3, *, location_id=None, day=None, alerts=True, tasks=True)` | Fictional calls with details, tasks and alerts (555-01xx numbers). Returns the call ids, newest first |
 | `connector_outcome` | `"active"`, `"connected"`, `"error"` or `"stuck"` (never settles) for connectors created from now on |
-| `fail_write(nth=1, status=400)`, `network_down(down=True)`, `rate_limit(count=1, retry_after=1)` | Failures your code must handle |
-| `requests`, `writes`, `writes_since(start)`, `count(method, path_regex)`, `reset_log()` | The request log (sign-in not included) |
+| `fail_next(status=None, *, network=None, method=None, path=None, retry_after=None)` | The next matching request fails once: an HTTP status, or `network="connect"` (never left), `"read_timeout"`, `"write_timeout"` or `"undecodable"`. A renewal that fails any way but "connect" has used its token |
+| `fail_write(nth=1, status=400)`, `network_down(down=True)`, `rate_limit(count=1, retry_after=1)`, `expire_access_tokens()` | Simpler knobs: the nth write fails; no network; 429s; every access token expires (the next call renews) |
+| `requests`, `writes`, `writes_since(start)`, `count(method, path_regex)`, `reset_log()`, `auth_log` | The request log (sign-in and renewal are in `auth_log`: "login", "refresh", and "refresh_reused" when a used refresh token was sent again, which ends every session of that login, as on the platform) |
 | `products(uid, lid)`, `numbers(uid, connector_id=None)`, `fa_numbers(lid)`, `ih_numbers(lid)`, `group_members(lid, name)` | State to assert on |
 
-With `strict=True` the fake refuses what the published spec does not define, with the API's error shape: an unknown path or method (404), an unknown query parameter (400), a body missing a required field (422). It checks paths, methods, query names and top-level required body fields; it does not check value formats or nested fields, and its data is simpler than the platform's (for example search matching). Code that passes against it still needs one run against a test company before release.
+That table is the whole supported surface; anything else on `FakeAPI` starts with an underscore and may change. `client(transport=...)` is refused.
+
+**Strict mode** (`strict=True`) answers with the API's error shape when a request is not what the published spec defines: an unknown path or method (404); an unknown query parameter, or a query value of the wrong type (whole number, true/false), outside its enum or range, or not in its format (uuid, date-time) (400); a body missing a required top-level field, carrying a top-level field the spec does not define, or with a top-level value of the wrong JSON type, outside its enum or not in its format, including each item of a top-level list (422). It does **not** check nested objects, rules that join several fields, or how the platform searches and sorts, and it can only refuse what the spec states (for example the spec gives no list of user roles). Code that passes against it still needs one run against a test company before release.
 
 ## Running helpers from more than one process
 
@@ -520,7 +531,8 @@ Measured against `intelligence_cloud.testing` with a fresh client (one `GET /me`
 
 | Helper | 1-team customer | 10-team customer |
 |---|---|---|
-| `create_customer` (first run, one team) | 35 | 35, plus 21 for each `add_team` (224 in all) |
+| `create_customer` (first run, one team) | 35 | 35 |
+| `add_team` (the 2nd team; the 10th team) | n/a | 21; 21 (224 for all ten teams) |
 | `create_customer`, re-run | 19 | 19 |
 | `add_base_user` (customer passed as a company id) | 36 | 90 |
 | `add_base_manager` (on every team) | 29 | 137 |
@@ -528,7 +540,7 @@ Measured against `intelligence_cloud.testing` with a fresh client (one `GET /me`
 | `calls` (one page) | 2 | 2 |
 | `brief` | 3 | 3 |
 
-The counts assume two Base Users per team and one manager. At 5 a second a 10-team `add_base_manager` takes about 30 seconds; the client's retries absorb short 429 bursts.
+The counts assume two Base Users per team and one manager, a connector that settles at its first check, and the customer passed as an object to `add_team`. **Each further 10 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a 10-team `add_base_manager` takes about 30 seconds; the client's retries absorb short 429 bursts.
 
 ## Examples
 
