@@ -39,6 +39,9 @@ def check_args(spec: ToolSpec, args: Optional[Dict[str, Any]]) -> Dict[str, Any]
             lo, hi = schema.get("minimum"), schema.get("maximum")
             if (lo is not None and value < lo) or (hi is not None and value > hi):
                 raise bad(f"{name}: from {lo} to {hi}.")
+        elif kind == "boolean":
+            if not isinstance(value, bool):
+                raise bad(f"{name}: true or false.")
         elif kind == "string":
             if not isinstance(value, str) or not value.strip():
                 raise bad(f"{name}: text.")

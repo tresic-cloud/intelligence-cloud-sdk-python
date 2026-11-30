@@ -8,9 +8,10 @@ from intelligence_cloud.connector import policy
 from intelligence_cloud.connector.tools import registry
 from intelligence_cloud.connector.tools.registry import SCALAR, project, tools_for
 
-STRICT = ["find_calls", "call", "caller_history", "open_tasks", "alerts", "alert", "whoami", "topics", "open_in_app"]
+STRICT = ["find_calls", "call", "caller_history", "open_tasks", "alerts", "alert", "whoami", "topics", "open_in_app",
+          "trends", "call_facts"]
 OPEN = ["find_calls", "call", "caller_history", "open_tasks", "alerts", "alert", "transcript", "recording_link",
-        "whoami", "topics", "open_in_app"]
+        "whoami", "topics", "open_in_app", "trends", "call_facts"]
 
 
 def ok(result):
@@ -53,7 +54,7 @@ def test_every_tool_schema_is_closed_and_read_only():
     for t in tools_for(False):
         schema = t.input_schema()
         assert schema["type"] == "object" and schema["additionalProperties"] is False
-        assert t.kind in (registry.CONTENT, registry.AGGREGATE)
+        assert t.kind in (registry.CONTENT, registry.AGGREGATE, registry.ANALYSIS)
 
 
 @pytest.mark.parametrize("who", ["manager", "user"])
@@ -148,7 +149,8 @@ def test_every_returned_field_is_declared(signed_in):
     aid = ok(c.call("alerts"))["alerts"][0]["id"]
     calls = {"whoami": {}, "find_calls": {}, "call": {"call_id": cid}, "caller_history": {"number": "5555550100"},
              "open_tasks": {}, "alerts": {}, "alert": {"alert_id": aid}, "transcript": {"call_id": cid},
-             "recording_link": {"call_id": cid}, "topics": {}, "open_in_app": {"kind": "call", "id": cid}}
+             "recording_link": {"call_id": cid}, "topics": {}, "open_in_app": {"kind": "call", "id": cid},
+             "trends": {"split": "sentiment", "compare": True}, "call_facts": {}}
     wrapper = {"untrusted_content", "notice", "budget_left_today"}
     for spec in tools_for(False):
         data = ok(c.call(spec.name, calls[spec.name]))
@@ -182,7 +184,7 @@ def test_bad_arguments_are_refused_before_any_request(signed_in, name, args, cod
 
 def test_limit_cap_is_fifty():
     for t in tools_for(False):
-        if "limit" in t.params:
+        if "limit" in t.params and t.kind == registry.CONTENT:
             assert t.params["limit"]["maximum"] == policy.MAX_LIST == 50
 
 

@@ -32,7 +32,7 @@ from .guard import ReadOnlyTransport, quiet_logging
 from .reads import ReadOnlyConversations
 from .session import KeychainSession, default_keyring, session_client
 from .tools.common import check_args
-from .tools.registry import CONTENT, Allowance, ToolSpec, by_name, project, tools_for
+from .tools.registry import ANALYSIS, CONTENT, Allowance, ToolSpec, by_name, project, tools_for
 
 SESSION_FILE = "session.json"  # a random marker of the current sign-in; no token, no email
 
@@ -184,6 +184,8 @@ class Connector:
         args = check_args(spec, arguments if isinstance(arguments, dict) else {})
         reads, me = self._gate()
         uid = me.user_id
+        if spec.kind == ANALYSIS:
+            return self._analysis(spec, args, reads, uid)
         if spec.kind == CONTENT:
             kind, cost = budgets.CONTENT, spec.cost
             most = max(1, spec.most(args)) * cost
@@ -207,6 +209,40 @@ class Connector:
                                        "left": usage.left, "limit": usage.limit}
         return result
 
+    def _analysis(self, spec: ToolSpec, args: Dict[str, Any], reads: ReadOnlyConversations,
+                  uid: str) -> Dict[str, Any]:
+        """Analysis tools: one request from the analysis budget plus what ``spec.charges`` asks for (rows scanned,
+        fact rows), each reserved before the tool runs and refunded by what it used (all of it on failure)."""
+        wanted = {budgets.ANALYSIS: (1, 1)}
+        wanted.update(spec.charges(args) if spec.charges else {})
+        held: Dict[str, budgets.Reservation] = {}
+        try:
+            for kind, (most, need) in wanted.items():
+                if most > 0 or need > 0:
+                    held[kind] = self.budget.reserve(uid, kind, most, need=need)
+            out = spec.run(reads, args, Allowance(items=0, budget={k: r.amount for k, r in held.items()}))
+        except BaseException:
+            for r in held.values():
+                self.budget.refund(r)
+            raise
+        used = dict(out.used)
+        used[budgets.ANALYSIS] = 1
+        left: Dict[str, Any] = {}
+        for kind, r in held.items():
+            u = self.budget.refund(r, r.amount - min(r.amount, max(0, used.get(kind, 0))))
+            left[kind] = {"left": u.left, "limit": u.limit}
+        data = project(out.data, spec.fields)
+        result: Dict[str, Any] = {}
+        if out.content:
+            result[policy.UNTRUSTED_FIELD] = True
+            result["notice"] = policy.UNTRUSTED_NOTICE
+        result.update(data)
+        result["budget_left_today"] = {"kind": "analysis", "left": left[budgets.ANALYSIS]["left"],
+                                       "limit": left[budgets.ANALYSIS]["limit"],
+                                       "rows_scanned_left": left.get(budgets.SCANNED, {}).get("left"),
+                                       "fact_rows_left": left.get(budgets.FACTS, {}).get("left")}
+        return result
+
     # ------------------------------------------------------------------ status (for the terminal)
     def status(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {"strict": self.keychain.strict(), "signed_in": False}
@@ -219,7 +255,7 @@ class Connector:
             h = self.health(reads)
             out["health"] = {"ok": h.ok, "state": h.state, "message": h.message}
             out["budget"] = {}
-            for k in (budgets.CONTENT, budgets.AGGREGATE):
+            for k in budgets.LIMITS:
                 u = self.budget.usage(me.user_id, k)
                 out["budget"][k] = {"used": u.used, "left": u.left, "limit": u.limit}
         except BaseException as exc:  # noqa: BLE001

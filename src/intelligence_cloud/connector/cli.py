@@ -144,7 +144,9 @@ def cmd_status(d: Deps) -> int:
         d.say(f"Signed in as: {who}" + (f" ({email})" if email else ""))
     else:
         d.say(f"Signed in: no. {s.get('problem') or policy.SIGNED_OUT}")
-    for key, label in (("content", "Call items today"), ("aggregate", "Summary requests today")):
+    for key, label in (("content", "Call items today"), ("aggregate", "Summary requests today"),
+                       ("analysis", "Analysis requests today"), ("scanned", "Rows read for analysis today"),
+                       ("facts", "Call fact rows today")):
         b = (s.get("budget") or {}).get(key)
         if b:
             d.say(f"{label}: {b['used']} used, {b['left']} left of {b['limit']}")

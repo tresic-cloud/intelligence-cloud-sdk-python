@@ -118,14 +118,15 @@ class FakeAPI:
     and sorts; its data is simpler than the platform's. Run once against a test company before release.
 
     **Supported surface** (everything else is internal and may change): the constructor, :meth:`client`,
-    :meth:`seed_customer`, :meth:`seed_calls`, ``connector_outcome``, :meth:`settle_connector`,
+    :meth:`seed_customer`, :meth:`seed_calls`, ``connector_outcome``, ``filter_dates``, :meth:`settle_connector`,
     :meth:`fail_next`, :meth:`fail_write`, :meth:`network_down`, :meth:`rate_limit`, :meth:`expire_access_tokens`, the
     request log (:attr:`requests`, :attr:`writes`, :meth:`writes_since`, :meth:`count`,
     :meth:`reset_log`, :attr:`auth_log`) and the readers :meth:`products`, :meth:`numbers`,
     :meth:`fa_numbers`, :meth:`ih_numbers`, :meth:`group_members`.
     """
 
-    def __init__(self, *, connector_outcome: str = "active", role: str = "admin", strict: bool = True):
+    def __init__(self, *, connector_outcome: str = "active", role: str = "admin", strict: bool = True,
+                 filter_dates: bool = False):
         if connector_outcome not in CONNECTOR_OUTCOMES + ("connecting",):
             raise ValueError(f"connector_outcome: one of {CONNECTOR_OUTCOMES}")
         self.requests: List[FakeRequest] = []
@@ -135,6 +136,9 @@ class FakeAPI:
         self.connector_outcome = connector_outcome
         self._role = ROLES.get(role, role)
         self._strict = strict
+        # filter_dates=True: calls and alerts honour date_from / date_to and are listed newest first, and the
+        # Insights Hub dashboard, when no fixed dashboard was seeded, counts topics from the calls in its window.
+        self.filter_dates = filter_dates
         self._companies: Dict[str, Dict[str, Any]] = {}
         self._locations: Dict[str, Dict[str, Any]] = {}
         self._groups: Dict[str, Dict[str, Any]] = {}
@@ -1023,7 +1027,11 @@ class FakeAPI:
             lid = req.url.params.get("location_id")
             q = req.url.params.get("search")
             rows = [r for r in api._call_rows if api._in_scope(r) and (not lid or r.get("location_id") in lid.split(","))
-                    and (not q or q in (r.get("caller_number") or "") + (r.get("summary") or ""))]
+                    and (not q or q in (r.get("caller_number") or "") + (r.get("summary") or ""))
+                    and _in_window(req, r.get("call_date"), api.filter_dates)]
+            if api.filter_dates:  # newest first, as the API lists them
+                rows.sort(key=lambda r: _when(r.get("call_date")) or datetime.min.replace(tzinfo=timezone.utc),
+                          reverse=True)
             return api._paged(req, rows, "calls", {"total_calls": len(rows), "missed_calls": 0})
 
         @self._route("GET", r"/calls/([^/]+)")
@@ -1043,8 +1051,14 @@ class FakeAPI:
             # as published: caller or callee name or number, summary text, or an exact lowercase alert id
             q = (req.url.params.get("search") or "").lower()
             fields = ("caller_name", "caller_number", "callee_name", "callee_number", "summary")
+            lid = req.url.params.get("location_id")
             rows = [a for a in api._alert_rows if api._alert_in_scope(a) and (not q or a["id"] == q
-                    or any(q in str(a.get(f) or "").lower() for f in fields))]
+                    or any(q in str(a.get(f) or "").lower() for f in fields))
+                    and _in_window(req, a.get("call_date"), api.filter_dates)
+                    and (not lid or api._call_details.get(a.get("call_id"), {}).get("location_id") in lid.split(","))]
+            if api.filter_dates:
+                rows.sort(key=lambda r: _when(r.get("call_date")) or datetime.min.replace(tzinfo=timezone.utc),
+                          reverse=True)
             return api._paged(req, rows, "alerts", {"total": len(rows)})
 
         @self._route("GET", r"/tasks")
@@ -1061,7 +1075,27 @@ class FakeAPI:
             viewer = api._viewer()
             if viewer is not None and not any("insights-hub" in p for p in viewer["_products"].values()):
                 return 403, {"error": {"code": "FORBIDDEN", "message": "Insights Hub access is needed"}}
-            return 200, {"data": api._insights}
+            if api._insights or not api.filter_dates:
+                return 200, {"data": api._insights}
+            return 200, {"data": api._insights_from_calls(req)}
+
+    def _insights_from_calls(self, req: httpx.Request) -> Dict[str, Any]:
+        """Topic volumes counted from the calls in the window (and teams) the dashboard was asked for: each call
+        counts once per topic in its detail record. Used when no fixed dashboard was seeded."""
+        lid = req.url.params.get("location_id")
+        start, end = req.url.params.get("start"), req.url.params.get("end")
+        rows = [d for d in self._call_details.values() if self._in_scope(d)
+                and (not lid or d.get("location_id") in lid.split(","))
+                and _between(d.get("call_date"), start, end)]
+        counts: Dict[str, int] = {}
+        for d in rows:
+            for t in {t.get("name") for t in ((d.get("analysis") or {}).get("topics") or []) if isinstance(t, dict)}:
+                if t:
+                    counts[t] = counts.get(t, 0) + 1
+        return {"stats": {"total_calls": len(rows), "answered_calls": len(rows), "unanswered_calls": 0},
+                "topic_call_volumes": [{"name": k, "slug": k.lower().replace(" ", "-"), "call_count": v}
+                                       for k, v in sorted(counts.items())],
+                "trending_topics": []}
 
     def _viewer(self) -> Optional[Dict[str, Any]]:
         """The seeded person this request signed in as (client(as_user=...)), or None for a generic login."""
@@ -1111,6 +1145,29 @@ class FakeAPI:
                 "enabled_products": sorted(u["_products"].get(lid, set())),
                 "groups": [g["group_name"] for g in self._groups.values()
                            if g["location_id"] == lid and u["id"] in g["members"]]}
+
+
+def _when(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _between(value: Any, start: Optional[str], end: Optional[str]) -> bool:
+    """``value`` (a date-time) within [start, end], as the API filters date_from / date_to (both inclusive)."""
+    when = _when(value)
+    if when is None:
+        return not start and not end
+    lo, hi = _when(start), _when(end)
+    return (lo is None or when >= lo) and (hi is None or when <= hi)
+
+
+def _in_window(req: httpx.Request, value: Any, on: bool = True) -> bool:
+    return not on or _between(value, req.url.params.get("date_from"), req.url.params.get("date_to"))
 
 
 def _masked(value: Any) -> Any:

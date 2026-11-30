@@ -463,7 +463,7 @@ ic-connector login                            # in a terminal window: email, hid
 ic-connector status                           # who, strict mode, today's budget, device and health checks
 ```
 
-Register `ic-connector serve` as a stdio MCP server in the assistant. Tools: `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off also `transcript` and `recording_link`. Strict mode is chosen at sign-in (`ic-connector login --no-strict`, which needs the password) and stored in the keychain with the session; `ic-connector settings --strict` turns it back on.
+Register `ic-connector serve` as a stdio MCP server in the assistant. Tools: `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off also `transcript` and `recording_link`. Analysis, with budgets of its own: `trends` (counts only, by day or week over up to 92 days, split by team, direction, status, sentiment, topic or alert name, with an optional comparison) and `call_facts` (one row per call with no free text or identities, to join with your own data). Strict mode is chosen at sign-in (`ic-connector login --no-strict`, which needs the password) and stored in the keychain with the session; `ic-connector settings --strict` turns it back on.
 
 - **Read-only by construction**: tools get the conversation reads only, and the HTTP transport refuses anything but GET except sign-in and renewal.
 - **Sign-in in a terminal only**; only the refresh token and the strict choice are stored, in the OS keychain; an administrator login is refused; a renewal takes the token out of the keychain (confirmed by reading it back) and records a one-way hash of it before sending, so a used refresh token is not sent again from this computer, even after a crash; the token is put back only when the request never left or the service answered 429; `logout` forgets the session on this computer only.
@@ -516,7 +516,7 @@ def test_resumes_after_a_stop():
 
 | `FakeAPI` | Does |
 |---|---|
-| `FakeAPI(*, connector_outcome="active", role="admin", strict=True)` | A new, empty fake |
+| `FakeAPI(*, connector_outcome="active", role="admin", strict=True, filter_dates=False)` | A new, empty fake. `filter_dates=True`: calls and alerts honour `date_from` / `date_to` and are listed newest first, and the Insights Hub dashboard, unless a fixed one was seeded, counts topics from the calls in its window |
 | `client(role=None, *, as_user=None, **client_options)` | A real `Client` (role "admin" or "user"); waits do not sleep. `as_user` (role "user"): the id or email of a seeded person, so their calls, alerts, tasks and Insights Hub access follow their license and teams; clients for the same person share that login's sessions |
 | `seed_customer(*, teams=1, people=True)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `company_id`, `base_users`, `managers`, `people`: `SeededPerson(user_id, email, license, teams, lines)`) |
 | `seed_calls(n=3, *, location_id=None, day=None, alerts=True, tasks=True, recording=False, topics=False)` | Fictional calls with details, tasks and alerts (555-01xx numbers), each reaching a seeded Base User's line in turn. `recording=True` adds a recording link (example.com, expires in two hours); `topics=True` fills topic volumes and rising topics. Returns the call ids, newest first |

@@ -37,7 +37,8 @@ def all_tool_calls(world, c):
     return {"whoami": {}, "find_calls": {"search": "service"}, "call": {"call_id": cid},
             "caller_history": {"number": "5555550100"}, "open_tasks": {}, "alerts": {}, "alert": {"alert_id": aid},
             "transcript": {"call_id": cid}, "recording_link": {"call_id": cid}, "topics": {},
-            "open_in_app": {"kind": "alert", "id": aid}}
+            "open_in_app": {"kind": "alert", "id": aid}, "trends": {"split": "alert", "compare": True},
+            "call_facts": {}}
 
 
 def test_every_tool_sends_only_reads(signed_in):
@@ -140,7 +141,7 @@ def test_a_write_through_the_connector_client_never_leaves(signed_in):
 def test_read_wrapper_exposes_reads_only(signed_in):
     reads = signed_in.connector()._signed_in()
     public = {n for n in dir(reads) if not n.startswith("_")}
-    assert public == set(READS) | {"visible_locations", "masked"}
+    assert public == set(READS) | {"visible_locations", "masked", "call_page", "alert_page"}
     with pytest.raises(AttributeError):
         reads.accounts = object()
     with pytest.raises(ValueError):

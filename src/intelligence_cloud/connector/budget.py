@@ -34,7 +34,11 @@ from .errors import ConnectorError
 BUDGET_FILE = "budget.json"
 CONTENT = "content"
 AGGREGATE = "aggregate"
-LIMITS = {CONTENT: policy.DAILY_CONTENT_ITEMS, AGGREGATE: policy.DAILY_AGGREGATE_REQUESTS}
+ANALYSIS = "analysis"
+SCANNED = "scanned"
+FACTS = "facts"
+LIMITS = {CONTENT: policy.DAILY_CONTENT_ITEMS, AGGREGATE: policy.DAILY_AGGREGATE_REQUESTS,
+          ANALYSIS: policy.DAILY_ANALYSIS_REQUESTS, SCANNED: policy.DAILY_SCANNED_ROWS, FACTS: policy.DAILY_FACT_ROWS}
 
 
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -79,10 +83,16 @@ def _until_midnight(now: datetime) -> str:
     return f"in about {hours} hour{'s' if hours != 1 else ''}"
 
 
+WHAT = {CONTENT: "call items (a call, alert or task = 1, a transcript or recording = 10)",
+        AGGREGATE: "summary requests (topics, who am I, links)",
+        ANALYSIS: "analysis requests (trends, call facts)",
+        SCANNED: "call and alert rows read for analysis",
+        FACTS: "call fact rows"}
+
+
 class BudgetExhausted(ConnectorError):
     def __init__(self, kind: str, limit: int, now: datetime):
-        what = ("call items (a call, alert or task = 1, a transcript or recording = 10)" if kind == CONTENT
-                else "summary requests (topics, who am I, links)")
+        what = WHAT[kind]
         super().__init__("budget_exhausted",
                          f"Today's limit of {limit} {what} for this sign-in is used up. It resets at midnight, "
                          f"local time ({_until_midnight(now)}).", 429)

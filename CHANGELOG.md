@@ -20,9 +20,16 @@
 
 - `mask_name` (changed from 0.3.0): 0.3.0 masked a run of digits joined by spaces, dots, dashes, brackets and `+` when it held five or more digits. 0.4.0 keeps that rule and widens what joins a run: any character that is not a letter (slashes, underscores, commas, en and em dashes, non-breaking spaces, invisible joiners, `#` ...). Digits in any script count (fullwidth, Arabic-Indic, circled, superscript, mathematical), and the last four are shown as ASCII digits. Digits separated by letters are still separate runs, so "123 Main St Apt 45" and "Room 101, Building 22" are unchanged; "555/123/4567" becomes "***4567". It runs in linear time. Numbers inside summaries and other free text are not masked. New helper `conversations.digit_runs`.
 
+### Connector analysis layer
+
+- `trends` (level 1, counts only): calls or alerts by day or ISO week over up to 92 days, split by one of team, direction, status, sentiment, topic or alert name, with an optional comparison against the previous window (counts, percentage change, rising and falling). No ids, names, numbers or call text; team level only.
+- `call_facts` (level 2, no free text): one row per call over up to 31 days (id, start, team, direction, status, duration, sentiment, task count, alert names, app link), up to 500 per request, paged by `next_until`.
+- Budgets of their own, reserved and refunded like the content budget: 100 analysis requests, 20,000 rows read and 5,000 fact rows a day; 5,000 rows read and 30 Insights Hub reads per request. Results say honestly when a scan was cut short.
+
 ### Testing module
 
 - A location listed to a user login (`GET /locations`) now carries `vertical_id` and `vertical_name`, as the published spec defines, for locations created with a vertical.
+- `FakeAPI(filter_dates=True)`: calls and alerts honour `date_from` / `date_to` and are listed newest first, and the Insights Hub dashboard (when no fixed one was seeded) counts topics from the calls in its window. Off by default, so existing tests see no change.
 
 ### CI
 

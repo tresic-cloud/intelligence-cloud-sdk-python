@@ -18,7 +18,7 @@ class ReadOnlyConversations:
     """``me``, ``teams``, ``calls``, ``brief``, ``transcript``, ``recording_link``, ``caller_history``,
     ``open_tasks``, ``alerts``, ``alert``, ``topics``, ``reference`` and ``visible_locations``."""
 
-    __slots__ = tuple("_" + n for n in READS) + ("_visible", "_mask")
+    __slots__ = tuple("_" + n for n in READS) + ("_visible", "_mask", "_call_page", "_alert_page")
 
     def __init__(self, client: Any):
         if getattr(client, "mask_numbers", None) is not True:
@@ -31,6 +31,20 @@ class ReadOnlyConversations:
             conv._require_user()  # an administrator login is refused here too
             return [dict(loc) for loc in client.account.iter_visible_locations()]
         object.__setattr__(self, "_visible", visible)
+
+        # One page of the call or alert list, for the analysis tools: the rows stay inside the tool, which keeps
+        # only the fields it is allowed to return.
+        def call_page(since: Any, until: Any, team_id: Optional[str], cursor: Optional[str], limit: int) -> Any:
+            conv._require_user()
+            return client.calls.list_calls(date_from=since, date_to=until, location_id=team_id, cursor=cursor,
+                                           limit=limit)
+
+        def alert_page(since: Any, until: Any, team_id: Optional[str], cursor: Optional[str], limit: int) -> Any:
+            conv._require_user()
+            return client.alerts.list_alerts(date_from=since, date_to=until, location_id=team_id, cursor=cursor,
+                                             limit=limit)
+        object.__setattr__(self, "_call_page", call_page)
+        object.__setattr__(self, "_alert_page", alert_page)
         object.__setattr__(self, "_mask", mask_number)
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -49,6 +63,11 @@ class ReadOnlyConversations:
     def topics(self, **kw): return self._topics(**kw)
     def reference(self, item: Any): return self._reference(item)
     def visible_locations(self) -> List[Dict[str, Any]]: return self._visible()
+    def call_page(self, since, until, team_id, cursor, limit):
+        return self._call_page(since, until, team_id, cursor, limit)
+
+    def alert_page(self, since, until, team_id, cursor, limit):
+        return self._alert_page(since, until, team_id, cursor, limit)
 
     def masked(self, number: Optional[str]) -> Optional[str]:
         return self._mask(number)

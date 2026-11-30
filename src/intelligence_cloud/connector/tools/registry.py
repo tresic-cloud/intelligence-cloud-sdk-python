@@ -21,16 +21,19 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 CONTENT = "content"
 AGGREGATE = "aggregate"
+ANALYSIS = "analysis"
 
 SCALAR = "scalar"
-TOOL_MODULES = ("content", "aggregate")  # in listing order; an "analysis" module is added here
+TOOL_MODULES = ("content", "aggregate", "analysis")  # in listing order
 
 
 @dataclass(frozen=True)
 class Allowance:
-    """What a content tool may return in this request: at most ``items`` items (each worth ``cost``)."""
+    """What a tool may use in this request: a content tool at most ``items`` items (each worth ``cost``); an
+    analysis tool what ``budget`` holds for each of its budgets (as reserved)."""
 
     items: int
+    budget: Dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,7 @@ class Output:
     data: Dict[str, Any]
     items: int = 0            # content items returned (content tools)
     content: bool = True      # carries call text: marked untrusted
+    used: Dict[str, int] = field(default_factory=dict)  # analysis tools: what each budget actually spent
 
 
 Run = Callable[[Any, Dict[str, Any], Allowance], Output]
@@ -68,6 +72,8 @@ class ToolSpec:
     required: Tuple[str, ...] = ()
     one_of: Tuple[Tuple[str, ...], ...] = field(default=())  # groups of mutually exclusive params
     most: Callable[[Dict[str, Any]], int] = one  # the most items one call can return (reserved before it runs)
+    # analysis tools: {budget kind: (most, need)} reserved before the tool runs, refunded by what ``used`` says
+    charges: Optional[Callable[[Dict[str, Any]], Dict[str, Tuple[int, int]]]] = None
 
     def input_schema(self) -> Dict[str, Any]:
         schema: Dict[str, Any] = {"type": "object", "properties": self.params, "additionalProperties": False}
