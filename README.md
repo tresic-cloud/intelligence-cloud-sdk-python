@@ -94,7 +94,7 @@ team = customer.teams[0]
 admin.accounts.add_base_user(customer, PersonSpec("sam.ortiz@example.com", "Sam", "Ortiz"), team=team, line="2101")
 admin.accounts.add_base_manager(customer, PersonSpec("dana.cho@example.com", "Dana", "Cho"),
                                 teams=[team], line="2001")
-admin.accounts.activate_alerts(customer)    # once each team has a manager in its alert groups
+admin.accounts.activate_alerts(customer)    # every team; a team with no manager is listed in the result
 ```
 
 - **Phrase lists come from you.** The SDK holds none; ask your Tresic contact for them. A customer can be created without them: Low Sentiment and every group are created, `customer.pending` lists `"customer_threat"` and `"upset_customer"`, and `set_alerts` creates those alerts when the lists arrive.
