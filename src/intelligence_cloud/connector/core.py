@@ -211,10 +211,9 @@ class Connector:
 
     def _analysis(self, spec: ToolSpec, args: Dict[str, Any], reads: ReadOnlyConversations,
                   uid: str) -> Dict[str, Any]:
-        """Analysis tools: one request from the analysis budget plus what ``spec.charges`` asks for (rows scanned,
-        fact rows), each reserved before the tool runs and refunded by what it used (all of it on failure)."""
-        wanted = {budgets.ANALYSIS: (1, 1)}
-        wanted.update(spec.charges(args) if spec.charges else {})
+        """Analysis tools: what ``spec.charges`` plans (service reads, rows read, fact rows), each reserved before
+        the tool runs and settled by what it used; a failed call is charged what it read."""
+        wanted = spec.charges(args, reads) if spec.charges else {budgets.ANALYSIS: (1, 1)}
         held: Dict[str, budgets.Reservation] = {}
         allowance: Optional[Allowance] = None
         try:
@@ -230,7 +229,6 @@ class Connector:
                 self._settle(uid, r, read.get(kind, 0))
             raise
         used = dict(out.used)
-        used[budgets.ANALYSIS] = 1
         left: Dict[str, Any] = {}
         for kind, r in held.items():
             u = self._settle(uid, r, max(0, used.get(kind, 0)))

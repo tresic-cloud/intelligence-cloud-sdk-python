@@ -18,7 +18,8 @@ class ReadOnlyConversations:
     """``me``, ``teams``, ``calls``, ``brief``, ``transcript``, ``recording_link``, ``caller_history``,
     ``open_tasks``, ``alerts``, ``alert``, ``topics``, ``reference`` and ``visible_locations``."""
 
-    __slots__ = tuple("_" + n for n in READS) + ("_visible", "_mask", "_call_page", "_alert_page")
+    __slots__ = tuple("_" + n for n in READS) + ("_visible", "_mask", "_call_page", "_alert_page", "_call_count",
+                                                                   "_alert_count")
 
     def __init__(self, client: Any):
         if getattr(client, "mask_numbers", None) is not True:
@@ -43,8 +44,22 @@ class ReadOnlyConversations:
             conv._require_user()
             return client.alerts.list_alerts(date_from=since, date_to=until, location_id=team_id, cursor=cursor,
                                              limit=limit)
+        def count(lister: Any, since: Any, until: Any, team_id: Optional[str], **filters: Any) -> Optional[int]:
+            conv._require_user()
+            page = lister(date_from=since, date_to=until, location_id=team_id, limit=1,
+                          **{k: v for k, v in filters.items() if v is not None})
+            return page.total if isinstance(page.total, int) and not isinstance(page.total, bool) else None
+
+        def call_count(since: Any, until: Any, team_id: Optional[str], status: Optional[str] = None,
+                       sentiment: Optional[str] = None) -> Optional[int]:
+            return count(client.calls.list_calls, since, until, team_id, status=status, sentiment=sentiment)
+
+        def alert_count(since: Any, until: Any, team_id: Optional[str]) -> Optional[int]:
+            return count(client.alerts.list_alerts, since, until, team_id)
         object.__setattr__(self, "_call_page", call_page)
         object.__setattr__(self, "_alert_page", alert_page)
+        object.__setattr__(self, "_call_count", call_count)
+        object.__setattr__(self, "_alert_count", alert_count)
         object.__setattr__(self, "_mask", mask_number)
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -68,6 +83,13 @@ class ReadOnlyConversations:
 
     def alert_page(self, since, until, team_id, cursor, limit):
         return self._alert_page(since, until, team_id, cursor, limit)
+
+    def call_count(self, since, until, team_id, status=None, sentiment=None):
+        """The number of calls matching the filters: one list read with limit=1 (the page's total)."""
+        return self._call_count(since, until, team_id, status, sentiment)
+
+    def alert_count(self, since, until, team_id):
+        return self._alert_count(since, until, team_id)
 
     def masked(self, number: Optional[str]) -> Optional[str]:
         return self._mask(number)

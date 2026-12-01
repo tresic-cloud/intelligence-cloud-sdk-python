@@ -38,7 +38,7 @@ ANALYSIS = "analysis"
 SCANNED = "scanned"
 FACTS = "facts"
 LIMITS = {CONTENT: policy.DAILY_CONTENT_ITEMS, AGGREGATE: policy.DAILY_AGGREGATE_REQUESTS,
-          ANALYSIS: policy.DAILY_ANALYSIS_REQUESTS, SCANNED: policy.DAILY_SCANNED_ROWS, FACTS: policy.DAILY_FACT_ROWS}
+          ANALYSIS: policy.DAILY_ANALYSIS_READS, SCANNED: policy.DAILY_SCANNED_ROWS, FACTS: policy.DAILY_FACT_ROWS}
 
 
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -85,7 +85,7 @@ def _until_midnight(now: datetime) -> str:
 
 WHAT = {CONTENT: "call items (a call, alert or task = 1, a transcript or recording = 10)",
         AGGREGATE: "summary requests (topics, who am I, links)",
-        ANALYSIS: "analysis requests (trends, call facts)",
+        ANALYSIS: "analysis reads (counts and list pages for trends and call facts)",
         SCANNED: "call and alert rows read for analysis",
         FACTS: "call fact rows"}
 

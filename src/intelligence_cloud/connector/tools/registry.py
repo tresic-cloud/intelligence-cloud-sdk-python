@@ -74,7 +74,7 @@ class ToolSpec:
     one_of: Tuple[Tuple[str, ...], ...] = field(default=())  # groups of mutually exclusive params
     most: Callable[[Dict[str, Any]], int] = one  # the most items one call can return (reserved before it runs)
     # analysis tools: {budget kind: (most, need)} reserved before the tool runs, refunded by what ``used`` says
-    charges: Optional[Callable[[Dict[str, Any]], Dict[str, Tuple[int, int]]]] = None
+    charges: Optional[Callable[[Dict[str, Any], Any], Dict[str, Tuple[int, int]]]] = None
 
     def input_schema(self) -> Dict[str, Any]:
         schema: Dict[str, Any] = {"type": "object", "properties": self.params, "additionalProperties": False}

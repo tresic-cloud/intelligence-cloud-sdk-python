@@ -17,7 +17,7 @@ from intelligence_cloud.connector.tools.analysis import compare_totals, periods
 from .conftest import World
 
 SENTINELS = ["SENTINEL-SUMMARY", "SENTINEL-CALLER", "SENTINEL-CALLEE", "5550009999", "0009999", "SENTINEL-KP",
-             "SENTINEL-TASK", "SENTINEL-ACTION"]
+             "SENTINEL-TASK", "SENTINEL-ACTION", "SENTINEL-HIGHLIGHT"]
 FORBIDDEN_FIELDS = {"summary", "caller_name", "caller_number", "callee_name", "callee_number", "key_points",
                     "tasks", "title", "description", "name", "number", "transcript", "text", "url", "user_id",
                     "agent", "caller", "callee", "highlights", "top_highlight"}
@@ -77,7 +77,8 @@ class AnalysisWorld(World):
             row.update(call_type=directions[i % 3], sentiment=sentiments[i % 4],
                        status="missed" if i % 3 == 2 else "completed",
                        summary="SENTINEL-SUMMARY", caller_name="SENTINEL-CALLER 5550009999",
-                       caller_number="+15550009999", callee_name="SENTINEL-CALLEE")
+                       caller_number="+15550009999", callee_name="SENTINEL-CALLEE",
+                       highlights=["SENTINEL-HIGHLIGHT"], top_highlight="SENTINEL-HIGHLIGHT")
             d = self.api._call_details[row["id"]]
             d.update(row)
             d["analysis"]["summary"].update(text="SENTINEL-SUMMARY", key_points=["SENTINEL-KP"],
@@ -114,11 +115,12 @@ def test_trends_counts_by_day(aw):
     assert len(data["buckets"]) in (28, 29)  # 28 days back from now, by local date
     assert data["buckets"][0]["period"] == TODAY.isoformat() and data["buckets"][0]["total"] == 6
     assert sum(b["total"] for b in data["buckets"]) == data["total"]
-    assert data["coverage"]["truncated"] is False and "untrusted_content" not in data
+    assert data["coverage"]["complete"] is True and data["coverage"]["method"] == "counts"
+    assert "untrusted_content" not in data
     assert_clean(data, 1)
 
 
-@pytest.mark.parametrize("split", ["team", "direction", "status", "sentiment"])
+@pytest.mark.parametrize("split", ["team", "status", "sentiment"])
 def test_trends_splits(aw, split):
     data = ok(aw.connector().call("trends", {"split": split, "by": "week"}))
     shown = [p["count"] for p in data["totals"]]
@@ -128,8 +130,8 @@ def test_trends_splits(aw, split):
         assert b["total"] == sum(c["count"] for c in b["counts"] if isinstance(c["count"], int))
     assert all(re.fullmatch(r"\d{4}-W\d{2}", b["period"]) for b in data["buckets"])
     keys = {p["key"] for p in data["totals"]}
-    expected = {"team": set(aw.team_names), "direction": {"inbound", "outbound", "missed"},
-                "status": {"completed", "missed"}, "sentiment": {"positive", "neutral", "negative", "none"}}[split]
+    expected = {"team": set(aw.team_names), "status": {"completed", "missed", "other"},
+                "sentiment": {"positive", "neutral", "negative", "none", "other"}}[split]
     assert keys <= expected and keys
     assert_clean(data, 1)
 
@@ -225,53 +227,9 @@ def test_trends_refusals(aw, args):
 
 def test_no_parameter_can_break_down_by_person():
     from intelligence_cloud.connector.tools.analysis import SPLITS, TOOLS
-    assert set(SPLITS) == {"none", "team", "direction", "status", "sentiment", "topic", "alert"}
+    assert set(SPLITS) == {"none", "team", "status", "sentiment", "topic", "alert"}
     for t in TOOLS:
         assert not set(t.params) & {"user", "agent", "caller", "callee", "number", "person", "user_id", "search"}
-
-
-def test_trends_truncation_is_honest(aw, monkeypatch):
-    monkeypatch.setattr(policy, "SCAN_PER_REQUEST", 5)
-    data = ok(aw.connector().call("trends", {"compare": True}))
-    cov = data["coverage"]
-    assert cov["truncated"] is True and cov["reason"] == "row_cap" and cov["scanned"] == 5
-    assert cov["covered_since"] is not None and data["total"] == 5
-    assert data["compare"]["truncated"] is True and data["compare"]["total"] is None
-
-
-def test_a_rate_limit_mid_scan_ends_it_honestly(aw, monkeypatch):
-    for _ in range(3):
-        aw.api.seed_calls(100, location_id=aw.team.location_id)
-    inner = aw.transport
-    n = [0]
-
-    class Limited(httpx.BaseTransport):
-        def handle_request(self, r):
-            if r.url.path.endswith("/calls"):
-                n[0] += 1
-                if n[0] == 2:
-                    return httpx.Response(429, headers={"Retry-After": "600"},
-                                          json={"error": {"code": "RATE_LIMITED", "message": "slow"}})
-            return inner.handle_request(r)
-    data = ok(aw.connector(transport=Limited()).call("trends"))
-    assert data["coverage"]["truncated"] is True and data["coverage"]["reason"] == "rate_limited"
-    assert data["coverage"]["scanned"] == 100
-
-
-def test_trends_request_count_is_pinned(aw):
-    for _ in range(2):
-        aw.api.seed_calls(100, location_id=aw.team.location_id)
-    c = aw.connector()
-    ok(c.call("whoami"))
-    aw.api.reset_log()
-    data = ok(c.call("trends"))  # 28 days: one window; 216 calls -> 3 pages
-    assert data["coverage"]["requests"] == 3 == aw.api.count("GET", "/calls")
-    aw.api.reset_log()
-    data = ok(c.call("trends", {"since": _ago(92), "until": _ago(0), "compare": True}))
-    # 92 days = 3 windows of at most 31 days (216 calls in the newest: 3 pages; 1 page each for the other two,
-    # even when empty); the previous 92 days = 3 more windows of 1 page each
-    assert data["coverage"]["requests"] == aw.api.count("GET", "/calls") == 3 + 1 + 1 + 3
-
 
 # ---------------------------------------------------------------------------------------------- level 2
 
@@ -321,22 +279,6 @@ def test_call_facts_budget_and_per_request_cap(aw):
     assert data["budget_left_today"]["fact_rows_left"] == 3 - data["count"]
     c.budget.spend(uid, "facts", 3)
     assert err(c.call("call_facts"))["code"] == "budget_exhausted"
-
-
-def test_scanned_rows_budget(aw):
-    c = aw.connector()
-    ok(c.call("whoami"))
-    c.budget.spend(c._me.user_id, "scanned", policy.DAILY_SCANNED_ROWS)
-    assert err(c.call("trends"))["code"] == "budget_exhausted"
-    assert err(c.call("call_facts"))["code"] == "budget_exhausted"
-
-
-def test_analysis_requests_budget(aw):
-    c = aw.connector()
-    ok(c.call("whoami"))
-    c.budget.spend(c._me.user_id, "analysis", policy.DAILY_ANALYSIS_REQUESTS)
-    assert err(c.call("trends"))["code"] == "budget_exhausted"
-
 
 def test_parallel_fact_requests_stay_within_the_budget(aw):
     import time

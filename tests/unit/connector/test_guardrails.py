@@ -141,7 +141,8 @@ def test_a_write_through_the_connector_client_never_leaves(signed_in):
 def test_read_wrapper_exposes_reads_only(signed_in):
     reads = signed_in.connector()._signed_in()
     public = {n for n in dir(reads) if not n.startswith("_")}
-    assert public == set(READS) | {"visible_locations", "masked", "call_page", "alert_page"}
+    assert public == set(READS) | {"visible_locations", "masked", "call_page", "alert_page", "call_count",
+                                   "alert_count"}
     with pytest.raises(AttributeError):
         reads.accounts = object()
     with pytest.raises(ValueError):

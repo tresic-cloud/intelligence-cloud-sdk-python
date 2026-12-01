@@ -1028,7 +1028,8 @@ class FakeAPI:
             q = req.url.params.get("search")
             rows = [r for r in api._call_rows if api._in_scope(r) and (not lid or r.get("location_id") in lid.split(","))
                     and (not q or q in (r.get("caller_number") or "") + (r.get("summary") or ""))
-                    and _in_window(req, r.get("call_date"), api.filter_dates)]
+                    and _in_window(req, r.get("call_date"), api.filter_dates)
+                    and _matches(req, "status", r.get("status")) and _matches(req, "sentiment", r.get("sentiment"))]
             if api.filter_dates:  # newest first, as the API lists them
                 rows.sort(key=lambda r: _when(r.get("call_date")) or datetime.min.replace(tzinfo=timezone.utc),
                           reverse=True)
@@ -1168,6 +1169,16 @@ def _between(value: Any, start: Optional[str], end: Optional[str]) -> bool:
 
 def _in_window(req: httpx.Request, value: Any, on: bool = True) -> bool:
     return not on or _between(value, req.url.params.get("date_from"), req.url.params.get("date_to"))
+
+
+def _matches(req: httpx.Request, name: str, value: Any) -> bool:
+    """The list's ``status`` / ``sentiment`` filter: an exact match; sentiment ``none`` matches a call with none."""
+    want = req.url.params.get(name)
+    if want is None:
+        return True
+    if name == "sentiment" and want == "none":
+        return value in (None, "", "none")
+    return value == want
 
 
 def _masked(value: Any) -> Any:
