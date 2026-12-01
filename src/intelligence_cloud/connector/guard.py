@@ -1,8 +1,8 @@
 """Read-only by construction, at the transport, and quiet logs.
 
 :class:`ReadOnlyTransport` wraps the HTTP transport every request of the connector goes through. It refuses
-any request to another host, and any method but GET except a POST to the sign-in, renewal and emailed-code
-endpoints. The refusal is raised before the request leaves this machine.
+any request to another host, and any method but GET except a POST to the sign-in and renewal endpoints.
+The refusal is raised before the request leaves this machine.
 
 :func:`quiet_logging` stops the HTTP and protocol libraries from logging request lines: a query string can hold
 a search term or a number the person typed, which is call content.

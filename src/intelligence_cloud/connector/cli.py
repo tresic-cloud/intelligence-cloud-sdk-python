@@ -114,8 +114,6 @@ def cmd_login(d: Deps, strict: bool = True) -> int:
     d.say(f"Teams: {', '.join(t.name for t in me.teams) or 'none'}.")
     d.say(f"Health check: {health.message}")
     d.say(f"Device check: {device.message}" if device.ok else f"Device check: not passed. {device.message}")
-    if signed.used_code:
-        d.say(policy.CODE_SESSION_NOTE)
     d.say("Strict mode is on: no transcripts or recordings." if strict
           else "Strict mode is off for this sign-in: transcripts (one call per request) and recording links are "
                f"available, each costing {policy.TRANSCRIPT_COST} call items. Restart your assistant to apply. "

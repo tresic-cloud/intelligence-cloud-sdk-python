@@ -459,13 +459,14 @@ A small read-only server that runs on a person's own computer and gives an AI as
 
 ```bash
 pip install "intelligence-cloud[connector]"   # adds mcp (>=2.3,<3) and keyring
-ic-connector login                            # in a terminal window: email, hidden password, emailed code if needed
+ic-connector login                            # in a terminal window: email and hidden password
 ic-connector status                           # who, strict mode, today's budget, device and health checks
 ```
 
 Register `ic-connector serve` as a stdio MCP server in the assistant. Tools: `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off also `transcript` and `recording_link`. Analysis, with budgets of its own: `trends` (counts only, counted by the service, by day or week over up to 92 days, split by team, status, sentiment, topic or alert name, with an optional comparison) and `call_facts` (one row per call with no free text or identities, to join with your own data). Strict mode is chosen at sign-in (`ic-connector login --no-strict`, which needs the password) and stored in the keychain with the session; `ic-connector settings --strict` turns it back on.
 
 - **Read-only by construction**: tools get the conversation reads only, and the HTTP transport refuses anything but GET except sign-in and renewal.
+- **No emailed sign-in codes.** The connector signs in with an email and password only. An account that signs in with an emailed code is refused, with nothing stored: people whose company requires the emailed code cannot use the connector until key-based sign-in is available.
 - **Sign-in in a terminal only**; only the refresh token and the strict choice are stored, in the OS keychain; an administrator login is refused; a renewal takes the token out of the keychain (confirmed by reading it back) and records a one-way hash of it before sending, so a used refresh token is not sent again from this computer, even after a crash; the token is put back only when the request never left or the service answered 429; `logout` forgets the session on this computer only.
 - **Caps and a daily budget**: 50 items per request; 300 call items a day per person (a transcript costs 10) and 200 summary requests, reserved atomically before each request, in a local counter with no content; the day follows the computer's local date.
 - **Device and health checks** before any content: the disk must be encrypted (FileVault, BitLocker), and the connector does not serve teams in a healthcare industry (decided on the industry id against a table read from the service's industry list; unknown ids are refused; re-checked every 12 hours). Both fail closed.

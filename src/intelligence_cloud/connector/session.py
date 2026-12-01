@@ -1,7 +1,8 @@
 """Sign-in and the session.
 
-- Sign-in happens only in a real terminal: the email is typed, the password and any emailed code at a
-  hidden prompt. There is no way to pass a password by argument, environment or pipe.
+- Sign-in happens only in a real terminal: the email is typed, the password at a hidden prompt. An account
+  that signs in with an emailed code is refused: the connector does not support it. There is no way to pass a
+  password by argument, environment or pipe.
 - The keychain entry (``keyring``) holds the refresh token and the strict-mode choice made at sign-in, as
   ``{"refresh": ..., "strict": true|false}``. The access token lives in memory. Relaxing strict mode needs a
   new sign-in (``ic-connector login --no-strict``), so it needs the password; tightening it does not.
@@ -13,7 +14,6 @@
   computer (no connection, or a 429 the service did not act on); then the tool says the service could not
   be reached.
 - The SDK client never renews by itself: :class:`ConnectorClient` asks this session for the access token.
-- A session started with an emailed code cannot be renewed: when it ends, the person signs in again.
 - ``logout`` forgets the session on this computer only; the person's other sessions (the web app) go on.
 """
 from __future__ import annotations
@@ -426,7 +426,6 @@ def _error_code(body: Any) -> str:
 @dataclass
 class SignIn:
     tokens: Tokens
-    used_code: bool
 
 
 def _post(http: httpx.Client, base_url: str, path: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
@@ -451,8 +450,8 @@ def _tokens(data: Dict[str, Any]) -> Optional[Tokens]:
 
 
 def sign_in(term: Any, transport: ReadOnlyTransport, base_url: str = DEFAULT_BASE_URL) -> SignIn:
-    """Ask for the email, password and (when the account needs one) the emailed code. Returns the tokens;
-    stores nothing."""
+    """Ask for the email and password. Returns the tokens; stores nothing. An account that needs an emailed code
+    is refused before anything else is sent."""
     if not term.interactive():
         raise LoginFailed(NO_TERMINAL, "no_terminal")
     email = (term.ask("Email: ") or "").strip()
@@ -468,42 +467,15 @@ def sign_in(term: Any, transport: ReadOnlyTransport, base_url: str = DEFAULT_BAS
             raise LoginFailed("Too many sign-ins from this network. Wait a minute and try again.", "rate_limited")
         if status != 200:
             raise LoginFailed(LOGIN_ERRORS.get(_error_code(data), f"Sign-in failed (HTTP {status})."))
-        used_code = data.get("status") == "mfa_required"
-        if used_code:
-            data = _code(term, http, base_url, data)
+        if data.get("status") == "mfa_required":
+            raise LoginFailed(policy.CODE_NOT_SUPPORTED, "code_not_supported")
     if data.get("password_expired"):
         raise LoginFailed("This password has expired. Change it in the Intelligence Cloud app, then sign in again.",
                           "password_expired")
     tokens = _tokens(data)
     if tokens is None:
         raise LoginFailed("Sign-in failed (unexpected answer).")
-    return SignIn(tokens, used_code)
-
-
-def _code(term: Any, http: httpx.Client, base_url: str, first: Dict[str, Any]) -> Dict[str, Any]:
-    mfa_token = first.get("mfa_token")
-    if not isinstance(mfa_token, str) or not mfa_token:
-        raise LoginFailed("This account needs an emailed sign-in code, and the sign-in did not start one. Try again.",
-                          "mfa_unavailable")
-    n = first.get("code_length") if isinstance(first.get("code_length"), int) else 6
-    where = first.get("masked_email") if isinstance(first.get("masked_email"), str) else "your email"
-    term.say(f"A {n}-digit sign-in code was sent to {where}. Type r to send a new one.")
-    for _ in range(policy.MFA_ATTEMPTS):
-        code = (term.secret("Code (hidden, or r to resend): ") or "").strip()
-        if code.lower() == "r":
-            _post(http, base_url, "/auth/mfa/challenge", {"mfa_token": mfa_token})
-            term.say("A new code was sent.")
-            continue
-        if not code:
-            continue
-        status, data = _post(http, base_url, "/auth/mfa/verify", {"mfa_token": mfa_token, "otp": code})
-        if status == 200 and _tokens(data) is not None:
-            term.say(policy.CODE_SESSION_NOTE)
-            return data
-        if status == 429:
-            raise LoginFailed("Too many tries. Wait a minute and sign in again.", "rate_limited")
-        term.say("That code did not work.")
-    raise LoginFailed("Sign-in not completed: the code was not accepted.", "mfa_failed")
+    return SignIn(tokens)
 
 
 def check_user_login(tokens: Tokens, transport: ReadOnlyTransport, base_url: str = DEFAULT_BASE_URL) -> Any:

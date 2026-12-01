@@ -80,32 +80,19 @@ class FakeTerminal:
         self.said.append(text)
 
 
-class MfaTransport(httpx.BaseTransport):
-    """The fake API, plus the emailed-code flow: sign-in answers mfa_required with a token, the code endpoints
-    answer here. Everything else goes to the fake."""
+class CodeRequired(httpx.BaseTransport):
+    """The sign-in answers that an emailed code is required (the shape the service sends); every request is
+    recorded. Anything else goes to the fake."""
 
-    def __init__(self, api: FakeAPI, code: str = "123456"):
-        self.api = api
+    def __init__(self, api: FakeAPI):
         self.inner = httpx.MockTransport(api)
-        self.code = code
         self.calls: List[str] = []
-        self.email: Optional[str] = None
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        self.calls.append(f"{request.method} {path}")
-        if path.endswith("/auth/login"):
-            self.email = json.loads(request.content)["email"]
-            return httpx.Response(200, json={"status": "mfa_required", "mfa_token": "mfa-token-1", "code_length": 6,
+        self.calls.append(f"{request.method} {request.url.path}")
+        if request.url.path.endswith("/auth/login"):
+            return httpx.Response(200, json={"status": "mfa_required", "mfa_token": "token-1", "code_length": 6,
                                              "masked_email": "b***@example.com"})
-        if path.endswith("/auth/mfa/challenge"):
-            return httpx.Response(200, json={"status": "sent"})
-        if path.endswith("/auth/mfa/verify"):
-            body = json.loads(request.content)
-            if body.get("otp") != self.code:
-                return httpx.Response(401, json={"error": {"code": "invalid_otp", "message": "bad code"}})
-            role = self.api._logins.get(self.email, "frontline_user")
-            return httpx.Response(200, json=self.api._issue(role, self.email))
         return self.inner.handle_request(request)
 
 

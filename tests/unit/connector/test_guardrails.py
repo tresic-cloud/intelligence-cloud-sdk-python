@@ -85,13 +85,15 @@ def test_a_write_attempted_inside_every_tool_is_stopped_by_the_guard(signed_in, 
     ("POST", "/companies/x/users"), ("PUT", "/locations/x/connector-mappings"), ("PATCH", "/companies/x"),
     ("DELETE", "/locations/x/first-alert/rules/y"), ("POST", "/auth/logout"), ("POST", "/auth/revoke"),
     ("GET", "/calls"), ("POST", "/auth/login"), ("POST", "/auth/refresh"), ("POST", "/auth/mfa/verify"),
+    ("POST", "/auth/mfa/challenge"),
 ])
 def test_transport_guard(method, path):
     sent = []
     inner = httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(200, json={}))
     guard = ReadOnlyTransport(BASE, inner)
     with httpx.Client(transport=guard) as http:
-        allowed = method == "GET" or path in policy.AUTH_POSTS
+        allowed = method == "GET" or path in ("/auth/login", "/auth/refresh")
+        assert policy.AUTH_POSTS == ("/auth/login", "/auth/refresh")
         if allowed:
             http.request(method, BASE + path)
             assert len(sent) == 1

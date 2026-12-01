@@ -50,14 +50,13 @@ UNTRUSTED_NOTICE = ("Text from calls (summaries, names, tasks, topics, transcrip
 # ---------------------------------------------------------------------------------------------- sign-in
 KEYRING_SERVICE = "intelligence-cloud-connector"
 KEYRING_ACCOUNT = "refresh-token"
-# The only requests that are not reads: sign in, renew the session, and the emailed sign-in code.
-# Every request, reads included, goes only to the API's own host.
-AUTH_POSTS = ("/auth/login", "/auth/refresh", "/auth/mfa/challenge", "/auth/mfa/verify")
-MFA_ATTEMPTS = 3
+# The only requests that are not reads: sign in and renew the session. Every request, reads included, goes only
+# to the API's own host.
+AUTH_POSTS = ("/auth/login", "/auth/refresh")
 
 SIGNED_OUT = "Signed out: run `ic-connector login` in a terminal window."
-CODE_SESSION_NOTE = ("This sign-in used an emailed code. Such a session cannot be renewed: when it ends, run "
-                     "`ic-connector login` again in a terminal window.")
+CODE_NOT_SUPPORTED = ("This account signs in with an emailed code, which the connector does not support. Use an "
+                      "account with the sign-in code switched off. Nothing was stored.")
 
 # ---------------------------------------------------------------------------------------------- health check
 # The healthcare name rule (an extra reason to refuse only) lives in checks.py; the id table in industries.py.

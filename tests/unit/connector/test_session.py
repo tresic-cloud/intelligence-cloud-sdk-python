@@ -14,7 +14,7 @@ from intelligence_cloud.connector.cli import parser, run
 from intelligence_cloud.connector.guard import ReadOnlyTransport
 from intelligence_cloud.connector.session import KeychainSession, Terminal, windows_console
 
-from .conftest import BASE, KEY, PASSWORD, FakeTerminal, MemoryKeyring, MfaTransport
+from .conftest import BASE, KEY, PASSWORD, CodeRequired, FakeTerminal, MemoryKeyring
 
 
 def ok(result):
@@ -101,29 +101,30 @@ def test_expired_password(world):
     assert "expired" in world.output() and world.keyring.items == {}
 
 
-def test_emailed_code_sign_in(world):
-    world.transport = MfaTransport(world.api)
-    term = FakeTerminal([world.manager], [PASSWORD, "r", "000000", "123456"])
-    assert run(["login"], world.deps(term)) == 0, world.output()
-    assert any("sign-in code was sent to b***@example.com" in s for s in term.said)
-    assert "cannot be renewed" in world.output()
-    assert world.transport.calls[:4] == ["POST /api/v1/auth/login", "POST /api/v1/auth/mfa/challenge",
-                                         "POST /api/v1/auth/mfa/verify", "POST /api/v1/auth/mfa/verify"]
-    assert term.secret_prompts[1:] == ["Code (hidden, or r to resend): "] * 3
-    assert KEY in world.keyring.items
-
-
-def test_emailed_code_not_accepted(world):
-    world.transport = MfaTransport(world.api)
-    term = FakeTerminal([world.manager], [PASSWORD, "1", "2", "3"])
+def test_an_account_that_needs_an_emailed_code_is_refused_and_nothing_is_stored(world):
+    world.transport = CodeRequired(world.api)
+    term = FakeTerminal([world.manager], [PASSWORD, "123456", "r"])
     assert run(["login"], world.deps(term)) == 1
-    assert "not accepted" in world.output() and world.keyring.items == {}
+    out = world.output()
+    assert "emailed code" in out and "does not support" in out and "switched off" in out
+    assert world.transport.calls == ["POST /api/v1/auth/login"]  # nothing after the answer: no code requests
+    assert term.secret_prompts == ["Password (hidden): "]          # no code prompt
+    assert world.keyring.items == {} and not (world.folder / "session.json").exists()
 
 
-def test_mfa_without_the_code_flow_is_refused_plainly(world):
+def test_the_published_mfa_required_shape_is_refused_too(world):
     world.api.fail_next(sign_in="mfa_required")
-    assert world.login() == 1
-    assert "emailed sign-in code" in world.output() and world.keyring.items == {}
+    assert run(["login"], world.deps(FakeTerminal([world.manager], [PASSWORD]))) == 1
+    assert "emailed code" in world.output() and world.keyring.items == {}
+
+
+def test_the_shipped_connector_never_calls_the_code_endpoints():
+    import pathlib
+    import intelligence_cloud.connector as pkg
+    root = pathlib.Path(pkg.__file__).parent
+    for f in root.rglob("*.py"):
+        text = f.read_text(encoding="utf-8")
+        assert "mfa/" not in text, f
 
 
 def test_the_guard_wraps_the_sign_in_too(world):
