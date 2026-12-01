@@ -109,15 +109,56 @@ def test_counted_trends_match_the_calls(aw):
     assert {b["period"]: b["total"] for b in data["buckets"] if b["total"]} == by_day
 
 
-def test_calls_the_filters_do_not_cover_count_as_other(aw):
-    today = [r for r in aw.api._call_rows
-             if datetime.fromisoformat(r["call_date"].replace("Z", "+00:00")) > NOW - timedelta(days=1)]
-    for r in today:
-        r["sentiment"] = "mildly_negative"  # a value the four sentiment filters do not match
-    data = ok(aw.connector().call("trends", {"split": "sentiment", "by": "week", "since": _ago(31),
-                                             "until": _ago(0)}))
-    keys = {t["key"]: t["count"] for t in data["totals"]}
-    assert keys.get("other") == len(today) >= 3
+class ExtraTotal(httpx.BaseTransport):
+    """Adds ``extra`` to every unfiltered call count (the period total), as if the bands missed some calls."""
+
+    def __init__(self, inner, extra):
+        self.inner, self.extra = inner, extra
+
+    def handle_request(self, r):
+        resp = self.inner.handle_request(r)
+        p = r.url.params
+        if r.url.path.endswith("/calls") and p.get("limit") == "1" and "sentiment" not in p and "status" not in p:
+            body = json.loads(resp.read())
+            body["data"]["summary"]["total_calls"] += self.extra
+            return httpx.Response(resp.status_code, json=body)
+        return resp
+
+
+def test_bands_that_do_not_add_up_to_the_total_show_the_difference_as_other(aw):
+    data = ok(aw.connector(transport=ExtraTotal(aw.transport, 3)).call(
+        "trends", {"split": "sentiment", "by": "week", "since": _ago(6), "until": _ago(0)}))
+    assert {t["key"]: t["count"] for t in data["totals"]}.get("other") == 3 * len(data["buckets"])
+
+
+def test_negative_is_the_five_negative_family_bands(aw):
+    """The row's three-way sentiment against the service's eight filter bands, pinned."""
+    from intelligence_cloud.testing._fake import SENTIMENT_BANDS
+    assert analysis.SENTIMENT_BANDS == SENTIMENT_BANDS
+    assert {b for b, row_value in analysis.SENTIMENT_ROW.items() if row_value == "negative"} == \
+        {"crisis", "very_negative", "negative", "mildly_negative", "below_neutral"}
+    recent = [r for r in aw.api._call_rows
+              if datetime.fromisoformat(r["call_date"].replace("Z", "+00:00")) > NOW - timedelta(days=6)]
+    fine = ["crisis", "very_negative", "negative", "mildly_negative", "below_neutral", "below_neutral",
+            "very_negative", "negative", "neutral", "positive", "none"]
+    for r, band in zip(recent, fine):
+        three = analysis.SENTIMENT_ROW[band]
+        r.update(sentiment=None if three == "none" else three, sentiment_label=band)
+    c = aw.connector()
+    args = {"split": "sentiment", "by": "week", "since": _ago(6), "until": _ago(0)}
+    bands = {t["key"]: t["count"] for t in ok(c.call("trends", args))["totals"]}
+    detail = {t["key"]: t["count"] for t in ok(c.call("trends", dict(args, detail=True)))["totals"]}
+    facts = ok(c.call("call_facts", {"since": _ago(6), "until": _ago(0), "alerts": False}))["rows"]
+    negative_rows = sum(1 for r in facts if r["sentiment"] == "negative")
+    assert negative_rows == 8 and bands["negative"] == 8  # trends agree with what call_facts shows
+    assert "other" not in bands
+    assert set(detail) <= set(SENTIMENT_BANDS)
+
+
+def test_the_service_bands_are_returned_as_they_are_with_detail(aw):
+    data = ok(aw.connector().call("trends", {"split": "sentiment", "detail": True, "by": "week",
+                                             "since": _ago(6), "until": _ago(0)}))
+    assert {t["key"] for t in data["totals"]} <= set(analysis.SENTIMENT_BANDS) | {"other"}
 
 
 def test_status_is_counted_per_published_value(aw):
@@ -203,15 +244,18 @@ def test_request_counts_for_typical_trends():
     assert analysis.plan(dict(base), {})["reads"] == days == 29
     assert analysis.plan(dict(base, compare=True), {})["reads"] == days + 1
     assert analysis.plan(dict(base, split="team"), _teams(10))["reads"] == days * 10  # 290: over the cap
-    assert analysis.plan(dict(base, split="team", compare=True), _teams(10))["reads"] == days * 10 + 10
+    assert analysis.plan(dict(base, split="team", compare=True), _teams(10))["reads"] == days * 10 + 10  # 300
     assert analysis.plan(dict(base, split="team", by="week"), _teams(10))["reads"] == weeks * 10 == 50
     assert analysis.plan(dict(base, split="team", by="week", compare=True), _teams(10))["reads"] == 60
+    assert analysis.plan(dict(base, split="sentiment", by="week"), {})["reads"] == weeks * 9 == 45
+    assert analysis.plan(dict(base, split="sentiment", by="week", compare=True), {})["reads"] == 54
     since92 = datetime(2026, 9, 1, 12, tzinfo=timezone.utc)
     long = {"since": since92.isoformat(), "until": (since92 + timedelta(days=92)).isoformat(), "by": "week",
             "split": "sentiment"}
     w92 = len(analysis.periods(since92, since92 + timedelta(days=92), "week"))
-    assert analysis.plan(dict(long), {})["reads"] == w92 * 5 == 70
-    assert analysis.plan(dict(long, compare=True), {})["reads"] == 70 + 5 * 3
+    # sentiment: the eight service bands and the period total (a consistency check) = 9 reads a period
+    assert analysis.plan(dict(long), {})["reads"] == w92 * 9 == 126
+    assert analysis.plan(dict(long, compare=True), {})["reads"] == 126 + 9 == 135
 
 
 # ---------------------------------------------------------------------------------------------- alert trends

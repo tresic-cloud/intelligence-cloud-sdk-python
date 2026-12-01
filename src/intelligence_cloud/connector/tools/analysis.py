@@ -3,14 +3,16 @@
 **Level 1, ``trends``** (counts only): calls by day or ISO week (this computer's local time zone) over up to
 92 days, split by one of team, status, sentiment, topic or alert name, optionally compared with the previous
 window of the same length. **Counts come from the service, never from reading calls:** one call-list read
-with ``limit=1`` per period and key, whose page total is the full number of matching calls. Status and
-sentiment also read each period's total, so calls the filters do not cover show as ``other``. Direction is
+with ``limit=1`` per period and key, whose page total is the full number of matching calls, for any window
+length. Sentiment reads the service's eight bands and shows them as the row's own bands (negative = the five
+negative-family bands) unless ``detail`` is set. Status and sentiment also read each period's total as a
+consistency check: a difference shows as ``other``. Direction is
 not a split: the list has no direction filter. Topic trends read the Insights Hub once per period; alert
 trends count the alerts, then read them (alerts are few) and refuse a window with more than
 ``ALERT_SCAN_ROWS``. Every trend is planned before anything is sent and refused when it needs more than
 ``REQUESTS_PER_CALL`` reads, so a trend is complete or an error, never silently partial; a failed comparison
 leaves the current window and marks the comparison unavailable. The comparison is counted over the whole
-previous window (one read per key per 31 days).
+previous window (one read per key).
 
 It never returns a call id, a name, a number or any text other than team names (configuration), topic and
 alert names (masked, marked untrusted) and fixed values. There is no split by person, agent, caller or
@@ -47,7 +49,13 @@ from .common import bad, day_arg, iso, name_label
 from .registry import ANALYSIS, SCALAR, Allowance, Output, ToolSpec
 
 SPLITS = ("none", "team", "status", "sentiment", "topic", "alert")  # direction: the list has no filter for it
-SENTIMENT_FILTERS = ("positive", "neutral", "negative", "none")  # the list's sentiment filter values counted
+# The list's sentiment filter has eight values; a call row's own ``sentiment`` has three (and null). The row's
+# "negative" is the five negative-family filter values together (confirmed live: counts sum exactly).
+SENTIMENT_BANDS = ("crisis", "very_negative", "negative", "mildly_negative", "below_neutral", "neutral", "positive",
+                   "none")
+NEGATIVE_FAMILY = ("crisis", "very_negative", "negative", "mildly_negative", "below_neutral")
+SENTIMENT_ROW = {**{b: "negative" for b in NEGATIVE_FAMILY}, "neutral": "neutral", "positive": "positive",
+                 "none": "none"}
 BY = ("day", "week")
 CHUNK_DAYS = 31
 DIRECTIONS = ("inbound", "outbound", "internal", "missed", "forwarded", "unknown")  # the published enum
@@ -376,9 +384,12 @@ def _failure(exc: ApiError) -> str:
 Filters = Dict[str, Optional[str]]
 
 
-def _count_keys(split: str, teams: Dict[str, str], team_id: Optional[str]) -> List[Tuple[str, Filters]]:
-    """The keys one period is counted for, with the list filters of each. ``None`` key: the period's total
-    (used to report calls the filters do not cover as "other")."""
+def _count_keys(split: str, teams: Dict[str, str], team_id: Optional[str],
+                detail: bool = False) -> List[Tuple[Optional[str], Filters]]:
+    """The reads one period needs: (key, filters). ``None`` key: the period's total, read as a consistency
+    check: if the keys do not add up to it, the difference is reported as "other", never hidden. Sentiment
+    reads the eight service bands; by default they are folded into the row's own bands (positive, neutral,
+    negative = the five negative-family bands, none), with ``detail`` they are returned as they are."""
     if split == "none":
         return [("calls", {})]
     if split == "team":
@@ -387,7 +398,7 @@ def _count_keys(split: str, teams: Dict[str, str], team_id: Optional[str]) -> Li
     if split == "status":
         return [(k, {"status": k}) for k in STATUSES] + [(None, {})]  # type: ignore[list-item]
     if split == "sentiment":
-        return [(k, {"sentiment": k}) for k in SENTIMENT_FILTERS] + [(None, {})]  # type: ignore[list-item]
+        return [(b if detail else SENTIMENT_ROW[b], {"sentiment": b}) for b in SENTIMENT_BANDS] + [(None, {})]
     return []
 
 
@@ -412,7 +423,7 @@ def _count_window(reads: Any, meter: Meter, ranges: List[Tuple[str, datetime, da
             if key is None:
                 total = n
             elif n:
-                cells[key] = cells.get(key, 0) + n
+                cells[key] = cells.get(key, 0) + n  # several reads can add into one key (negative)
         if total is not None and total > sum(cells.values()):
             cells["other"] = total - sum(cells.values())
         out[lbl] = cells
@@ -420,8 +431,8 @@ def _count_window(reads: Any, meter: Meter, ranges: List[Tuple[str, datetime, da
 
 
 def _window_ranges(since: datetime, until: datetime) -> List[Tuple[str, datetime, datetime]]:
-    """The whole window in pieces of at most 31 days (one count per key and piece), all labelled "window"."""
-    return [("window", a, b) for a, b in chunks(since, until)]
+    """The whole window as one range: a count read accepts any window length (confirmed live for 60 days)."""
+    return [("window", since, until)]
 
 
 def plan(args: Dict[str, Any], teams: Dict[str, str]) -> Dict[str, Any]:
@@ -430,20 +441,20 @@ def plan(args: Dict[str, Any], teams: Dict[str, str]) -> Dict[str, Any]:
     since, until = window(args, policy.ANALYSIS_MAX_DAYS, 28)
     by, split = args.get("by", "day"), args.get("split", "none")
     compare = bool(args.get("compare", False))
-    cur, prev_chunks = periods(since, until, by), len(list(chunks(since - (until - since), since)))
+    cur = periods(since, until, by)
     if split == "topic":
-        reads = len(cur) + (prev_chunks if compare else 0)
+        # the SDK's Insights Hub read takes at most 31 days: the previous window is read in such pieces
+        reads = len(cur) + (len(list(chunks(since - (until - since), since))) if compare else 0)
     elif split == "alert":
-        n_chunks = len(list(chunks(since, until)))
-        per_window = 2 * n_chunks + policy.ALERT_SCAN_ROWS // policy.LIST_PAGE
+        per_window = 1 + len(list(chunks(since, until))) + policy.ALERT_SCAN_ROWS // policy.LIST_PAGE
         reads = per_window * (2 if compare else 1)
     else:
         team_id = None
         if args.get("team"):
             want = args["team"].strip().lower()
             team_id = next((lid for lid, n in teams.items() if want in (lid.lower(), n.lower())), None)
-        per = len(_count_keys(split, teams, team_id))
-        reads = len(cur) * per + (prev_chunks * per if compare else 0)
+        per = len(_count_keys(split, teams, team_id, bool(args.get("detail"))))
+        reads = len(cur) * per + (per if compare else 0)
     return {"since": since, "until": until, "reads": reads, "periods": len(cur)}
 
 
@@ -462,18 +473,15 @@ def trends(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
     previous: Optional[Dict[str, Any]] = None
     unit = {"alert": "calls with this alert", "topic": "calls with this topic"}.get(split, "calls")
     prev_ranges = _window_ranges(prev_since, prev_until)
+    topic_prev = [(f"w{i}", a, b) for i, (a, b) in enumerate(chunks(prev_since, prev_until))]
     if split == "alert":
         cap = min(policy.ALERT_SCAN_ROWS, allowance.budget.get(budgets.SCANNED, 0))
 
         def alert_window(a: datetime, b: datetime, lbls: List[str]) -> Dict[str, Dict[str, int]]:
-            n = 0
-            for ca, cb in chunks(a, b):
-                meter.request()
-                k = reads.alert_count(ca, cb - TINY, team_id)
-                if not isinstance(k, int) or isinstance(k, bool) or k < 0:
-                    raise ConnectorError("no_count", "The service did not return a count, so no trend was made.",
-                                         502)
-                n += k
+            meter.request()
+            n = reads.alert_count(a, b - TINY, team_id)
+            if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+                raise ConnectorError("no_count", "The service did not return a count, so no trend was made.", 502)
             if n > cap - meter.scanned:
                 raise bad(f"This window has {n} alerts, more than the {cap} the connector reads in one request: "
                           "use a shorter window or one team.")
@@ -497,14 +505,13 @@ def trends(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
                 previous = _unavailable(prev_since, prev_until,
                                         _failure(exc) if isinstance(exc, ApiError) else exc.code)
     elif split == "topic":
-        if len(cur_periods) + (len(prev_ranges) if compare else 0) > policy.TOPIC_BUCKET_REQUESTS:
+        if len(cur_periods) + (len(topic_prev) if compare else 0) > policy.TOPIC_BUCKET_REQUESTS:
             raise bad(f"Topic trends read the Insights Hub once per period, at most {policy.TOPIC_BUCKET_REQUESTS} "
                       "times: use by=week, a shorter window, or no compare.")
         shown = present(_topic_counts(reads, cur_periods, team_id, meter), labels, suppress)
         if compare:
             try:
-                prev = _topic_counts(reads, [(f"w{i}", a, b) for i, (_, a, b) in enumerate(prev_ranges)], team_id,
-                                     meter)
+                prev = _topic_counts(reads, topic_prev, team_id, meter)
                 merged = {"window": {}}
                 for cells in prev.values():
                     for k, v in cells.items():
@@ -515,7 +522,7 @@ def trends(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
             except ApiError as exc:
                 previous = _unavailable(prev_since, prev_until, _failure(exc))
     else:
-        keys = _count_keys(split, teams, team_id)
+        keys = _count_keys(split, teams, team_id, bool(args.get("detail")))
         shown = present(_count_window(reads, meter, cur_periods, split, keys, team_id), labels, suppress)
         if compare:
             try:
@@ -677,7 +684,10 @@ TOOLS = [
                 "split": {"type": "string", "enum": list(SPLITS),
                           "description": "One breakdown: none (default), team, status, sentiment, topic (needs "
                                          "Insights Hub) or alert."},
-                "compare": {"type": "boolean", "description": "Also count the previous window of the same length."}},
+                "compare": {"type": "boolean", "description": "Also count the previous window of the same length."},
+                "detail": {"type": "boolean",
+                           "description": "With split=sentiment: the service's eight sentiment bands as they are, in "
+                                          "place of positive, neutral, negative and none."}},
         run=trends, kind=ANALYSIS, charges=trends_charges,
         fields={"since": SCALAR, "until": SCALAR, "by": SCALAR, "time_zone": SCALAR, "split": SCALAR,
                 "unit": SCALAR, "total": SCALAR, "suppressed_cells": SCALAR,

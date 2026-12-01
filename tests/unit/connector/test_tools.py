@@ -150,7 +150,7 @@ def test_every_returned_field_is_declared(signed_in):
     calls = {"whoami": {}, "find_calls": {}, "call": {"call_id": cid}, "caller_history": {"number": "5555550100"},
              "open_tasks": {}, "alerts": {}, "alert": {"alert_id": aid}, "transcript": {"call_id": cid},
              "recording_link": {"call_id": cid}, "topics": {}, "open_in_app": {"kind": "call", "id": cid},
-             "trends": {"split": "sentiment", "compare": True}, "call_facts": {}}
+             "trends": {"split": "sentiment", "by": "week", "compare": True}, "call_facts": {}}
     wrapper = {"untrusted_content", "notice", "budget_left_today"}
     for spec in tools_for(False):
         data = ok(c.call(spec.name, calls[spec.name]))

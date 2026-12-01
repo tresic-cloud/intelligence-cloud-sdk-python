@@ -22,14 +22,14 @@
 
 ### Connector analysis layer
 
-- `trends` (level 1, counts only): calls by day or ISO week (local time zone) over up to 92 days, split by one of team, status, sentiment, topic or alert name, with an optional comparison against the previous window (counts, percentage change, rising and falling). Counted by the service (one list read with `limit=1` per period and key; its total is the match count), never by reading calls; planned first and refused above 150 reads. No ids, names, numbers or call text; team level only.
+- `trends` (level 1, counts only): calls by day or ISO week (local time zone) over up to 92 days, split by one of team, status, sentiment, topic or alert name, with an optional comparison against the previous window (counts, percentage change, rising and falling). Counted by the service (one list read with `limit=1` per period and key; its total is the match count), never by reading calls; planned first and refused above 150 reads. No ids, names, numbers or call text; team level only. Sentiment is shown as positive, neutral, negative (the service's five negative-family bands together) and none, matching what a call itself shows; `detail` returns the eight service bands; a difference from the period total shows as `other`.
 - `call_facts` (level 2, no free text): one row per call over up to 31 days (id, start, team, direction, status, duration, sentiment, task count, alert names, app link), up to 500 per request, paged by `next_until`.
 - Budgets of their own, reserved and refunded like the content budget: 2,000 analysis reads, 20,000 rows read and 5,000 fact rows a day; per request 150 reads, 5,000 rows and 30 Insights Hub reads. Small counts are shown as "<3" when a split is used, with totals summed from the counts shown. Status is limited to the published values; alert and topic names are masked everywhere the connector returns them.
 
 ### Testing module
 
 - A location listed to a user login (`GET /locations`) now carries `vertical_id` and `vertical_name`, as the published spec defines, for locations created with a vertical.
-- `FakeAPI(filter_dates=True)`: calls and alerts honour `date_from` / `date_to` and are listed newest first (the page total is the full match count, as on the service), and the Insights Hub dashboard (when no fixed one was seeded) counts topics from the calls in its window. Off by default, so existing tests see no change. The call list now also honours its `status` and `sentiment` filters.
+- `FakeAPI(filter_dates=True)`: calls and alerts honour `date_from` / `date_to` and are listed newest first (the page total is the full match count, as on the service), and the Insights Hub dashboard (when no fixed one was seeded) counts topics from the calls in its window. Off by default, so existing tests see no change. The call list now also honours its `status` and `sentiment` filters; the sentiment filter's eight bands are matched against a call's `sentiment_label`, or its three-way `sentiment` when the label is not one of them.
 
 ### CI
 
