@@ -31,8 +31,11 @@ FACTS_PER_REQUEST = 500
 DEFAULT_FACTS = 100
 FACTS_ALERT_SCAN = 1_000           # alert rows call_facts may read to attach alert names
 TOPIC_BUCKET_REQUESTS = 30         # Insights Hub reads one trends call may make (one per period, both windows)
+REQUESTS_PER_CALL = 60             # list reads one analysis tool call may make, all scans together
 LIST_PAGE = 100                    # the API's largest page
 RISING_TOP = 10
+SMALL_CELL = 3                     # with a split, a count below this is shown as SMALL_CELL_TEXT
+SMALL_CELL_TEXT = "<3"
 
 # ---------------------------------------------------------------------------------------------- re-checks
 HEALTH_RECHECK_SECONDS = 12 * 3600   # a running server checks the teams' industries again after this long
@@ -56,16 +59,7 @@ CODE_SESSION_NOTE = ("This sign-in used an emailed code. Such a session cannot b
                      "`ic-connector login` again in a terminal window.")
 
 # ---------------------------------------------------------------------------------------------- health check
-# A team whose industry name contains any of these words is treated as healthcare. Matching is on whole
-# lower-case text, so "Outpatient healthcare", "Medical clinics" and "Dental" all match.
-# Only ever an extra reason to refuse: the decision is made on the industry id (see industries.py).
-HEALTHCARE_WORDS = ("health", "medical", "médical", "medicine", "clinic", "dental", "dentist", "orthodont",
-                    "patient", "hospital", "hospice", "pharma", "physician", "doctor", "therapy", "therapist",
-                    "surgery", "surgical", "chiropract", "optometr", "dermatolog", "pediatric", "psychiatr",
-                    "psycholog", "counsel", "nursing", "urgent care", "home care", "long-term care",
-                    "assisted living", "dialysis", "fertility", "radiolog", "audiolog", "podiatr", "rehab",
-                    "santé", "salud", "gesundheit", "hipaa")
-
+# The healthcare name rule (an extra reason to refuse only) lives in checks.py; the id table in industries.py.
 HEALTHCARE_REFUSAL = ("This connector is not available for healthcare organisations: one of your teams is set up "
                       "in a healthcare industry. Use the Intelligence Cloud app instead.")
 INDUSTRY_UNKNOWN = ("The connector could not confirm your teams' industry, so it will not return call data. "

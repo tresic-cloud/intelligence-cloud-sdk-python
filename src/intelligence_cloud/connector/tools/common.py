@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
-from ...conversations import AlertBrief, CallBrief, TaskBrief, digit_runs
+from ...conversations import AlertBrief, CallBrief, TaskBrief, digit_runs, mask_name
 from ..errors import ConnectorError
 from .registry import SCALAR, ToolSpec
 
@@ -119,6 +119,15 @@ def mask_label(name: Any) -> Any:
     return "".join(out)
 
 
+def name_label(name: Any) -> Any:
+    """An alert or topic name as the connector shows it: digit runs masked by both rules."""
+    return mask_label(mask_name(name)) if isinstance(name, str) else name
+
+
+def name_labels(names: Any) -> List[Any]:
+    return [name_label(n) for n in names or []]
+
+
 def brief_dict(b: CallBrief) -> Dict[str, Any]:
     return {"id": b.id, "when": iso(b.when), "direction": b.direction, "status": b.status,
             "duration_seconds": b.duration_seconds, "caller_name": mask_label(b.caller_name),
@@ -134,13 +143,13 @@ def task_dict(t: TaskBrief) -> Dict[str, Any]:
 
 def call_dict(b: CallBrief) -> Dict[str, Any]:
     d = brief_dict(b)
-    d.update(key_points=list(b.key_points), tasks=[task_dict(t) for t in b.tasks], topics=list(b.topics),
-             alerts=list(b.alerts))
+    d.update(key_points=list(b.key_points), tasks=[task_dict(t) for t in b.tasks], topics=name_labels(b.topics),
+             alerts=name_labels(b.alerts))
     return d
 
 
 def alert_dict(a: AlertBrief) -> Dict[str, Any]:
-    return {"id": a.id, "call_id": a.call_id, "when": iso(a.when), "alerts": list(a.alerts),
+    return {"id": a.id, "call_id": a.call_id, "when": iso(a.when), "alerts": name_labels(a.alerts),
             "caller_name": mask_label(a.caller_name), "caller_number": a.caller_number,
             "callee_name": mask_label(a.callee_name),
             "callee_number": a.callee_number, "summary": a.summary, "sentiment": a.sentiment, "link": a.link}

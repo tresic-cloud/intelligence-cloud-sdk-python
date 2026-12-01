@@ -102,14 +102,49 @@ def visible_industries(reads: Any) -> List[Industry]:
     return out
 
 
-_HEALTH_RE = re.compile("|".join(r"\b" + re.escape(w) for w in policy.HEALTHCARE_WORDS), re.IGNORECASE)
-_NOT_HEALTH = re.compile(r"\bhospitality\b", re.IGNORECASE)  # "hospital" is a word start of "hospitality"
+# The name is only ever an extra reason to refuse; the industry id decides. A wrong refusal locks out a
+# legitimate customer while a miss is still caught by the id table, so these rules stay narrow: when in doubt,
+# a name does not refuse.
+_WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
+_HEALTH_EXACT = {
+    "healthcare", "medical", "médical", "medicine", "telemedicine", "clinic", "clinics", "clinical", "dental",
+    "dentist", "dentists", "dentistry", "orthodontic", "orthodontics", "orthodontist", "orthodontists", "hospital",
+    "hospitals", "hospice", "physician", "physicians", "doctor", "doctors", "outpatient", "inpatient",
+    "pharmacy", "pharmacies", "pharmacist", "pharmacists", "physiotherapy", "psychotherapy", "chemotherapy",
+    "chiropractic", "chiropractor", "chiropractors", "optometry", "optometrist", "optometrists", "nursing",
+    "dialysis", "laboratory", "laboratories", "medspa", "santé", "salud", "gesundheit", "hipaa",
+    "cardiology", "dermatology", "oncology", "neurology", "radiology", "ophthalmology", "gastroenterology",
+    "urology", "nephrology", "endocrinology", "rheumatology", "pulmonology", "hematology", "gynecology",
+    "audiology", "pathology", "anesthesiology", "otolaryngology", "obstetrics", "podiatry", "psychiatry",
+    "pediatrics", "paediatrics", "orthopedics", "orthopaedics", "geriatrics",
+}
+# words that make an adjacent "health" or "therapy" not healthcare ("Health & Fitness Clubs", "Health Insurance")
+_HEALTH_NOT_NEXT = {"fitness", "club", "clubs", "food", "foods", "insurance", "insurer", "insurers", "gym", "gyms"}
+_THERAPY_KINDS = {"physical", "occupational", "speech", "respiratory", "behavioral", "behavioural", "mental"}
+_REHAB = {"rehab", "rehabilitation"}
 
 
 def is_healthcare(industry: str) -> bool:
-    """True when an industry name reads as healthcare (a listed word at the start of a word). Only ever an
-    extra reason to refuse."""
-    return bool(_HEALTH_RE.search(_NOT_HEALTH.sub(" ", industry)))
+    """True when an industry name reads as healthcare. Only ever an extra reason to refuse (see above)."""
+    words = [w.lower() for w in _WORD.findall(industry or "")]
+    for i, w in enumerate(words):
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        prev = words[i - 1] if i > 0 else ""
+        if w in _HEALTH_EXACT:
+            return True
+        if w.endswith("health") and nxt not in _HEALTH_NOT_NEXT:   # health, telehealth, ehealth, mhealth
+            return True
+        if w in ("therapy", "therapist", "therapists") and prev in _THERAPY_KINDS:
+            return True
+        if w == "med" and nxt == "spa":
+            return True
+        if w in ("urgent", "primary") and nxt == "care":
+            return True
+        if w in _REHAB and (prev.endswith("health") or prev in _HEALTH_EXACT or prev in _THERAPY_KINDS
+                            or nxt.endswith("health") or nxt in _HEALTH_EXACT or nxt in ("center", "centers",
+                                                                                          "clinic", "clinics")):
+            return True
+    return False
 
 
 def _flag(value: Any) -> Optional[bool]:

@@ -58,10 +58,27 @@ def _digit(ch: str) -> Optional[int]:
     return value
 
 
+_JOINERS = frozenset(" \u00a0\u202f/_.()[]+")
+
+
+def _joins(name: str, i: int) -> bool:
+    """Whether the character at ``i`` joins the digits around it into one run: a plain or non-breaking space,
+    slash, underscore, dot, bracket, ``+``, any dash, an invisible joiner, or a comma not followed by a space
+    ("555,123,4567"). A colon, a comma followed by a space, a letter or any other character ends the run."""
+    ch = name[i]
+    if ch in _JOINERS:
+        return True
+    cat = unicodedata.category(ch)
+    if cat in ("Pd", "Cf"):
+        return True
+    if ch == ",":
+        return i + 1 < len(name) and not name[i + 1].isspace()
+    return False
+
+
 def digit_runs(name: str) -> List[Tuple[int, int, str]]:
-    """``(start, end, digits)`` for each run of digits joined only by characters that are not letters (spaces,
-    dashes of any kind, dots, slashes, underscores, commas, brackets, ``+``, invisible joiners ...). A letter
-    ends a run. ``digits`` holds the run's digits as ASCII. A leading ``+`` belongs to the run. Linear time."""
+    """``(start, end, digits)`` for each run of digits joined only by the separators :func:`_joins` accepts.
+    ``digits`` holds the run's digits as ASCII. A leading ``+`` belongs to the run. Linear time."""
     runs: List[Tuple[int, int, str]] = []
     start = last = -1
     digits: List[str] = []
@@ -72,9 +89,8 @@ def digit_runs(name: str) -> List[Tuple[int, int, str]]:
                 start = i - 1 if i > 0 and name[i - 1] == "+" else i
             digits.append(str(d))
             last = i + 1
-        elif ch.isalpha():
-            if start >= 0:
-                runs.append((start, last, "".join(digits)))
+        elif start >= 0 and not _joins(name, i):
+            runs.append((start, last, "".join(digits)))
             start, digits = -1, []
     if start >= 0:
         runs.append((start, last, "".join(digits)))
@@ -82,11 +98,12 @@ def digit_runs(name: str) -> List[Tuple[int, int, str]]:
 
 
 def mask_name(name: Optional[str]) -> Optional[str]:
-    """A name with a phone number in it, shown masked. A run of digits joined only by separators that are not
-    letters (``555-123-4567``, ``555/123/4567``, ``(555) 123 4567``) that holds five or more digits is shown
-    as ``***`` and its last four digits: "Cell 555/123/4567" -> "Cell ***4567". Runs of four digits or fewer
-    stay as they are, so "123 Main St Apt 45", "Room 101, Building 22" and extensions are unchanged; digits
-    separated by letters are separate runs. Digits in any script count."""
+    """A name with a phone number in it, shown masked. A run of digits joined by spaces, dashes, dots, slashes,
+    underscores or brackets (``555-123-4567``, ``555/123/4567``, ``(555) 123 4567``) that holds five or more
+    digits is shown as ``***`` and its last four digits: "Cell 555/123/4567" -> "Cell ***4567". Runs of four
+    digits or fewer stay as they are, so "123 Main St Apt 45", "Suite 200, 1500 Elm St", "Shift 9:00-17:00"
+    and extensions are unchanged; a letter, a colon or a comma followed by a space ends a run. Digits in any
+    script count."""
     if not name:
         return name
     out, pos = [], 0

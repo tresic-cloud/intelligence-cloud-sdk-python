@@ -216,20 +216,24 @@ class Connector:
         wanted = {budgets.ANALYSIS: (1, 1)}
         wanted.update(spec.charges(args) if spec.charges else {})
         held: Dict[str, budgets.Reservation] = {}
+        allowance: Optional[Allowance] = None
         try:
             for kind, (most, need) in wanted.items():
                 if most > 0 or need > 0:
                     held[kind] = self.budget.reserve(uid, kind, most, need=need)
-            out = spec.run(reads, args, Allowance(items=0, budget={k: r.amount for k, r in held.items()}))
+            allowance = Allowance(items=0, budget={k: r.amount for k, r in held.items()})
+            out = spec.run(reads, args, allowance)
         except BaseException:
-            for r in held.values():
-                self.budget.refund(r)
+            # a failed call is charged what it actually read (and nothing else)
+            read = allowance.meter if allowance is not None else {}
+            for kind, r in held.items():
+                self._settle(uid, r, read.get(kind, 0))
             raise
         used = dict(out.used)
         used[budgets.ANALYSIS] = 1
         left: Dict[str, Any] = {}
         for kind, r in held.items():
-            u = self.budget.refund(r, r.amount - min(r.amount, max(0, used.get(kind, 0))))
+            u = self._settle(uid, r, max(0, used.get(kind, 0)))
             left[kind] = {"left": u.left, "limit": u.limit}
         data = project(out.data, spec.fields)
         result: Dict[str, Any] = {}
@@ -242,6 +246,13 @@ class Connector:
                                        "rows_scanned_left": left.get(budgets.SCANNED, {}).get("left"),
                                        "fact_rows_left": left.get(budgets.FACTS, {}).get("left")}
         return result
+
+    def _settle(self, uid: str, r: budgets.Reservation, used: int) -> budgets.Usage:
+        """Refund what a reservation did not use; when more was used than reserved (the service sent more rows
+        than asked), charge the difference too, so nothing read goes uncounted."""
+        if used <= r.amount:
+            return self.budget.refund(r, r.amount - used)
+        return self.budget.spend(uid, r.kind, used - r.amount)
 
     # ------------------------------------------------------------------ status (for the terminal)
     def status(self) -> Dict[str, Any]:

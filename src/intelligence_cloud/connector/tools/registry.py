@@ -34,6 +34,7 @@ class Allowance:
 
     items: int
     budget: Dict[str, int] = field(default_factory=dict)
+    meter: Dict[str, int] = field(default_factory=dict)  # what the tool has read so far (charged even on failure)
 
 
 @dataclass(frozen=True)

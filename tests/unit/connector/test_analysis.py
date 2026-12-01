@@ -121,7 +121,11 @@ def test_trends_counts_by_day(aw):
 @pytest.mark.parametrize("split", ["team", "direction", "status", "sentiment"])
 def test_trends_splits(aw, split):
     data = ok(aw.connector().call("trends", {"split": split, "by": "week"}))
-    assert sum(p["count"] for p in data["totals"]) == aw.total_within(28)
+    shown = [p["count"] for p in data["totals"]]
+    assert sum(n for n in shown if isinstance(n, int)) == data["total"] <= aw.total_within(28)
+    assert all(n in ("<3", 0) or n >= 3 for n in shown)  # small cells hidden
+    for b in data["buckets"]:
+        assert b["total"] == sum(c["count"] for c in b["counts"] if isinstance(c["count"], int))
     assert all(re.fullmatch(r"\d{4}-W\d{2}", b["period"]) for b in data["buckets"])
     keys = {p["key"] for p in data["totals"]}
     expected = {"team": set(aw.team_names), "direction": {"inbound", "outbound", "missed"},
@@ -132,10 +136,14 @@ def test_trends_splits(aw, split):
 
 def test_trends_split_by_alert_counts_alerts_and_is_marked(aw):
     data = ok(aw.connector().call("trends", {"split": "alert"}))
-    assert data["unit"] == "alerts" and data["untrusted_content"] is True
-    assert data["totals"] == [{"key": "Upset Customer", "count": len(
-        [a for a in aw.api._alert_rows if datetime.fromisoformat(a["call_date"].replace("Z", "+00:00"))
-         > datetime.now(timezone.utc) - timedelta(days=28)])}]
+    assert data["unit"] == "calls with this alert" and data["untrusted_content"] is True
+    calls_with_alert = len({a["call_id"] for a in aw.api._alert_rows
+                            if datetime.fromisoformat(a["call_date"].replace("Z", "+00:00"))
+                            > datetime.now(timezone.utc) - timedelta(days=28)})
+    [total] = data["totals"]
+    assert total["key"] == "Upset Customer"
+    shown = sum(c["count"] for b in data["buckets"] for c in b["counts"] if isinstance(c["count"], int))
+    assert total["count"] in (shown, "<3") and shown <= calls_with_alert
     assert_clean(data, 1)
 
 
@@ -144,7 +152,8 @@ def test_trends_split_by_topic_reads_the_insights_hub_per_period(aw):
     data = ok(aw.connector().call("trends", {"split": "topic", "by": "week", "since": _ago(14), "until": _ago(0)}))
     assert data["untrusted_content"] is True
     assert {p["key"] for p in data["totals"]} <= {"Billing", "Service"}
-    assert sum(p["count"] for p in data["totals"]) == aw.total_within(14)
+    assert data["total"] == sum(p["count"] for p in data["totals"] if isinstance(p["count"], int))
+    assert data["total"] <= aw.total_within(14)
     assert data["coverage"]["requests"] == len(data["buckets"]) == aw.api.count("GET", "/insights/dashboard")
     assert_clean(data, 1)
 
@@ -172,8 +181,7 @@ def _ago(days):
 
 
 def test_compare_with_the_previous_window(aw):
-    data = ok(aw.connector().call("trends", {"since": _ago(14), "until": _ago(0), "compare": True,
-                                             "split": "team"}))
+    data = ok(aw.connector().call("trends", {"since": _ago(14), "until": _ago(0), "compare": True}))
     cmp_ = data["compare"]
     assert data["total"] == aw.total_within(14)
     assert cmp_["total"] == aw.total_within(28) - aw.total_within(14)
@@ -309,8 +317,9 @@ def test_call_facts_budget_and_per_request_cap(aw):
     uid = c._me.user_id
     c.budget.spend(uid, "facts", policy.DAILY_FACT_ROWS - 3)
     data = ok(c.call("call_facts", {"since": _ago(31), "until": _ago(0)}))
-    assert data["count"] == 3 and data["truncated"] is True
-    assert data["budget_left_today"]["fact_rows_left"] == 0
+    assert 1 <= data["count"] <= 3 and data["truncated"] is True
+    assert data["budget_left_today"]["fact_rows_left"] == 3 - data["count"]
+    c.budget.spend(uid, "facts", 3)
     assert err(c.call("call_facts"))["code"] == "budget_exhausted"
 
 

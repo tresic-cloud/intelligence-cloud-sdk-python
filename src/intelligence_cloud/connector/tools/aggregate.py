@@ -1,15 +1,12 @@
 """Tools that return no call text: who is signed in, topic counts and app links. Each spends one request from
-the daily aggregate budget, not call-content items.
-
-The planned analysis tools (counts and trends by topic, sentiment, alert name, team and day; a table of
-per-call facts with no free text) belong in a module of their own, listed in ``registry.TOOL_MODULES``.
+the daily aggregate budget, not call-content items. (The analysis tools are in ``analysis.py``.)
 """
 from __future__ import annotations
 
 from typing import Any, Dict
 
 from ...conversations import AlertBrief
-from .common import SINCE, TEAM, UNTIL, iso
+from .common import SINCE, TEAM, UNTIL, iso, name_label
 from .registry import AGGREGATE, SCALAR, Allowance, Output, ToolSpec
 
 
@@ -22,8 +19,10 @@ def whoami(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
 
 def topics(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
     view = reads.topics(since=args.get("since"), until=args.get("until"), team=args.get("team"))
+    def named(rows: Any) -> list:
+        return [dict(t, name=name_label(t.get("name"))) for t in rows]
     return Output({"since": iso(view.since), "until": iso(view.until), "calls": dict(view.calls),
-                   "topics": [dict(t) for t in view.topics], "rising": [dict(t) for t in view.rising]})
+                   "topics": named(view.topics), "rising": named(view.rising)})
 
 
 def open_in_app(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:

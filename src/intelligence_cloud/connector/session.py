@@ -38,7 +38,7 @@ from ..auth import MemoryTokenStore, Tokens
 from ..client import DEFAULT_BASE_URL, NOT_SENT, Client
 from ..errors import WrongLoginError
 from . import policy
-from .config import file_lock, read_json, write_json
+from .config import file_lock, write_json
 from .errors import ConnectorError, SignedOut
 from .guard import ReadOnlyTransport
 from .reads import ReadOnlyConversations
@@ -48,6 +48,13 @@ UNREACHABLE = "Intelligence Cloud could not be reached. Check the network and tr
 ACCESS_SKEW = 30.0  # renew this many seconds before the access token expires
 SPENT_FILE = "spent.json"  # hashes of refresh tokens already sent (never the tokens)
 SPENT_KEEP = 64
+
+
+class SpentUnreadable(ConnectorError):
+    def __init__(self) -> None:
+        super().__init__("session_unverifiable", "The connector's record of used sessions could not be read, so it "
+                                                 "did not renew the session. Run `ic-connector login` in a terminal "
+                                                 "window.", 401)
 
 
 # ---------------------------------------------------------------------------------------------- keychain
@@ -126,8 +133,23 @@ class KeychainSession:
         return hashlib.sha256(("ic-connector-spent:" + token).encode("utf-8")).hexdigest()
 
     def _spent(self) -> list:
-        data = read_json(self._spent_path()).get("spent")
-        return [h for h in data if isinstance(h, str)] if isinstance(data, list) else []
+        """The hashes. A missing file is an empty list; a file that exists but cannot be read refuses renewal
+        (fails closed): it could hide a token that was already sent."""
+        path = self._spent_path()
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return []
+        except (OSError, UnicodeDecodeError):
+            raise SpentUnreadable() from None
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            raise SpentUnreadable() from None
+        spent = data.get("spent") if isinstance(data, dict) else None
+        if not isinstance(spent, list) or not all(isinstance(h, str) for h in spent):
+            raise SpentUnreadable()
+        return spent
 
     def _mark_spent(self, token: str) -> None:
         spent = [h for h in self._spent() if h != self._hash(token)] + [self._hash(token)]
@@ -154,8 +176,13 @@ class KeychainSession:
         return entry is None or entry.get("strict") is not False
 
     def save(self, tokens: Tokens, strict: bool = True) -> None:
-        """Store a new sign-in (called by ``login`` only)."""
+        """Store a new sign-in (called by ``login`` only). A spent list that cannot be read is started afresh:
+        the new token has never been sent, and the old entry is replaced."""
         with self.lock():
+            try:
+                self._spent()
+            except SpentUnreadable:
+                write_json(self._spent_path(), {"spent": []})
             self._write({"refresh": tokens.refresh_token, "strict": bool(strict)})
             self._access = Tokens(access_token=tokens.access_token, refresh_token="", expires_at=tokens.expires_at)
 
