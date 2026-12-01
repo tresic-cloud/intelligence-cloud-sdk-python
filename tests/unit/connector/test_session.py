@@ -454,14 +454,12 @@ def test_no_environment_variable_moves_the_folder(monkeypatch, tmp_path, platfor
 
 
 def test_the_posix_home_comes_from_the_account_database(monkeypatch):
+    """Reads the path only: nothing is created there."""
     import os
     pwd = pytest.importorskip("pwd")
+    from .conftest import REAL_PASSWD_HOME
     monkeypatch.setenv("HOME", "/nonexistent-elsewhere")
-    from importlib import reload
-    import intelligence_cloud.connector.config as fresh_config
-    real = reload(fresh_config).passwd_home  # the shipped function, not the test double
-    assert str(real()) == pwd.getpwuid(os.getuid()).pw_dir
-    reload(fresh_config)
+    assert str(REAL_PASSWD_HOME()) == pwd.getpwuid(os.getuid()).pw_dir
 
 
 def test_the_keychain_lock_lives_in_the_fixed_folder(world):

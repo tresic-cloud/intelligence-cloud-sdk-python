@@ -17,6 +17,10 @@ from intelligence_cloud.connector.cli import Deps, run  # noqa: E402
 from intelligence_cloud.connector.core import Connector  # noqa: E402
 from intelligence_cloud.testing import FakeAPI  # noqa: E402
 from intelligence_cloud.testing._fake import VERTICAL  # noqa: E402
+from intelligence_cloud.connector import config as _config  # noqa: E402
+
+REAL_PASSWD_HOME = _config.passwd_home  # the shipped function, kept before any test replaces it (never called
+                                        # with a folder: it only returns the account's home path)
 
 BASE = "https://app.intelligence.cloud/api/v1"
 PASSWORD = "correct horse battery staple"
@@ -193,7 +197,16 @@ def _no_real_device_check(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_folder(monkeypatch, tmp_path):
-    """The connector's fixed folder comes from the account database; in tests it is a temp folder."""
-    from intelligence_cloud.connector import config
-    monkeypatch.setattr(config, "passwd_home", lambda: tmp_path / "account-home")
+    """The connector's fixed folder comes from the account database; in tests it is always a temp folder.
+    Both sources of the real folder are replaced, and so is ``home`` itself for every module that imported it."""
+    from intelligence_cloud.connector import cli, config, core
+    fake_home = tmp_path / "account-home"
+    monkeypatch.setattr(config, "passwd_home", lambda: fake_home)
     monkeypatch.setattr(config, "windows_local_appdata", lambda: tmp_path / "local-appdata")
+    real_home = config.home
+
+    def temp_home(platform=None, account_home=None, appdata=None):
+        return real_home(platform, account_home or (lambda: fake_home), appdata or (lambda: tmp_path / "local-appdata"))
+    monkeypatch.setattr(config, "home", temp_home)
+    monkeypatch.setattr(core, "home", temp_home)
+    monkeypatch.setattr(cli, "home", temp_home)

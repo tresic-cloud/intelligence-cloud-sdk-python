@@ -124,7 +124,7 @@ class Budget:
         try:
             raw = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            return {"date": today, "users": {}}
+            return {"date": today, "users": {}}  # missing (even if the folder vanished): a fresh day, as documented
         except (OSError, UnicodeDecodeError):
             self._close()
         try:
@@ -168,6 +168,23 @@ class Budget:
             except BudgetClosed:
                 return Usage(LIMITS[kind], LIMITS[kind])
             return Usage(self._used(data, user_id, kind), LIMITS[kind])
+
+    def only_user(self) -> Optional[str]:
+        """The hash of the one person the counter holds today, or None (read only; for status when the signed-in
+        person cannot be read)."""
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        users = data.get("users") if isinstance(data, dict) and data.get("date") == self._today() else None
+        return next(iter(users)) if isinstance(users, dict) and len(users) == 1 else None
+
+    def usage_by_key(self, key: str, kind: str) -> Usage:
+        data = json.loads(self.path.read_text(encoding="utf-8"))
+        row = data["users"].get(key) or {}
+        used = row.get(kind, 0)
+        return Usage(used if isinstance(used, int) and not isinstance(used, bool) and used >= 0 else LIMITS[kind],
+                     LIMITS[kind])
 
     def reserve(self, user_id: str, kind: str, most: int, need: int = 1) -> Reservation:
         """Reserve up to ``most`` (at least ``need``) under the lock, before the tool runs. Raises

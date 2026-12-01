@@ -253,6 +253,17 @@ class Connector:
         return self.budget.spend(uid, r.kind, used - r.amount)
 
     # ------------------------------------------------------------------ status (for the terminal)
+    def budget_lines(self, user_id: str) -> Dict[str, Any]:
+        """Each budget's use today; a budget that cannot be read says why instead of hiding every line."""
+        out: Dict[str, Any] = {}
+        for k in budgets.LIMITS:
+            try:
+                u = self.budget.usage(user_id, k)
+                out[k] = {"used": u.used, "left": u.left, "limit": u.limit}
+            except ConnectorError as exc:
+                out[k] = {"problem": exc.message}
+        return out
+
     def status(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {"strict": self.keychain.strict(), "signed_in": False}
         dev = self.device()
@@ -263,14 +274,21 @@ class Connector:
             out.update(signed_in=True, name=me.name, email=me.email, role=me.role)
             h = self.health(reads)
             out["health"] = {"ok": h.ok, "state": h.state, "message": h.message}
-            out["budget"] = {}
-            for k in budgets.LIMITS:
-                u = self.budget.usage(me.user_id, k)
-                out["budget"][k] = {"used": u.used, "left": u.left, "limit": u.limit}
+            out["budget"] = self.budget_lines(me.user_id)
         except BaseException as exc:  # noqa: BLE001
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
             out["problem"] = public_error(exc).message
+            if "budget" not in out:
+                key = self.budget.only_user()  # who cannot be read: show the one person the counter holds
+                if key is not None:
+                    out["budget"] = {}
+                    for k in budgets.LIMITS:
+                        try:
+                            u = self.budget.usage_by_key(key, k)
+                            out["budget"][k] = {"used": u.used, "left": u.left, "limit": u.limit}
+                        except (OSError, ValueError, KeyError):
+                            out["budget"][k] = {"problem": "the counter could not be read"}
         return out
 
 

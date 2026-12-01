@@ -148,7 +148,9 @@ def cmd_status(d: Deps) -> int:
                        ("analysis", "Analysis reads today"), ("scanned", "Rows read for analysis today"),
                        ("facts", "Call fact rows today")):
         b = (s.get("budget") or {}).get(key)
-        if b:
+        if b and "problem" in b:
+            d.say(f"{label}: unavailable. {b['problem']}")
+        elif b:
             d.say(f"{label}: {b['used']} used, {b['left']} left of {b['limit']}")
     dev = s["device"]
     d.say(f"Device check: {'passed. ' if dev['ok'] else 'not passed. '}{dev['message']}")

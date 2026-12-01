@@ -69,9 +69,27 @@ def home(platform: Optional[str] = None, account_home: Optional[Callable[[], Pat
     return path
 
 
+class FolderUnavailable(ConnectorError):
+    def __init__(self) -> None:
+        super().__init__("folder_unavailable", "The connector's folder could not be used. Check that your user can "
+                                               "write to it (see `ic-connector status`), then try again.", 503)
+
+
+def ensure_folder(folder: Path) -> None:
+    """Recreate the folder if it vanished while the connector runs (private, 0700). Raises FolderUnavailable."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError:
+        raise FolderUnavailable() from None
+
+
 def write_json(path: Path, data: Dict[str, Any]) -> None:
-    """Atomic, private (0600)."""
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
+    """Atomic, private (0600). The folder is recreated if it vanished."""
+    ensure_folder(path.parent)
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
+    except OSError:
+        raise FolderUnavailable() from None
     try:
         os.chmod(tmp, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -151,7 +169,11 @@ def file_lock(path: Path, timeout: float = LOCK_TIMEOUT) -> Iterator[None]:
     if not tl.acquire(timeout=max(0.0, timeout)):
         raise Busy()
     try:
-        fd = os.open(key, os.O_RDWR | os.O_CREAT, 0o600)
+        ensure_folder(Path(key).parent)  # a folder removed while a server runs is recreated, lock file and all
+        try:
+            fd = os.open(key, os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError:
+            raise FolderUnavailable() from None
         try:
             while not _try_lock(fd):
                 if time.monotonic() >= deadline:

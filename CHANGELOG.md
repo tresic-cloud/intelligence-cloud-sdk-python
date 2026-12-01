@@ -15,6 +15,7 @@
 - The health check decides on the team's industry id against a table of the service's industries (read 2026-11-30; unknown ids are refused), re-checked every 12 hours by either the wall clock or the running time.
 - Renewal reads the keychain back after taking the token out, records a one-way hash of each refresh token before sending it (a token on that list is never sent again), and uses a fresh connection. The folder is derived from the user account, not from environment variables; the lock waits at most 30 seconds.
 - Every request, reads included, goes only to the API host.
+- A connector folder (or a file in it) removed while a server runs is recreated on the next request; a folder that cannot be written gives a plain error, and `ic-connector status` still prints the budget lines it can read.
 
 ### Conversation layer
 
@@ -22,7 +23,7 @@
 
 ### Connector analysis layer
 
-- `trends` (level 1, counts only): calls by day or ISO week (local time zone) over up to 92 days, split by one of team, status, sentiment, topic or alert name, with an optional comparison against the previous window (counts, percentage change, rising and falling). Counted by the service (one list read with `limit=1` per period and key; its total is the match count), never by reading calls; planned first and refused above 150 reads. No ids, names, numbers or call text; team level only. Sentiment is shown as positive, neutral, negative (the service's five negative-family bands together) and none, matching what a call itself shows; `detail` returns the eight service bands; a difference from the period total shows as `other`.
+- `trends` (level 1, counts only): calls by day or ISO week (local time zone) over up to 92 days, split by one of team, status, sentiment, topic or alert name, with an optional comparison against the previous window (counts, percentage change, rising and falling). Counted by the service (one list read with `limit=1` per period and key; its total is the match count), never by reading calls; planned first and refused above 150 reads. No ids, names, numbers or call text; team level only. Sentiment is shown as positive, neutral, negative (the service's five negative-family bands together) and none, matching what a call itself shows; `detail` returns the eight service bands; a difference from the period total shows as `other`. A plain call defaults to weeks for status, sentiment and multi-team splits; a consistency check flags keys that do not match the period total; small counts are ordered so that neither totals nor order reveal them; reads never exceed what was reserved.
 - `call_facts` (level 2, no free text): one row per call over up to 31 days (id, start, team, direction, status, duration, sentiment, task count, alert names, app link), up to 500 per request, paged by `next_until`.
 - Budgets of their own, reserved and refunded like the content budget: 2,000 analysis reads, 20,000 rows read and 5,000 fact rows a day; per request 150 reads, 5,000 rows and 30 Insights Hub reads. Small counts are shown as "<3" when a split is used, with totals summed from the counts shown. Status is limited to the published values; alert and topic names are masked everywhere the connector returns them.
 

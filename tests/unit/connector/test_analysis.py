@@ -303,14 +303,15 @@ def test_parallel_fact_requests_stay_within_the_budget(aw):
     assert c.budget.usage(uid, "facts").used <= policy.DAILY_FACT_ROWS
 
 
-def test_a_failed_analysis_call_refunds_every_budget(aw):
+def test_a_failed_analysis_call_is_charged_only_what_it_read(aw):
     c = aw.connector()
     ok(c.call("whoami"))
     uid = c._me.user_id
     before = {k: c.budget.usage(uid, k).used for k in ("analysis", "scanned", "facts")}
     aw.api.fail_next(404, path="/calls")
     err(c.call("call_facts"))
-    assert {k: c.budget.usage(uid, k).used for k in before} == before
+    after = {k: c.budget.usage(uid, k).used for k in before}
+    assert after == dict(before, analysis=before["analysis"] + 1)  # the one failed read; no rows, no facts
 
 
 def test_call_facts_request_count(aw):

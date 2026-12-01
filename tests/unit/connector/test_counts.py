@@ -213,7 +213,8 @@ def test_a_failing_call_is_charged_the_reads_it_made(w):
 
 def test_a_trend_over_the_cap_is_refused_before_anything_is_sent(aw):
     spy = Spy(aw.transport)
-    e = err(aw.connector(transport=spy).call("trends", {"split": "status", "since": _ago(92), "until": _ago(0)}))
+    e = err(aw.connector(transport=spy).call("trends", {"split": "status", "by": "day", "since": _ago(92),
+                                                                 "until": _ago(0)}))
     assert e["code"] == "invalid_argument" and "by=week" in e["message"] and "150" in e["message"]
     assert [x for x in spy.calls if x[0] == "calls"] == []
 
@@ -243,8 +244,14 @@ def test_request_counts_for_typical_trends():
     weeks = len(analysis.periods(since, until, "week"))
     assert analysis.plan(dict(base), {})["reads"] == days == 29
     assert analysis.plan(dict(base, compare=True), {})["reads"] == days + 1
-    assert analysis.plan(dict(base, split="team"), _teams(10))["reads"] == days * 10  # 290: over the cap
-    assert analysis.plan(dict(base, split="team", compare=True), _teams(10))["reads"] == days * 10 + 10  # 300
+    assert analysis.plan(dict(base, split="team", by="day"), _teams(10))["reads"] == days * 10  # 290: over the cap
+    assert analysis.plan(dict(base, split="team", by="day", compare=True), _teams(10))["reads"] == 300
+    # without ``by``, a team split over several teams, status and sentiment default to weeks, so they fit
+    assert analysis.plan(dict(base, split="team"), _teams(10))["by"] == "week"
+    assert analysis.plan(dict(base, split="status"), {})["reads"] == weeks * 6 == 30
+    assert analysis.plan(dict(base, split="status", compare=True), {})["reads"] == 36
+    assert analysis.plan(dict(base, split="sentiment"), {})["reads"] == weeks * 9 == 45
+    assert analysis.plan(dict(base, split="team", team="Team 1"), _teams(10))["by"] == "day"
     assert analysis.plan(dict(base, split="team", by="week"), _teams(10))["reads"] == weeks * 10 == 50
     assert analysis.plan(dict(base, split="team", by="week", compare=True), _teams(10))["reads"] == 60
     assert analysis.plan(dict(base, split="sentiment", by="week"), {})["reads"] == weeks * 9 == 45

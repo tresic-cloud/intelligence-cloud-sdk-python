@@ -198,7 +198,7 @@ def test_alert_trends_count_each_call_once_per_alert_name():
     rows = [{"call_id": "c1", "when": NOW, "names": ["Upset"]}, {"call_id": "c1", "when": NOW, "names": ["Upset"]},
             {"call_id": "c1", "when": NOW, "names": ["Threat"]}, {"call_id": "c2", "when": NOW, "names": ["Upset"]}]
     label = analysis.period_of(NOW, "day")
-    assert analysis._count(rows, "alert", {}, "day", [label]) == {label: {"Upset": 2, "Threat": 1}}
+    assert analysis._alert_buckets(rows, "day", [label]) == {label: {"Upset": 2, "Threat": 1}}
 
 
 # ---------------------------------------------------------------------------------------------- 10/11. compare, charge

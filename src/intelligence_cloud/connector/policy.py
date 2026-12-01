@@ -25,14 +25,14 @@ ANALYSIS_MAX_DAYS = 92             # trends window
 FACTS_MAX_DAYS = 31                # call_facts window
 DAILY_ANALYSIS_READS = 2_000      # service reads a day by analysis tools (counts, Insights Hub, list pages)
 DAILY_SCANNED_ROWS = 20_000        # call and alert list rows read a day (call facts, alert trends)
-SCAN_PER_REQUEST = 5_000           # rows one analysis tool call may read
 ALERT_SCAN_ROWS = 2_000            # alerts one alert trend may read per window (refused above this)
 DAILY_FACT_ROWS = 5_000            # call_facts rows returned a day
 FACTS_PER_REQUEST = 500
 DEFAULT_FACTS = 100
 FACTS_ALERT_SCAN = 1_000           # alert rows call_facts may read to attach alert names
 TOPIC_BUCKET_REQUESTS = 30         # Insights Hub reads one trends call may make (one per period, both windows)
-REQUESTS_PER_CALL = 150            # service reads one analysis tool call may make (planned; refused above)
+REQUESTS_PER_CALL = 150            # SDK reads one analysis tool call may make (planned; refused above). The SDK
+                                   # may retry a failed read, so HTTP requests can be more.
 LIST_PAGE = 100                    # the API's largest page
 RISING_TOP = 10
 SMALL_CELL = 3                     # with a split, a count below this is shown as SMALL_CELL_TEXT

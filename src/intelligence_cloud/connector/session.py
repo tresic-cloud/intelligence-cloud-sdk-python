@@ -249,9 +249,11 @@ class KeychainSession:
                             "renewed. Check the keychain, then run `ic-connector login` in a terminal window.")
         try:
             self._mark_spent(token)
-        except OSError:
-            self._write(entry)  # nothing was sent: the token is unused
-            raise ConnectorError("busy", "The connector could not update its folder. Try again in a moment.", 503)
+        except (OSError, ConnectorError):
+            self._write(entry)  # nothing was sent: the token is unused, put it back
+            raise ConnectorError("folder_unavailable", "The connector could not update its folder, so it did not "
+                                                       "renew the session. Check that your user can write to it, "
+                                                       "then try again.", 503) from None
         fresh = self._transport.fresh()
         http = httpx.Client(transport=fresh, timeout=30)
         try:

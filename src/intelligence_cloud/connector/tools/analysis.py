@@ -29,8 +29,8 @@ duration, sentiment, task count, alert names and the app link. No summary, key p
 numbers (not even masked). Topics are not included: they need one detail read per call.
 
 **Scanning** (call facts, alert trends). The call list (and the alert list) is read 100 rows a page,
-in windows of at most 31 days, newest first. One tool call reads at most ``SCAN_PER_REQUEST`` rows in
-at most ``REQUESTS_PER_CALL`` reads; a page that comes back empty but says more follow ends the scan.
+in windows of at most 31 days, newest first. One tool call makes at most ``REQUESTS_PER_CALL`` reads and
+never more than it reserved; a page that comes back empty but says more follow ends the scan.
 The service lists rows newest first (confirmed); call facts refuse to page a window whose pages come
 back out of order, and an alert trend whose scan is cut short is an error, not a partial count.
 """
@@ -157,7 +157,15 @@ class Meter:
 
     allowance: Allowance
 
+    def can_request(self) -> bool:
+        limit = self.allowance.budget.get(budgets.ANALYSIS)
+        return limit is None or self.requests < limit
+
     def request(self) -> None:
+        """Count one service read; refuse a read beyond what was reserved (a hard guard on every path)."""
+        if not self.can_request():
+            raise ConnectorError("over_plan", "The connector stopped: this request had used every read reserved "
+                                              "for it.", 500)
         m = self.allowance.meter
         m[budgets.ANALYSIS] = m.get(budgets.ANALYSIS, 0) + 1
 
@@ -206,16 +214,18 @@ def scan(page: Callable[..., Any], since: datetime, until: datetime, team_id: Op
                 return stop("row_cap")
             if meter.requests >= policy.REQUESTS_PER_CALL:
                 return stop("request_cap")
+            if not meter.can_request():
+                return stop("read_budget")
             size = min(policy.LIST_PAGE, cap - out.scanned)
+            meter.request()  # counted before the read: a failed read is charged too
             try:
                 pg = page(start, end - TINY, team_id, cursor, size)
             except AuthError:
                 raise
             except ApiError as exc:
-                if meter.requests == 0:
+                if meter.requests <= 1:
                     raise
                 return stop("rate_limited" if exc.status == 429 else "service_error")
-            meter.request()
             out.requests += 1
             items = list(pg.items)
             out.scanned += len(items)  # every row read is charged, even when the service sent more than asked
@@ -256,42 +266,20 @@ def _alert_keep(row: Dict[str, Any]) -> Dict[str, Any]:
 
 # ---------------------------------------------------------------------------------------------- level 1: trends
 
-def _keys(row: Dict[str, Any], split: str, teams: Dict[str, str]) -> List[str]:
-    if split == "none":
-        return ["calls"]
-    if split == "team":
-        return [teams.get(row.get("team_id") or "", "Another team")]
-    if split == "status":
-        return [row["status"]]
-    if split == "sentiment":
-        return [row.get("sentiment") or "none"]
-    return []
-
-
-def _count(rows: List[Dict[str, Any]], split: str, teams: Dict[str, str], by: str,
-           labels: List[str]) -> Dict[str, Dict[str, int]]:
+def _alert_buckets(rows: List[Dict[str, Any]], by: str, labels: List[str]) -> Dict[str, Dict[str, int]]:
+    """Alert rows into periods: a call counts once per distinct alert name."""
     buckets: Dict[str, Dict[str, int]] = {lbl: {} for lbl in labels}
-    if split == "alert":
-        seen = set()  # one call counts once per distinct alert name
-        for n, row in enumerate(rows):
-            when = row.get("when")
-            if when is None:
-                continue
-            p = period_of(when, by)
-            for name in row["names"]:
-                key = (row.get("call_id") or f"row-{n}", name)
-                if p in buckets and key not in seen:
-                    seen.add(key)
-                    buckets[p][name] = buckets[p].get(name, 0) + 1
-        return buckets
-    for row in rows:
+    seen = set()
+    for n, row in enumerate(rows):
         when = row.get("when")
         if when is None:
             continue
         p = period_of(when, by)
-        if p in buckets:
-            for key in _keys(row, split, teams):
-                buckets[p][key] = buckets[p].get(key, 0) + 1
+        for name in row["names"]:
+            key = (row.get("call_id") or f"row-{n}", name)
+            if p in buckets and key not in seen:
+                seen.add(key)
+                buckets[p][name] = buckets[p].get(name, 0) + 1
     return buckets
 
 
@@ -303,23 +291,31 @@ def _shown(n: Any) -> int:
     return n if isinstance(n, int) and not isinstance(n, bool) else 0
 
 
+def rank(value: Any) -> float:
+    """Order by the value as shown: every hidden "<3" has one rank (between 3 and 0), so the order of cells
+    never tells a hidden 1 from a hidden 2."""
+    return float(value) if isinstance(value, int) and not isinstance(value, bool) else 2.5
+
+
+def _ordered(pairs: List[Tuple[str, Any]]) -> List[Tuple[str, Any]]:
+    return sorted(pairs, key=lambda kv: (-rank(kv[1]), kv[0]))
+
+
 def present(buckets: Dict[str, Dict[str, int]], labels: List[str], suppress: bool) -> Dict[str, Any]:
-    """Buckets, per-key totals and the overall total as shown. With ``suppress``, small cells are hidden and
-    every total is the sum of the counts shown (see the module text)."""
+    """Buckets, per-key totals and the overall total as shown. With ``suppress``, small cells are hidden, every
+    total is the sum of the counts shown, and every list is ordered by the shown values (see the module text),
+    so two results that differ only in hidden values are identical."""
     out_buckets, key_totals, hidden = [], {}, 0
     for lbl in labels:
-        cells = []
-        for k, n in sorted(buckets.get(lbl, {}).items(), key=lambda kv: (-kv[1], kv[0])):
-            v = _show(n, suppress)
+        shown = [(k, _show(n, suppress)) for k, n in buckets.get(lbl, {}).items()]
+        cells = [{"key": k, "count": v} for k, v in _ordered(shown)]
+        for k, v in shown:
             hidden += 0 if isinstance(v, int) else 1
-            cells.append({"key": k, "count": v})
             key_totals[k] = key_totals.get(k, 0) + _shown(v)
         out_buckets.append({"period": lbl, "total": sum(_shown(c["count"]) for c in cells), "counts": cells})
-    totals = []
-    for k, n in sorted(key_totals.items(), key=lambda kv: (-kv[1], kv[0])):
-        v = _show(n, suppress)
-        hidden += 0 if isinstance(v, int) else 1
-        totals.append({"key": k, "count": v})
+    shown_totals = [(k, _show(n, suppress)) for k, n in key_totals.items()]
+    hidden += sum(0 if isinstance(v, int) else 1 for _, v in shown_totals)
+    totals = [{"key": k, "count": v} for k, v in _ordered(shown_totals)]
     return {"buckets": out_buckets, "totals": totals, "total": sum(_shown(t["count"]) for t in totals),
             "suppressed_cells": hidden}
 
@@ -327,8 +323,8 @@ def present(buckets: Dict[str, Dict[str, int]], labels: List[str], suppress: boo
 def compare_totals(current: Dict[str, Any], previous: Dict[str, Any]) -> Dict[str, Any]:
     """Change per key; ``change_pct`` is None when the previous count was 0 or either count is hidden. Rising:
     higher than before (new keys included); falling: lower (gone keys included); each at most ``RISING_TOP``,
-    largest change first, from keys whose counts are shown in both windows."""
-    keys = sorted(set(current) | set(previous), key=lambda k: (-_shown(current.get(k, 0)), k))
+    largest change first, from keys whose counts are shown in both windows. Ordered by shown values only."""
+    keys = sorted(set(current) | set(previous), key=lambda k: (-rank(current.get(k, 0)), k))
     change = []
     for k in keys:
         cur, prev = current.get(k, 0), previous.get(k, 0)
@@ -345,20 +341,45 @@ def compare_totals(current: Dict[str, Any], previous: Dict[str, Any]) -> Dict[st
             "falling": [c["key"] for c in falling[:policy.RISING_TOP]]}
 
 
+def topic_ranges(ranges: List[Tuple[str, datetime, datetime]]) -> List[Tuple[str, datetime, datetime]]:
+    """Periods to read from the Insights Hub. Its bounds are inclusive and to the second, so a period of one
+    second or less cannot be read on its own: it is merged into its neighbour (its calls are counted there)."""
+    out: List[Tuple[str, datetime, datetime]] = []
+    pending: Optional[Tuple[datetime, datetime]] = None
+    for lbl, start, end in ranges:  # newest first
+        if pending is not None:
+            end, pending = max(end, pending[1]), None
+        if end - start <= ONE_SECOND:
+            if out:
+                last_lbl, last_start, last_end = out[-1]
+                out[-1] = (last_lbl, min(last_start, start), last_end)
+            else:
+                pending = (start, end)
+            continue
+        out.append((lbl, start, end))
+    if pending is not None and out:  # only slivers: nothing to merge into
+        last_lbl, last_start, last_end = out[-1]
+        out[-1] = (last_lbl, last_start, max(last_end, pending[1]))
+    return out
+
+
 def _topic_counts(reads: Any, ranges: List[Tuple[str, datetime, datetime]], team_id: Optional[str],
-                  meter: Meter) -> Dict[str, Dict[str, int]]:
+                  meter: Meter) -> Tuple[Dict[str, Dict[str, int]], int]:
+    """Per-period topic counts and the number of distinct calls (the dashboard's own call total)."""
     buckets: Dict[str, Dict[str, int]] = {}
-    for lbl, start, end in ranges:
+    calls = 0
+    for lbl, start, end in topic_ranges(ranges):
         # the dashboard's bounds are inclusive: end one second early so adjacent periods never share a call
         meter.request()
         view = reads.topics(since=start.isoformat(), until=(end - ONE_SECOND).isoformat(), team=team_id)
-        counts: Dict[str, int] = {}
+        counts: Dict[str, int] = buckets.setdefault(lbl, {})
         for t in view.topics:
             name, n = label(t.get("name")), t.get("call_count")
             if name and isinstance(n, int) and not isinstance(n, bool):
                 counts[name] = counts.get(name, 0) + n
-        buckets[lbl] = counts
-    return buckets
+        total = (view.calls or {}).get("total")
+        calls += total if isinstance(total, int) and not isinstance(total, bool) else 0
+    return buckets, calls
 
 
 def _unavailable(prev_since: datetime, prev_until: datetime, reason: str) -> Dict[str, Any]:
@@ -366,8 +387,17 @@ def _unavailable(prev_since: datetime, prev_until: datetime, reason: str) -> Dic
             "total": None, "totals": [], "change": [], "rising": [], "falling": []}
 
 
+def _merged(buckets: Dict[str, Dict[str, int]]) -> Dict[str, Dict[str, int]]:
+    merged: Dict[str, int] = {}
+    for cells in buckets.values():
+        for k, v in cells.items():
+            merged[k] = merged.get(k, 0) + v
+    return {"window": merged}
+
+
 def _compared(prev_since: datetime, prev_until: datetime, shown: Dict[str, Any],
-              prev_shown: Dict[str, Any]) -> Dict[str, Any]:
+              prev_buckets: Dict[str, Dict[str, int]], suppress: bool) -> Dict[str, Any]:
+    prev_shown = present(_merged(prev_buckets), ["window"], suppress)
     out = {"since": iso(prev_since), "until": iso(prev_until), "available": True, "reason": None,
            "total": prev_shown["total"], "totals": prev_shown["totals"]}
     out.update(compare_totals({t["key"]: t["count"] for t in shown["totals"]},
@@ -387,9 +417,9 @@ Filters = Dict[str, Optional[str]]
 def _count_keys(split: str, teams: Dict[str, str], team_id: Optional[str],
                 detail: bool = False) -> List[Tuple[Optional[str], Filters]]:
     """The reads one period needs: (key, filters). ``None`` key: the period's total, read as a consistency
-    check: if the keys do not add up to it, the difference is reported as "other", never hidden. Sentiment
-    reads the eight service bands; by default they are folded into the row's own bands (positive, neutral,
-    negative = the five negative-family bands, none), with ``detail`` they are returned as they are."""
+    check (see ``Consistency``). Sentiment reads the eight service bands; by default they are folded into the
+    row's own bands (positive, neutral, negative = the five negative-family bands, none), with ``detail`` they
+    are returned as they are."""
     if split == "none":
         return [("calls", {})]
     if split == "team":
@@ -402,6 +432,20 @@ def _count_keys(split: str, teams: Dict[str, str], team_id: Optional[str],
     return []
 
 
+@dataclass
+class Consistency:
+    """Whether the keys of each period added up to the period's total. ``difference`` is total minus keys,
+    summed over the periods that did not match (signed); a positive difference is also shown as "other"."""
+
+    periods: int = 0
+    difference: int = 0
+
+    def add(self, total: int, keys: int) -> None:
+        if total != keys:
+            self.periods += 1
+            self.difference += total - keys
+
+
 def _counted(reads: Any, meter: Meter, start: datetime, end: datetime, team_id: Optional[str],
              filters: Filters) -> int:
     meter.request()
@@ -412,8 +456,9 @@ def _counted(reads: Any, meter: Meter, start: datetime, end: datetime, team_id: 
     return n
 
 
-def _count_window(reads: Any, meter: Meter, ranges: List[Tuple[str, datetime, datetime]], split: str,
-                  keys: List[Tuple[Optional[str], Filters]], team_id: Optional[str]) -> Dict[str, Dict[str, int]]:
+def _count_window(reads: Any, meter: Meter, ranges: List[Tuple[str, datetime, datetime]],
+                  keys: List[Tuple[Optional[str], Filters]], team_id: Optional[str],
+                  check: Consistency) -> Dict[str, Dict[str, int]]:
     out: Dict[str, Dict[str, int]] = {}
     for lbl, start, end in ranges:
         cells: Dict[str, int] = {}
@@ -424,124 +469,164 @@ def _count_window(reads: Any, meter: Meter, ranges: List[Tuple[str, datetime, da
                 total = n
             elif n:
                 cells[key] = cells.get(key, 0) + n  # several reads can add into one key (negative)
-        if total is not None and total > sum(cells.values()):
-            cells["other"] = total - sum(cells.values())
+        if total is not None:
+            check.add(total, sum(cells.values()))
+            if total > sum(cells.values()):
+                cells["other"] = total - sum(cells.values())
         out[lbl] = cells
     return out
 
 
-def _window_ranges(since: datetime, until: datetime) -> List[Tuple[str, datetime, datetime]]:
-    """The whole window as one range: a count read accepts any window length (confirmed live for 60 days)."""
-    return [("window", since, until)]
+def default_by(split: str, teams: Dict[str, str], team_given: bool) -> str:
+    """The period a plain call uses, so that it fits the read cap: weeks for status, sentiment and a team split
+    over several teams; days otherwise."""
+    if split in ("status", "sentiment") or (split == "team" and not team_given and len(teams) > 1):
+        return "week"
+    return "day"
+
+
+@dataclass
+class Plan:
+    """Everything a trends call decides before it reads: worked out once, used for both the reservation and
+    the run, so the window (and its clock reading) is the same in both."""
+
+    since: datetime
+    until: datetime
+    by: str
+    by_default: bool
+    split: str
+    compare: bool
+    detail: bool
+    team_id: Optional[str]
+    teams: Dict[str, str]
+    reads: int
+    periods: List[Tuple[str, datetime, datetime]]
+
+
+PLAN_KEY = "__plan"  # an internal argument: check_args refuses any name the schema does not list
+
+
+def make_plan(args: Dict[str, Any], teams: Dict[str, str], team_id: Optional[str] = None,
+              now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> Plan:
+    since, until = window(args, policy.ANALYSIS_MAX_DAYS, 28, now)
+    split = args.get("split", "none")
+    by_default = "by" not in args
+    by = args.get("by") or default_by(split, teams, args.get("team") is not None)
+    compare, detail = bool(args.get("compare", False)), bool(args.get("detail", False))
+    cur = periods(since, until, by)
+    prev_since = since - (until - since)
+    if split == "topic":
+        prev = list(chunks(prev_since, since)) if compare else []
+        reads = len(topic_ranges(cur)) + len(topic_ranges([("w", a, b) for a, b in prev]))
+    elif split == "alert":
+        reads = (1 + -(-policy.ALERT_SCAN_ROWS // policy.LIST_PAGE) + len(list(chunks(since, until)))) * \
+            (2 if compare else 1)
+    else:
+        per = len(_count_keys(split, teams, team_id, detail))
+        reads = len(cur) * per + (per if compare else 0)
+    return Plan(since, until, by, by_default, split, compare, detail, team_id, teams, reads, cur)
 
 
 def plan(args: Dict[str, Any], teams: Dict[str, str]) -> Dict[str, Any]:
-    """What a trends call will read, worked out before anything is sent: the number of service reads and,
-    for alert splits, the row scans."""
-    since, until = window(args, policy.ANALYSIS_MAX_DAYS, 28)
-    by, split = args.get("by", "day"), args.get("split", "none")
-    compare = bool(args.get("compare", False))
-    cur = periods(since, until, by)
-    if split == "topic":
-        # the SDK's Insights Hub read takes at most 31 days: the previous window is read in such pieces
-        reads = len(cur) + (len(list(chunks(since - (until - since), since))) if compare else 0)
-    elif split == "alert":
-        per_window = 1 + len(list(chunks(since, until))) + policy.ALERT_SCAN_ROWS // policy.LIST_PAGE
-        reads = per_window * (2 if compare else 1)
-    else:
-        team_id = None
-        if args.get("team"):
-            want = args["team"].strip().lower()
-            team_id = next((lid for lid, n in teams.items() if want in (lid.lower(), n.lower())), None)
-        per = len(_count_keys(split, teams, team_id, bool(args.get("detail"))))
-        reads = len(cur) * per + (per if compare else 0)
-    return {"since": since, "until": until, "reads": reads, "periods": len(cur)}
+    """The plan's numbers (for tests and docs)."""
+    team_id = None
+    if args.get("team"):
+        want = args["team"].strip().lower()
+        team_id = next((lid for lid, n in teams.items() if want in (lid.lower(), n.lower())), None)
+    p = make_plan(args, teams, team_id)
+    return {"since": p.since, "until": p.until, "reads": p.reads, "periods": len(p.periods), "by": p.by}
 
 
 def trends(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
-    since, until = window(args, policy.ANALYSIS_MAX_DAYS, 28)
-    by, split = args.get("by", "day"), args.get("split", "none")
-    compare = args.get("compare", False)
+    p: Optional[Plan] = args.get(PLAN_KEY)
+    if p is None:
+        team_id, teams = resolve_team(reads, args.get("team"))
+        p = make_plan(args, teams, team_id)
+    since, until, by, split, compare = p.since, p.until, p.by, p.split, p.compare
     suppress = split != "none"
-    team_id, teams = resolve_team(reads, args.get("team"))
-    cur_periods = periods(since, until, by)
-    labels = [p[0] for p in cur_periods]
+    team_id, teams = p.team_id, p.teams
+    labels = [x[0] for x in p.periods]
     prev_since, prev_until = since - (until - since), since
     meter = Meter(allowance)
     method = {"topic": "insights", "alert": "alert scan"}.get(split, "counts")
-    coverage: Dict[str, Any] = {"method": method, "complete": True, "requests": 0, "scanned": 0}
+    coverage: Dict[str, Any] = {"method": method, "complete": True, "consistent": True, "difference": 0,
+                                "requests": 0, "scanned": 0, "reason": None}
     previous: Optional[Dict[str, Any]] = None
     unit = {"alert": "calls with this alert", "topic": "calls with this topic"}.get(split, "calls")
-    prev_ranges = _window_ranges(prev_since, prev_until)
-    topic_prev = [(f"w{i}", a, b) for i, (a, b) in enumerate(chunks(prev_since, prev_until))]
+    distinct: Optional[int] = None
+    check = Consistency()
     if split == "alert":
-        cap = min(policy.ALERT_SCAN_ROWS, allowance.budget.get(budgets.SCANNED, 0))
+        reserved_rows = allowance.budget.get(budgets.SCANNED, 0)
 
-        def alert_window(a: datetime, b: datetime, lbls: List[str]) -> Dict[str, Dict[str, int]]:
+        def alert_window(a: datetime, b: datetime, lbls: List[str]) -> Tuple[Dict[str, Dict[str, int]], int]:
             meter.request()
             n = reads.alert_count(a, b - TINY, team_id)
             if not isinstance(n, int) or isinstance(n, bool) or n < 0:
                 raise ConnectorError("no_count", "The service did not return a count, so no trend was made.", 502)
-            if n > cap - meter.scanned:
-                raise bad(f"This window has {n} alerts, more than the {cap} the connector reads in one request: "
-                          "use a shorter window or one team.")
+            if n > policy.ALERT_SCAN_ROWS:
+                raise bad(f"This window has {n} alerts, more than the {policy.ALERT_SCAN_ROWS} one trend reads per "
+                          "window: use a shorter window or one team.")
+            left = reserved_rows - meter.scanned
+            if n > left:
+                raise bad(f"This window has {n} alerts, more than the {max(0, left)} alert rows left in today's "
+                          "budget: try a shorter window or one team, or try again tomorrow.")
             found = scan(reads.alert_page, a, b, team_id, n + policy.LIST_PAGE, _alert_keep, meter)
-            if found.truncated or found.unordered:
-                raise ConnectorError("incomplete", "The alert list could not be read completely, so no trend "
-                                                   "was made. Try again later.", 502)
-            return _count(found.rows, split, teams, by, lbls)
-        shown = present(alert_window(since, until, labels), labels, suppress)
+            kept = len(found.rows)
+            if found.truncated or found.unordered or kept != n:
+                coverage["complete"] = False
+                coverage["reason"] = found.reason or ("unordered" if found.unordered else "count_mismatch")
+                coverage["difference"] += n - kept
+            return _alert_buckets(found.rows, by, lbls), len({r["call_id"] for r in found.rows if r["call_id"]})
+        cur_buckets, distinct = alert_window(since, until, labels)
+        shown = present(cur_buckets, labels, suppress)
         if compare:
             try:
-                prev = alert_window(prev_since, prev_until, [p[0] for p in periods(prev_since, prev_until, by)])
-                merged = {"window": {}}  # type: Dict[str, Dict[str, int]]
-                for cells in prev.values():
-                    for k, v in cells.items():
-                        merged["window"][k] = merged["window"].get(k, 0) + v
-                previous = _compared(prev_since, prev_until, shown, present(merged, ["window"], suppress))
+                prev, _ = alert_window(prev_since, prev_until, [x[0] for x in periods(prev_since, prev_until, by)])
+                previous = _compared(prev_since, prev_until, shown, prev, suppress)
             except AuthError:
                 raise
             except (ApiError, ConnectorError) as exc:
                 previous = _unavailable(prev_since, prev_until,
                                         _failure(exc) if isinstance(exc, ApiError) else exc.code)
     elif split == "topic":
-        if len(cur_periods) + (len(topic_prev) if compare else 0) > policy.TOPIC_BUCKET_REQUESTS:
+        if p.reads > policy.TOPIC_BUCKET_REQUESTS:
             raise bad(f"Topic trends read the Insights Hub once per period, at most {policy.TOPIC_BUCKET_REQUESTS} "
                       "times: use by=week, a shorter window, or no compare.")
-        shown = present(_topic_counts(reads, cur_periods, team_id, meter), labels, suppress)
+        cur_buckets, distinct = _topic_counts(reads, p.periods, team_id, meter)
+        shown = present({lbl: cur_buckets.get(lbl, {}) for lbl in labels}, labels, suppress)
         if compare:
             try:
-                prev = _topic_counts(reads, topic_prev, team_id, meter)
-                merged = {"window": {}}
-                for cells in prev.values():
-                    for k, v in cells.items():
-                        merged["window"][k] = merged["window"].get(k, 0) + v
-                previous = _compared(prev_since, prev_until, shown, present(merged, ["window"], suppress))
+                prev, _ = _topic_counts(reads, [(f"w{i}", a, b) for i, (a, b) in
+                                                enumerate(chunks(prev_since, prev_until))], team_id, meter)
+                previous = _compared(prev_since, prev_until, shown, prev, suppress)
             except AuthError:
                 raise
             except ApiError as exc:
                 previous = _unavailable(prev_since, prev_until, _failure(exc))
     else:
-        keys = _count_keys(split, teams, team_id, bool(args.get("detail")))
-        shown = present(_count_window(reads, meter, cur_periods, split, keys, team_id), labels, suppress)
+        keys = _count_keys(split, teams, team_id, p.detail)
+        shown = present(_count_window(reads, meter, p.periods, keys, team_id, check), labels, suppress)
         if compare:
             try:
-                prev = _count_window(reads, meter, prev_ranges, split, keys, team_id)
-                merged = {"window": {}}
-                for cells in prev.values():
-                    for k, v in cells.items():
-                        merged["window"][k] = merged["window"].get(k, 0) + v
-                previous = _compared(prev_since, prev_until, shown, present(merged, ["window"], suppress))
+                prev = _count_window(reads, meter, [("window", prev_since, prev_until)], keys, team_id, Consistency())
+                previous = _compared(prev_since, prev_until, shown, prev, suppress)
             except AuthError:
                 raise
             except (ApiError, ConnectorError) as exc:
                 previous = _unavailable(prev_since, prev_until,
                                         _failure(exc) if isinstance(exc, ApiError) else exc.code)
+    if check.periods:
+        coverage.update(consistent=False, complete=False, reason="keys_do_not_match_total",
+                        difference=check.difference)
     coverage.update(requests=meter.requests, scanned=meter.scanned)
     data: Dict[str, Any] = {
-        "since": iso(since), "until": iso(until), "by": by, "time_zone": "local", "split": split, "unit": unit,
-        "total": shown["total"], "totals": shown["totals"], "buckets": shown["buckets"],
-        "suppressed_cells": shown["suppressed_cells"], "coverage": coverage}
+        "since": iso(since), "until": iso(until), "by": by, "by_default": p.by_default, "time_zone": "local",
+        "split": split, "unit": unit, "total": shown["total"], "totals": shown["totals"],
+        "buckets": shown["buckets"], "suppressed_cells": shown["suppressed_cells"], "coverage": coverage}
+    if split in ("topic", "alert"):
+        data["total_meaning"] = ("the sum of the per-name counts shown: a call with two names counts twice; "
+                                 "distinct_calls counts each call once")
+        data["distinct_calls"] = distinct
     if previous is not None:
         data["compare"] = previous
     return Output(data, content=split in ("topic", "alert"),
@@ -549,15 +634,18 @@ def trends(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
 
 
 def trends_charges(args: Dict[str, Any], reads: Any) -> Dict[str, Tuple[int, int]]:
-    """Reserve exactly what the plan says; refuse a plan over the per-call cap before anything is read."""
-    _, teams = resolve_team(reads, args.get("team"))
-    p = plan(args, teams)
-    if p["reads"] > policy.REQUESTS_PER_CALL:
-        raise bad(f"This trend needs {p['reads']} reads, more than the {policy.REQUESTS_PER_CALL} one request may "
+    """Plan once (the window, the period, the teams), keep the plan for the run, and reserve exactly what it
+    says; refuse a plan over the per-call cap before anything is read."""
+    team_id, teams = resolve_team(reads, args.get("team"))
+    p = make_plan(args, teams, team_id)
+    if p.reads > policy.REQUESTS_PER_CALL:
+        raise bad(f"This trend needs {p.reads} reads, more than the {policy.REQUESTS_PER_CALL} one request may "
                   "make: use by=week instead of day, a shorter window, one team, or no compare.")
-    out = {budgets.ANALYSIS: (p["reads"], p["reads"])}  # all or nothing: a trend is never partial
-    if args.get("split") == "alert":
-        out[budgets.SCANNED] = (policy.ALERT_SCAN_ROWS * (2 if args.get("compare") else 1), 1)
+    args[PLAN_KEY] = p
+    out = {budgets.ANALYSIS: (p.reads, p.reads)}  # all or nothing: a counted trend is never partial
+    if p.split == "alert":
+        windows = 2 if p.compare else 1
+        out[budgets.SCANNED] = ((policy.ALERT_SCAN_ROWS + policy.LIST_PAGE) * windows, 1)
     return out
 
 
@@ -657,8 +745,8 @@ def call_facts(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output
 
 def facts_charges(args: Dict[str, Any], reads: Any = None) -> Dict[str, Tuple[int, int]]:
     alerts = policy.FACTS_ALERT_SCAN if args.get("alerts", True) else 0
-    pages = (policy.FACTS_PER_REQUEST + 1 + alerts) // policy.LIST_PAGE + 2
-    return {budgets.ANALYSIS: (pages, 1), budgets.FACTS: (policy.FACTS_PER_REQUEST, 1),
+    # the worst case the page size allows is one row a page: reserve up to the per-call cap, refund the rest
+    return {budgets.ANALYSIS: (policy.REQUESTS_PER_CALL, 1), budgets.FACTS: (policy.FACTS_PER_REQUEST, 1),
             budgets.SCANNED: (policy.FACTS_PER_REQUEST + 1 + alerts, 1)}
 
 
@@ -680,7 +768,9 @@ TOOLS = [
                      "call text; team level only. With a split, counts below 3 show as \"<3\" and totals are sums "
                      "of the counts shown."),
         params={"since": SINCE, "until": UNTIL, "team": TEAM,
-                "by": {"type": "string", "enum": list(BY), "description": "day (default) or week."},
+                "by": {"type": "string", "enum": list(BY),
+                       "description": "day or week. Default: week for status, sentiment and a team split over "
+                                      "several teams (so they fit the read cap), day otherwise."},
                 "split": {"type": "string", "enum": list(SPLITS),
                           "description": "One breakdown: none (default), team, status, sentiment, topic (needs "
                                          "Insights Hub) or alert."},
@@ -689,14 +779,16 @@ TOOLS = [
                            "description": "With split=sentiment: the service's eight sentiment bands as they are, in "
                                           "place of positive, neutral, negative and none."}},
         run=trends, kind=ANALYSIS, charges=trends_charges,
-        fields={"since": SCALAR, "until": SCALAR, "by": SCALAR, "time_zone": SCALAR, "split": SCALAR,
-                "unit": SCALAR, "total": SCALAR, "suppressed_cells": SCALAR,
+        fields={"since": SCALAR, "until": SCALAR, "by": SCALAR, "by_default": SCALAR, "time_zone": SCALAR,
+                "split": SCALAR, "unit": SCALAR, "total": SCALAR, "total_meaning": SCALAR, "distinct_calls": SCALAR,
+                "suppressed_cells": SCALAR,
                 "totals": PAIRS, "buckets": [{"period": SCALAR, "total": SCALAR, "counts": PAIRS}],
                 "compare": {"since": SCALAR, "until": SCALAR, "available": SCALAR, "reason": SCALAR,
                             "total": SCALAR, "totals": PAIRS, "rising": [SCALAR], "falling": [SCALAR],
                             "change": [{"key": SCALAR, "current": SCALAR, "previous": SCALAR,
                                         "change_pct": SCALAR}]},
-                "coverage": {"method": SCALAR, "complete": SCALAR, "requests": SCALAR, "scanned": SCALAR}}),
+                "coverage": {"method": SCALAR, "complete": SCALAR, "consistent": SCALAR, "difference": SCALAR,
+                             "reason": SCALAR, "requests": SCALAR, "scanned": SCALAR}}),
     ToolSpec(
         name="call_facts",
         description=("One row per call over up to 31 days (default: the last 7), newest first, to join with data "
