@@ -163,10 +163,12 @@ class Client:
                 raise InvalidRequestError(INVALID_KEY)
             if token_store is not None:
                 raise InvalidRequestError("token_store is not used with an API key: a key needs no sign-in or tokens.")
+        elif not email or not password:
+            raise InvalidRequestError("Give api_key (or set IC_API_KEY), or email and password.")
         self._api_key = api_key  # never printed: __repr__ and errors leave it out
         self._email = email
         self._password = password
-        if api_key is None and email is not None and password is not None:
+        if api_key is None:
             _warn_password_sign_in()
         self._store: TokenStore = token_store or MemoryTokenStore()
         self._auth_lock = threading.Lock()

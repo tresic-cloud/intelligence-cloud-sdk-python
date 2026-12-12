@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 import intelligence_cloud as ic
+from intelligence_cloud.testing import FAKE_API_KEY
 from intelligence_cloud import _spec
 
 from .test_client import UID, login_ok, make, token_body
@@ -48,9 +49,9 @@ def test_body_size_is_capped():
 
 def test_base_url_must_be_https():
     with pytest.raises(ic.InvalidRequestError):
-        ic.Client(base_url="http://api.example.com/api/v1")
+        ic.Client(api_key=FAKE_API_KEY, base_url="http://api.example.com/api/v1")
     for ok in ("https://api.example.com/api/v1", "http://localhost:8080/api/v1", "http://127.0.0.1/api/v1"):
-        ic.Client(base_url=ok).close()
+        ic.Client(api_key=FAKE_API_KEY, base_url=ok).close()
 
 
 def test_exception_text_never_carries_server_message():

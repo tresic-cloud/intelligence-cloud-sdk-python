@@ -148,6 +148,10 @@ def test_exclusive_options_and_env(monkeypatch):
     monkeypatch.setenv("IC_API_KEY", "icl_live_nope")
     with pytest.raises(ic.InvalidRequestError):
         ic.Client()
+    monkeypatch.delenv("IC_API_KEY")
+    for args in ((), ("a@example.com",), ("a@example.com", ""), (None, "pw")):
+        with pytest.raises(ic.InvalidRequestError, match="Give api_key"):  # fails when built, as in every SDK
+            ic.Client(*args)
 
 
 def test_key_never_printed():
