@@ -30,7 +30,7 @@ The examples are not in the wheel. They ship in the source distribution (`pip do
 
 **Customer and user management uses an API key.** `Client(api_key=...)`, or `Client()` with the key in the `IC_API_KEY` environment variable, sends the key on every request: there is no sign-in, token or renewal. A key acts as the user it belongs to, with that user's permissions; the account layer needs a full-access key that belongs to a reseller admin. To get a key, email support@tresic.cloud.
 
-**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.4.0 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) still sign in with a frontline integration user's email and password until API keys for conversation data are available; such a user's company needs MFA off (ask support@tresic.cloud).
+**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.4.1 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) still sign in with a frontline integration user's email and password until API keys for conversation data are available; such a user's company needs MFA off (ask support@tresic.cloud).
 
 Use one client per credential:
 
@@ -467,7 +467,7 @@ Alerts are dated by their call, so start the window 30 minutes before the receiv
 
 ## Testing your code
 
-`intelligence_cloud.testing` is a supported fake API: run your code and CI with no account and no network. `FakeAPI.client(role="admin" | "user", **client_options)` returns a real `Client` wired to it; `FakeAPI.client(api_key=FAKE_API_KEY)` returns one that sends a key and acts as the reseller admin. The fake refuses to a key what the platform refuses (`403 API_KEY_NOT_ALLOWED`: sign-in, MFA and security settings, the product and connector-type lists) and answers `FAKE_REVOKED_API_KEY` with `401 API_KEY_INVALID`.
+`intelligence_cloud.testing` is a supported fake API: run your code and CI with no account and no network. `FakeAPI.client(role="admin" | "user", **client_options)` returns a real `Client` wired to it; `FakeAPI.client(api_key=FAKE_API_KEY)` returns one that sends a key and acts as the reseller admin. The fake refuses to a key what the platform refuses (`403 API_KEY_NOT_ALLOWED`: sign-in, the MFA settings, the product and connector-type lists) and answers `FAKE_REVOKED_API_KEY` with `401 API_KEY_INVALID`.
 
 ```python
 import pytest
@@ -527,7 +527,7 @@ That table is the whole supported surface; anything else on `FakeAPI` starts wit
 - **API keys.** Replace `Client(email, password)` for customer and user management with `Client(api_key=...)` or `Client()` and `IC_API_KEY`. Delete the stored password, then ask support@tresic.cloud to deactivate the password login. Drop `token_store` and `FileTokenStore` for a key client: a key needs no tokens.
 - **`CustomerSpec.mfa_off` is deprecated.** With a key it raises `ApiKeyNotAllowedError` before any request; with a password it still works and warns. Leave it out.
 - **Password sign-in** still works and warns once (`DeprecationWarning`); it is removed in the release after 31 March 2027. Conversation integrations keep it until API keys for conversation data are available.
-- New error `ApiKeyNotAllowedError`. Catch it beside `AuthError` if your code calls MFA or security settings.
+- New error `ApiKeyNotAllowedError`. Catch it beside `AuthError` if your code reads or changes the MFA settings.
 
 ## Upgrading from 0.2
 

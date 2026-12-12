@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 (unreleased)
+
+### What changed for callers
+
+The three SDKs now behave the same way with an API key.
+
+- **A client with no credentials fails when it is built.** `Client()` with no `api_key`, no `IC_API_KEY` and not both `email` and `password` raises `InvalidRequestError` ("Give api_key (or set IC_API_KEY), or email and password."). It used to fail at the first request with `AuthError`. An empty email or password counts as missing.
+- Documentation: `ApiKeyNotAllowedError` and the README no longer list security settings among the requests no key may make. A key may read a company's security settings (`get_company_security_settings`); changing them is not part of the published API.
+
 ## 0.4.0 (2026-12-12)
 
 ### What changed for callers
