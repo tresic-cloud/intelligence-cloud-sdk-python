@@ -93,8 +93,6 @@ def test_503_is_retried():
 
 
 @pytest.mark.parametrize("call", [
-    lambda c: c.products.list_products(),
-    lambda c: c.connectors.list_connector_types(),
     lambda c: c.companies.get_companies_mfa_summary("r1"),
     lambda c: c.companies.update_company("00000000-0000-4000-8000-000000000001", {"mfa_enforced": False}),
 ])
@@ -103,6 +101,31 @@ def test_known_refusals_raise_before_sending(call):
     with pytest.raises(ic.ApiKeyNotAllowedError):
         call(c)
     assert t.requests == []
+
+
+@pytest.mark.parametrize("call,operation", [
+    (lambda c: c.products.list_products(), "GET /products"),
+    (lambda c: c.connectors.list_connector_types(), "GET /connector-types"),
+])
+def test_catalogue_reads_are_sent_and_the_platform_decides(call, operation):
+    refused = httpx.Response(403, json={"error": {"code": "API_KEY_NOT_ALLOWED",
+                                                  "message": "API keys cannot be used for this request."}})
+    c, t = key_client(refused)
+    with pytest.raises(ic.ApiKeyNotAllowedError) as e:
+        call(c)
+    assert len(t.requests) == 1 and e.value.operation == operation
+    ok, t2 = key_client(httpx.Response(200, json={"data": []}))
+    call(ok)  # once the platform opens the route, the same call succeeds
+    assert len(t2.requests) == 1
+
+
+def test_fake_refuses_catalogue_reads_to_a_key():
+    api = FakeAPI()
+    c = api.client(api_key=FAKE_API_KEY)
+    for call in (c.products.list_products, c.connectors.list_connector_types):
+        with pytest.raises(ic.ApiKeyNotAllowedError):
+            call()
+    assert [r.answer for r in api.requests] == [403, 403]
 
 
 def test_login_and_logout_not_for_keys():

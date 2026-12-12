@@ -23,10 +23,10 @@ MFA_OFF_DEPRECATION = "mfa_off is deprecated and will be removed with password s
 MFA_OFF_WITH_KEY = "Switching sign-in codes off is not available with an API key."
 INVALID_KEY = "api_key: this is not an Intelligence Cloud API key. Check that it was copied whole."
 
-# Operations of the published API that no key may use: the platform answers 403 API_KEY_NOT_ALLOWED.
-# The client refuses them before sending anything.
-REFUSED_OPERATIONS = frozenset({"login", "logout", "refresh", "getCompaniesMfaSummary", "listProducts",
-                                "listConnectorTypes"})
+# Operations of the published API that no key will ever use: the platform answers 403 API_KEY_NOT_ALLOWED.
+# The client refuses them before sending anything. Other refusals (a route the platform has not opened to
+# keys yet) come from the platform's answer, so the client never blocks a route once it is opened.
+REFUSED_OPERATIONS = frozenset({"login", "logout", "refresh", "getCompaniesMfaSummary"})
 # Body fields no key may set, per operation.
 REFUSED_FIELDS: Mapping[str, frozenset] = {"updateCompany": frozenset({"mfa_enforced"})}
 

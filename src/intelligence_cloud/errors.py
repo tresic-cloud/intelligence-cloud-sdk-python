@@ -103,7 +103,8 @@ class AuthError(ApiError):
 class ApiKeyNotAllowedError(ApiError):
     """403 ``API_KEY_NOT_ALLOWED``: no API key may make this request (sign-in, MFA and security settings,
     and a few catalogue reads). ``operation`` names it as ``"<METHOD> <path template>"``. The client raises
-    it before sending when it knows the request is refused; otherwise it comes from the platform."""
+    it before sending only for requests no key will ever make (sign-in, MFA settings); otherwise it comes
+    from the platform's answer."""
 
     def __init__(self, operation: str, *, request_id: Optional[str] = None, message: Optional[str] = None,
                  server_message: str = "API keys cannot be used for this request."):

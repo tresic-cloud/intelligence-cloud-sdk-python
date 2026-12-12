@@ -42,7 +42,7 @@ Use one client per credential:
 **With an API key:**
 
 - A 401 is final (`AuthError`, code `API_KEY_INVALID`: the key is not valid, has expired, was revoked or its user was deactivated). The client never retries it. A revoked key stops working within 30 seconds.
-- A request no key may make raises `ApiKeyNotAllowedError`; `.operation` names it (`"PATCH /companies/{companyId}"`). The client raises it before sending for the ones it knows: sign-in, the MFA settings (`mfa_enforced` on `update_company`, `get_companies_mfa_summary`), `list_products` and `list_connector_types`. `login()` and `logout()` raise `InvalidRequestError`.
+- A request no key may make raises `ApiKeyNotAllowedError`; `.operation` names it (`"PATCH /companies/{companyId}"`). The client raises it before sending for the ones it knows: sign-in and the MFA settings (`mfa_enforced` on `update_company`, `get_companies_mfa_summary`). Other refusals (today `list_products` and `list_connector_types`) come from the platform's answer. `login()` and `logout()` raise `InvalidRequestError`.
 - The key is checked for shape and checksum when the client is built (`InvalidRequestError`, which never shows the key). Nothing is trimmed: a copied newline fails the check.
 - The key never appears in `repr(client)` or any error: `icl_` keys are shown as `icl_live_<id>_[REDACTED]`. `client.auth_method` is `"api_key"` or `"password"`.
 - Keep the key in a secrets manager, one key per system. Never put it in source code, a repository, a ticket, chat or email. If it may have been exposed, email support@tresic.cloud to have it revoked at once.

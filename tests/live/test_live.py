@@ -136,11 +136,16 @@ def test_admin_catalogue_reads(admin):
     verticals = unwrap(admin.locations.list_verticals())
     vid = next(v["id"] for v in verticals if v.get("key") == os.environ.get("IC_LIVE_VERTICAL", "csps-msps"))
     STATE["vertical"] = vid
-    if KEY:  # no key may read these two lists
-        with pytest.raises(ic.ApiKeyNotAllowedError):
-            admin.products.list_products()
-        with pytest.raises(ic.ApiKeyNotAllowedError):
-            admin.connectors.list_connector_types()
+    if KEY:
+        # Sent to the platform, which decides: refused today (403 API_KEY_NOT_ALLOWED), read normally once
+        # the platform opens these routes to keys. Either answer passes; the result is reported.
+        for name, call in (("products", admin.products.list_products),
+                           ("connector_types", admin.connectors.list_connector_types)):
+            try:
+                call()
+                REPORT.setdefault("key_catalogue_reads", {})[name] = "allowed"
+            except ic.ApiKeyNotAllowedError:
+                REPORT.setdefault("key_catalogue_reads", {})[name] = "refused"
         return
     keys = {p["key"] for p in unwrap(admin.products.list_products())}
     assert {"after-call-copilot", "first-alert-copilot", "insights-hub"} <= keys
