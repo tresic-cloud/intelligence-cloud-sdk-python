@@ -28,30 +28,42 @@ The examples are not in the wheel. They ship in the source distribution (`pip do
 
 ## Credentials
 
-Today every integration signs in with the email and password of a **dedicated integration user**. Turn MFA off for that user's company (`mfa_off=True` in `create_customer`, or `PATCH /companies/{id}` with `mfa_enforced: false`). **API keys arrive in December 2026.**
+**Customer and user management uses an API key.** `Client(api_key=...)`, or `Client()` with the key in the `IC_API_KEY` environment variable, sends the key on every request: there is no sign-in, token or renewal. A key acts as the user it belongs to, with that user's permissions; the account layer needs a full-access key that belongs to a reseller admin. To get a key, email support@tresic.cloud.
+
+**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.4.0 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) still sign in with a frontline integration user's email and password until API keys for conversation data are available; such a user's company needs MFA off (ask support@tresic.cloud).
 
 Use one client per credential:
 
 | Credential | Role | Use it for |
 |---|---|---|
-| Admin | `reseller_admin` | `client.accounts`, `client.companies`, `client.users`, ... |
-| Frontline | `frontline_user` | `client.conversations` and `client.intelligence` (calls, alerts, tasks, insights) |
+| API key of a reseller admin (full access) | `reseller_admin` | `client.accounts`, `client.companies`, `client.users`, ... |
+| Frontline email and password (deprecated) | `frontline_user` | `client.conversations` and `client.intelligence` (calls, alerts, tasks, insights) |
+
+**With an API key:**
+
+- A 401 is final (`AuthError`, code `API_KEY_INVALID`: the key is not valid, has expired, was revoked or its user was deactivated). The client never retries it. A revoked key stops working within 30 seconds.
+- A request no key may make raises `ApiKeyNotAllowedError`; `.operation` names it (`"PATCH /companies/{companyId}"`). The client raises it before sending for the ones it knows: sign-in, the MFA settings (`mfa_enforced` on `update_company`, `get_companies_mfa_summary`), `list_products` and `list_connector_types`. `login()` and `logout()` raise `InvalidRequestError`.
+- The key is checked for shape and checksum when the client is built (`InvalidRequestError`, which never shows the key). Nothing is trimmed: a copied newline fails the check.
+- The key never appears in `repr(client)` or any error: `icl_` keys are shown as `icl_live_<id>_[REDACTED]`. `client.auth_method` is `"api_key"` or `"password"`.
+- Keep the key in a secrets manager, one key per system. Never put it in source code, a repository, a ticket, chat or email. If it may have been exposed, email support@tresic.cloud to have it revoked at once.
 
 Admin logins get empty lists from the conversation-data endpoints by design. `client.intelligence` checks the role once and raises `FrontlineRequiredError` instead of returning empty data. `client.conversations` raises `WrongLoginError` for an administrator login, and `client.accounts` raises it for a user login.
 
-Keep credentials out of source code. Read them from your secret store or environment. Send secrets to Tresic only through **security@tresic.cloud**, and report security issues there too.
+Keep credentials out of source code. Read them from your secret store or environment. Report security issues to **security@tresic.cloud**.
 
 ```python
 import os
 from intelligence_cloud import Client
 
-admin = Client(os.environ["IC_ADMIN_EMAIL"], os.environ["IC_ADMIN_PASSWORD"])
-data = Client(os.environ["IC_USER_EMAIL"], os.environ["IC_USER_PASSWORD"])
+admin = Client()  # reads IC_API_KEY
+data = Client(os.environ["IC_USER_EMAIL"], os.environ["IC_USER_PASSWORD"])  # deprecated: conversation reads
 ```
 
-`Client(email, password, *, base_url="https://app.intelligence.cloud/api/v1", token_store=None, timeout=30, ...)`: email and password first (by position or keyword), everything else by keyword; also `user_agent=` (prefixed to the SDK's own), `max_retries=3`, `login_rate_limit_wait=60` (seconds; `0` raises `RateLimitError` at once, better inside a web request) and `keep_unknown_fields=False` (see "Rules the SDK applies for you"), `mask_numbers=True` and `app_url="https://app.intelligence.cloud"` (see "Conversation layer"), and `deadline=120` (see "Retries"). Two options are **test hooks**: `sleep=` (default `time.sleep`) is called for every wait (retries, Retry-After, connector checks), and `clock=` (default `time.monotonic`) is read for the deadline; pass your own to run waits instantly or drive time in a test (`intelligence_cloud.testing` passes a no-op `sleep`). `timeout=` is the per-attempt HTTP timeout; it is not the connector settle timeout, which `ConnectorSpec.timeout` sets. `base_url` must be `https://` (`http://` only for `localhost`). If you pass your own `transport=`, keep certificate verification on.
+`Client(email=None, password=None, *, api_key=None, base_url="https://app.intelligence.cloud/api/v1", token_store=None, timeout=30, ...)`: `api_key` or email and password (never both; with none of the three, `IC_API_KEY` is read), everything else by keyword; `token_store` is for password sign-in only; also `user_agent=` (prefixed to the SDK's own), `max_retries=3`, `login_rate_limit_wait=60` (seconds; `0` raises `RateLimitError` at once, better inside a web request) and `keep_unknown_fields=False` (see "Rules the SDK applies for you"), `mask_numbers=True` and `app_url="https://app.intelligence.cloud"` (see "Conversation layer"), and `deadline=120` (see "Retries"). Two options are **test hooks**: `sleep=` (default `time.sleep`) is called for every wait (retries, Retry-After, connector checks), and `clock=` (default `time.monotonic`) is read for the deadline; pass your own to run waits instantly or drive time in a test (`intelligence_cloud.testing` passes a no-op `sleep`). `timeout=` is the per-attempt HTTP timeout; it is not the connector settle timeout, which `ConnectorSpec.timeout` sets. `base_url` must be `https://` (`http://` only for `localhost`). If you pass your own `transport=`, keep certificate verification on.
 
-### Sign-in, tokens and sign-out
+### Sign-in, tokens and sign-out (email and password, deprecated)
+
+None of this applies to a client with an API key.
 
 - The client signs in on first use and keeps the access and refresh tokens in memory.
 - Sign-in is limited to 5 per minute per IP. Sign in once per job and reuse the client. On a 429 at sign-in the client waits `login_rate_limit_wait` seconds (60) once.
@@ -60,7 +72,7 @@ data = Client(os.environ["IC_USER_EMAIL"], os.environ["IC_USER_PASSWORD"])
 - **Several processes, one integration user** (workers, serverless, a cron job next to a web app): use one shared store that also has `lock()`, a context manager holding a lock across processes. The client signs in and renews inside it and re-reads the store first, so two processes never send the same refresh token (a replayed refresh token ends the session everywhere). `FileTokenStore(path)` does this for processes on one machine (file mode 0600, lock file beside it). Never create a client per request.
 - `client.close()` closes connections. It does **not** sign out.
 - `client.logout()` signs out and **ends every session of that user, including the web app**. The SDK never calls it by itself.
-- Sign-in returning `mfa_required` raises `MfaRequiredError`: "Integration users need MFA off for their company. API keys arrive in December 2026."
+- Sign-in returning `mfa_required` raises `MfaRequiredError`: "Integration users signing in with a password need MFA off for their company. Use an API key instead: see https://docs.intelligence.cloud/sdk/moving-from-0-3"
 
 ## Account layer: `client.accounts` (admin)
 
@@ -74,7 +86,7 @@ A customer is one company with one or more **teams** (each a location in the API
 from intelligence_cloud import (AlertSetting, AlertSettings, Client, ConnectorSpec, CustomerSpec,
                                 PersonSpec, TeamSpec)
 
-admin = Client(email=..., password=...)
+admin = Client()  # a full-access reseller admin key in IC_API_KEY
 phone_system = ConnectorSpec.netsapiens("https://pbx.example.com/ns-api/v2", "riverbend.example.com",
                                         api_key=phone_system_key)
 
@@ -87,7 +99,6 @@ customer = admin.accounts.create_customer(CustomerSpec(
     connector=phone_system,                   # used for the team and for Management
     alerts=AlertSettings(customer_threat=AlertSetting(phrases=threat_phrases),
                          upset_customer=AlertSetting(phrases=upset_phrases)),
-    mfa_off=True,                             # the company has an integration user
 ))
 team = customer.teams[0]
 
@@ -297,9 +308,10 @@ The error tree is the same in every SDK language:
 ```
 IntelligenceCloudError
 ├─ ApiError (status, code, server_message, request_id, public_message; .message = server_message)
-│   ├─ AuthError (401: sign-in failed, or the token could not be renewed)
+│   ├─ AuthError (401: sign-in failed, the token could not be renewed, or the API key cannot be used: code API_KEY_INVALID)
 │   │   ├─ MfaRequiredError (the integration user's company has MFA on)
 │   │   └─ PasswordExpiredError
+│   ├─ ApiKeyNotAllowedError (403 API_KEY_NOT_ALLOWED: no API key may make this request; .operation)
 │   ├─ NotFoundError (404: not found, or outside what this login can see)
 │   ├─ ConflictError (409: duplicate, already active or inactive, extension held elsewhere; .extensions)
 │   ├─ ValidationError (400, 422)
@@ -455,7 +467,7 @@ Alerts are dated by their call, so start the window 30 minutes before the receiv
 
 ## Testing your code
 
-`intelligence_cloud.testing` is a supported fake API: run your code and CI with no account and no network. `FakeAPI.client(role="admin" | "user", **client_options)` returns a real `Client` wired to it.
+`intelligence_cloud.testing` is a supported fake API: run your code and CI with no account and no network. `FakeAPI.client(role="admin" | "user", **client_options)` returns a real `Client` wired to it; `FakeAPI.client(api_key=FAKE_API_KEY)` returns one that sends a key and acts as the reseller admin. The fake refuses to a key what the platform refuses (`403 API_KEY_NOT_ALLOWED`: sign-in, MFA and security settings, the product and connector-type lists) and answers `FAKE_REVOKED_API_KEY` with `401 API_KEY_INVALID`.
 
 ```python
 import pytest
@@ -509,6 +521,13 @@ def test_resumes_after_a_stop():
 That table is the whole supported surface; anything else on `FakeAPI` starts with an underscore and may change. `client(transport=...)` is refused. The request log masks secret-named values and shows URL fields (`url`, `webhook_url`, any `*_url`) with their path hidden (`https://hooks.example.com/***`), as the SDK does in its own printed forms and tracebacks.
 
 **Strict mode** (`strict=True`) answers with the API's error shape when a request is not what the published spec defines: an unknown path or method (404); an unknown query parameter, or a query value of the wrong type, outside its enum or range, or not in its format (400); a body missing a required top-level field, carrying a top-level field the spec does not define, or with a top-level value of the wrong JSON type, outside its enum or not in its format, including each item of a top-level list (422). Formats use explicit patterns, the same in every SDK: whole number `-?(0|[1-9][0-9]*)`; date `YYYY-MM-DD` on a real calendar day; date-time RFC 3339 with seconds, `T`, and `Z` or `±HH:MM`; uuid hyphenated, all lower or all upper case. Body enums and formats come from the bundled spec. It does **not** check nested objects, rules that join several fields, or how the platform searches and sorts, and it can only refuse what the spec states (for example the spec gives no list of user roles). Code that passes against it still needs one run against a test company before release.
+
+## Upgrading from 0.3
+
+- **API keys.** Replace `Client(email, password)` for customer and user management with `Client(api_key=...)` or `Client()` and `IC_API_KEY`. Delete the stored password, then ask support@tresic.cloud to deactivate the password login. Drop `token_store` and `FileTokenStore` for a key client: a key needs no tokens.
+- **`CustomerSpec.mfa_off` is deprecated.** With a key it raises `ApiKeyNotAllowedError` before any request; with a password it still works and warns. Leave it out.
+- **Password sign-in** still works and warns once (`DeprecationWarning`); it is removed in the release after 31 March 2027. Conversation integrations keep it until API keys for conversation data are available.
+- New error `ApiKeyNotAllowedError`. Catch it beside `AuthError` if your code calls MFA or security settings.
 
 ## Upgrading from 0.2
 
@@ -603,7 +622,7 @@ The examples ship in the source distribution and the source repository, not in t
 | `examples/after-call-sample.json` | A sample After Call event for local tests | none |
 | `examples/alert_webhook_receiver.py` | A First Alert receiver that fetches each alert and its call (`--self-test` to try it offline) | user |
 
-Administrator examples read `IC_ADMIN_EMAIL` and `IC_ADMIN_PASSWORD`; the others read `IC_USER_EMAIL` and `IC_USER_PASSWORD`. `whoami.py` uses whichever pair is set.
+Administrator examples read `IC_API_KEY` (a full-access reseller admin key; `IC_ADMIN_EMAIL` and `IC_ADMIN_PASSWORD` still work, deprecated); the others read `IC_USER_EMAIL` and `IC_USER_PASSWORD` (deprecated). `whoami.py` uses whichever is set.
 
 ## Regenerating from the spec
 

@@ -2,9 +2,10 @@
 
     IntelligenceCloudError
     |- ApiError (status, code, server_message, request_id, public_message; .message = server_message)
-    |   |- AuthError
+    |   |- AuthError (an API key that cannot be used: code API_KEY_INVALID)
     |   |   |- MfaRequiredError
     |   |   `- PasswordExpiredError
+    |   |- ApiKeyNotAllowedError (operation)
     |   |- NotFoundError, ConflictError, ValidationError, RateLimitError (retry_after)
     |   `- NetworkError (status 0; kind transport | timeout | decoding)
     |- InvalidRequestError (also a ValueError)
@@ -25,7 +26,8 @@ from typing import Any, List, Optional, TypeVar
 E = TypeVar("E", bound=BaseException)
 
 EXTENSION_CONFLICT_MESSAGE = "Extension is already monitored at another location."
-MFA_MESSAGE = "Integration users need MFA off for their company. API keys arrive in December 2026."
+MFA_MESSAGE = ("Integration users signing in with a password need MFA off for their company. "
+               "Use an API key instead: see https://docs.intelligence.cloud/sdk/moving-from-0-3")
 
 
 class IntelligenceCloudError(Exception):
@@ -47,11 +49,12 @@ class ApiError(IntelligenceCloudError):
 
     def __init__(self, status: int, code: Optional[str], message: str, request_id: Optional[str] = None,
                  *, public_message: Optional[str] = None):
+        from ._apikey import redact_keys
         self.status = status
         self.code = code
-        self.server_message = message
+        self.server_message = redact_keys(message)  # an API key never appears in an error
         self.request_id = request_id
-        self.public_message = public_message
+        self.public_message = redact_keys(public_message)
         super().__init__(self._text())
 
     @property
@@ -61,7 +64,8 @@ class ApiError(IntelligenceCloudError):
 
     @message.setter
     def message(self, value: str) -> None:
-        self.server_message = value
+        from ._apikey import redact_keys
+        self.server_message = redact_keys(value)
 
     def _text(self) -> str:
         parts = [f"HTTP {self.status}"]
@@ -91,7 +95,21 @@ class NetworkError(ApiError):
 
 
 class AuthError(ApiError):
-    """401: sign-in failed, or the token could not be renewed."""
+    """401: sign-in failed, the token could not be renewed, or the API key cannot be used (``code``
+    ``API_KEY_INVALID``: not valid, expired, revoked, or its user deactivated; the platform does not say
+    which). With an API key a 401 is final: the client never retries it."""
+
+
+class ApiKeyNotAllowedError(ApiError):
+    """403 ``API_KEY_NOT_ALLOWED``: no API key may make this request (sign-in, MFA and security settings,
+    and a few catalogue reads). ``operation`` names it as ``"<METHOD> <path template>"``. The client raises
+    it before sending when it knows the request is refused; otherwise it comes from the platform."""
+
+    def __init__(self, operation: str, *, request_id: Optional[str] = None, message: Optional[str] = None,
+                 server_message: str = "API keys cannot be used for this request."):
+        self.operation = operation
+        super().__init__(403, "API_KEY_NOT_ALLOWED", server_message, request_id,
+                         public_message=message or f"{operation} is not available with an API key.")
 
 
 class PasswordExpiredError(AuthError):

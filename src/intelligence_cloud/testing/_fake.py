@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+import warnings
 from dataclasses import dataclass, field
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
@@ -12,7 +13,8 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import httpx
 
 from .. import _spec
-from ..client import Client
+from .._apikey import is_api_key
+from ..client import _QUIET_PASSWORD_WARNING, Client
 from .._redact import redact
 from ..errors import InvalidRequestError
 
@@ -22,6 +24,18 @@ CONNECTOR_TYPES = [{"key": "netsapiens", "name": "NetSapiens"}, {"key": "example
 SECRET_WORDS = ("key", "secret", "token", "password")
 ROLES = {"admin": "reseller_admin", "user": "frontline_user"}
 CONNECTOR_OUTCOMES = ("active", "connected", "error", "stuck")
+# Fictional keys (the first two valid vectors of api_key_vectors.json). The fake accepts any key that
+# passes the client's check and treats it as the reseller admin's; FAKE_REVOKED_API_KEY is answered 401.
+FAKE_API_KEY = "icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7Z"
+FAKE_REVOKED_API_KEY = "icl_live_000000000000_0000000000000000000000000000000000000000000_3x6H6V"
+# What the platform refuses to any key with 403 API_KEY_NOT_ALLOWED, among the published paths.
+KEY_REFUSED = [
+    (None, re.compile(r"/auth/.*")),
+    ("GET", re.compile(r"/products")),
+    ("GET", re.compile(r"/connector-types")),
+    (None, re.compile(r"/resellers/[^/]+/companies/mfa")),
+    ("PATCH", re.compile(r"/companies/[^/]+/security-settings")),
+]
 
 
 def new_id() -> str:
@@ -175,18 +189,26 @@ class FakeAPI:
 
     # ------------------------------------------------------------------ public surface
 
-    def client(self, role: Optional[str] = None, *, as_user: Optional[str] = None, **client_options: Any) -> Client:
+    def client(self, role: Optional[str] = None, *, as_user: Optional[str] = None, api_key: Optional[str] = None,
+               **client_options: Any) -> Client:
         """A real Client wired to this fake. ``role``: "admin" (an administrator login) or "user" (a
         person's own login); default the role given to FakeAPI. ``as_user`` (with role "user"): the user id
         or email of a person ``seed_customer`` created; the client signs in as them, so the calls, alerts,
         tasks and Insights Hub it sees follow their license and teams. Clients for the same person share
-        that login's sessions. Other options go to Client, for example ``mask_numbers=False``. Waits
+        that login's sessions. ``api_key``: a client that sends this key instead of signing in (for example
+        :data:`FAKE_API_KEY`); it acts as the reseller admin, and the fake refuses what the platform refuses
+        to a key. Other options go to Client, for example ``mask_numbers=False``. Waits
         (retries, connector checks) do not sleep unless you pass ``sleep``."""
         if "transport" in client_options:
             raise InvalidRequestError("FakeAPI.client() wires the fake as the transport: do not pass transport=")
         if role is not None and role not in ROLES and role not in ROLES.values():
             raise InvalidRequestError('role: "admin" or "user"')
         r = ROLES.get(role, role) if role else self._role
+        if api_key is not None:
+            if as_user is not None or (role is not None and r != "reseller_admin"):
+                raise InvalidRequestError('api_key: a key client acts as the reseller admin (no role="user" or as_user)')
+            client_options.setdefault("sleep", lambda s: None)
+            return Client(api_key=api_key, transport=httpx.MockTransport(self), **client_options)
         if as_user is not None:
             if r != "frontline_user":
                 raise InvalidRequestError('as_user needs role="user"')
@@ -198,7 +220,11 @@ class FakeAPI:
             email = f"{'admin' if r == 'reseller_admin' else 'user'}.{len(self._logins) + 1}@example.com"
         self._logins[email] = r
         client_options.setdefault("sleep", lambda s: None)
-        return Client(email, "fake-password", transport=httpx.MockTransport(self), **client_options)
+        quiet = _QUIET_PASSWORD_WARNING.set(True)  # the deprecation warning is for the caller's own clients
+        try:
+            return Client(email, "fake-password", transport=httpx.MockTransport(self), **client_options)
+        finally:
+            _QUIET_PASSWORD_WARNING.reset(quiet)
 
     @property
     def writes(self) -> List[Tuple[str, str]]:
@@ -428,6 +454,18 @@ class FakeAPI:
             return self._net(rec, "connect", request)  # never left: nothing happens on the server
         if bad_json:
             return self._done(rec, _error(400, "VALIDATION_ERROR", "The body is not JSON"))
+        presented = (request.headers.get("Authorization") or "")[len("Bearer "):]
+        with_key = presented.startswith("icl_")
+        if with_key:
+            if not is_api_key(presented) or presented == FAKE_REVOKED_API_KEY:
+                return self._done(rec, httpx.Response(401, headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+                                                      json={"error": {"code": "API_KEY_INVALID",
+                                                                      "message": "The API key cannot be used.",
+                                                                      "request_id": "req-fake"}}))
+            if any((m is None or m == request.method) and rx.fullmatch(path) for m, rx in KEY_REFUSED) or (
+                    request.method == "PATCH" and re.fullmatch(r"/companies/[^/]+", path)
+                    and isinstance(body, dict) and "mfa_enforced" in body):
+                return self._done(rec, _error(403, "API_KEY_NOT_ALLOWED", "API keys cannot be used for this request."))
         if self._strict:
             refused = self._check_strict(op_id, request, path, body)
             if refused is not None:
@@ -454,9 +492,12 @@ class FakeAPI:
         if path == "/auth/logout":
             return httpx.Response(204)
         token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
-        if token not in self._access:
+        if with_key:
+            self._request_role, self._request_email = "reseller_admin", None
+        elif token not in self._access:
             return self._done(rec, _error(401, "UNAUTHORIZED", "The access token is not valid"))
-        self._request_role, self._request_email = self._access[token]
+        else:
+            self._request_role, self._request_email = self._access[token]
         if request.method != "GET" and self._fail is not None:
             left, status = self._fail
             if left == 0:
@@ -500,10 +541,12 @@ class FakeAPI:
             def conn(i: int) -> Any:
                 return ConnectorSpec.netsapiens("https://pbx.example.com/ns-api/v2", f"riverbend{i + 1}.example.com",
                                                 "example-key")
-            cust = acc.create_customer(CustomerSpec(
-                company_name="Riverbend Auto Group",
-                admin=PersonSpec("pat.lee@example.com", "Pat", "Lee", phone_number="+15555550100"),
-                team=team_spec(0), connector=conn(0), mfa_off=True))
+            with warnings.catch_warnings():  # mfa_off's deprecation is for the caller's own specs
+                warnings.simplefilter("ignore", DeprecationWarning)
+                cust = acc.create_customer(CustomerSpec(
+                    company_name="Riverbend Auto Group",
+                    admin=PersonSpec("pat.lee@example.com", "Pat", "Lee", phone_number="+15555550100"),
+                    team=team_spec(0), connector=conn(0), mfa_off=True))
             for i in range(1, teams):
                 acc.add_team(cust, team_spec(i), conn(i))
             seeded = SeededCustomer(customer=cust)
