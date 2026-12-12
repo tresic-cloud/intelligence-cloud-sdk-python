@@ -43,6 +43,7 @@ from .conversations import (
 from .errors import (
     AccountError,
     ApiError,
+    ApiKeyNotAllowedError,
     NetworkError,
     AuthError,
     ConflictError,
@@ -82,7 +83,7 @@ from .receiver import (
 __all__ = [
     "Client", "DEFAULT_BASE_URL", "Page", "unwrap", "__version__",
     "Tokens", "TokenStore", "MemoryTokenStore", "FileTokenStore",
-    "IntelligenceCloudError", "InvalidRequestError", "ApiError", "NetworkError", "AuthError", "PasswordExpiredError",
+    "IntelligenceCloudError", "InvalidRequestError", "ApiError", "ApiKeyNotAllowedError", "NetworkError", "AuthError", "PasswordExpiredError",
     "NotFoundError", "ConflictError", "ValidationError", "RateLimitError", "MfaRequiredError",
     "FrontlineRequiredError", "ConnectorError", "ConnectorTimeoutError", "ExtensionMappingError",
     "AccountError", "WrongLoginError", "WebhookPayloadError", "PayloadTooLargeError", "WebhookTestResult", "RecordingLink",

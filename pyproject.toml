@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "intelligence-cloud"
-version = "0.3.0"
+version = "0.4.0"
 description = "Python client for the Intelligence Cloud partner API: customer lifecycle and conversation intelligence."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -38,3 +38,8 @@ exclude = [".github"]
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
 markers = ["live: calls the real API (needs IC_LIVE=1)"]
+# Older tests sign in with a password and use mfa_off on purpose; test_api_keys.py checks both warnings.
+filterwarnings = [
+  "ignore:Signing in with an email and password is deprecated:DeprecationWarning",
+  "ignore:mfa_off is deprecated:DeprecationWarning",
+]

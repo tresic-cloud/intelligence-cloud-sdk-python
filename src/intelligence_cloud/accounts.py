@@ -27,12 +27,15 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 import threading
+import warnings
 
 import httpx
 
+from ._apikey import MFA_OFF_DEPRECATION, MFA_OFF_WITH_KEY
 from ._base import Namespace, unwrap
 from ._spec import check_path_value, is_uuid
 from .errors import (
+    ApiKeyNotAllowedError,
     NotFoundError,
     AccountError,
     ApiError,
@@ -202,7 +205,9 @@ class CustomerSpec:
     # The company to use, from an earlier run. Without it, a company with the same name is used only
     # when its primary contact email is admin.email; otherwise ConflictError is raised.
     company_id: Optional[str] = None
-    mfa_off: bool = False  # True for a company whose users include an integration user
+    # Deprecated: switches sign-in codes off for an integration user who signs in with a password. Not
+    # available with an API key (ApiKeyNotAllowedError before any request); removed with password sign-in.
+    mfa_off: bool = False
     sso_domain: Optional[str] = None
     reactivate: bool = False  # reactivate a company or location found inactive
 
@@ -649,6 +654,10 @@ class Accounts(Namespace):
         for f in ("mfa_off", "reactivate"):
             if not isinstance(getattr(spec, f), bool):
                 raise InvalidRequestError(f"{f}: True or False")
+        if spec.mfa_off:
+            if self._c.auth_method == "api_key":
+                raise ApiKeyNotAllowedError("PATCH /companies/{companyId}", message=MFA_OFF_WITH_KEY)
+            warnings.warn(MFA_OFF_DEPRECATION, DeprecationWarning, stacklevel=2)
         if spec.team.name == spec.company_name + MANAGEMENT_SUFFIX:
             raise InvalidRequestError(f"{spec.team.name!r} is the Management location; name the team differently")
         me = self._require_admin()
@@ -1604,7 +1613,9 @@ class Accounts(Namespace):
         """Add the customer's integration (data-reading) user across every team: password sign-in,
         tagged ``department: "integration"``, all three products, the alert groups and Insights Hub
         Access, alert email off, every team's lines. Later Base Users' lines are added to it. The
-        company needs MFA off (``CustomerSpec.mfa_off``) for it to sign in."""
+        company needs MFA off (``CustomerSpec.mfa_off``, deprecated) for it to sign in. Conversation reads
+        still sign in with this user's email and password (deprecated); API keys for conversation data
+        are coming."""
         _check_customer_ref(customer)
         _check_person(person)
         if person.auth_method != "password":

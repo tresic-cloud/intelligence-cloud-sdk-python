@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+### What changed for callers
+
+- **API key sign-in.** `Client(api_key=...)`, or `Client()` with the key in `IC_API_KEY`, sends `Authorization: Bearer <key>` on every request: no sign-in, token store, renewal or sign-in wait. The key acts as its user, with that user's permissions; the account layer needs a full-access key of a reseller admin. `api_key` with `email` or `password` raises `InvalidRequestError`, as does `api_key` with `token_store`. `client.auth_method` is `"api_key"` or `"password"`.
+- **The key is checked before any request** for shape and checksum (`icl_<env>_<id>_<secret>_<checksum>`); a key that fails raises `InvalidRequestError`, whose text never shows it. Nothing is trimmed. Shared vectors in `tests/unit/fixtures/api_key_vectors.json`, the same in every SDK.
+- **With a key, a 401 is final:** `AuthError` with code `API_KEY_INVALID` (not valid, expired, revoked, or its user deactivated), never retried. A 503 is retried as before.
+- **New `ApiKeyNotAllowedError`** (403 `API_KEY_NOT_ALLOWED`), with `.operation` as `"<METHOD> <path template>"`. Raised before sending for the requests no key may make: sign-in, `mfa_enforced` on `update_company` and `get_companies_mfa_summary`; otherwise from the platform's answer (today `list_products` and `list_connector_types`, which are sent, so they work once the platform opens them to keys). `login()` and `logout()` raise `InvalidRequestError` on a key client.
+- **Keys never appear in printed forms:** error texts (`str`, `server_message`, `public_message`) show `icl_` keys as `icl_<env>_<id>_[REDACTED]`; `repr(client)` leaves the key out.
+- **Password sign-in is deprecated** and will be retired on 31 March 2027. It works as in 0.3.0 and issues one `DeprecationWarning` per process. Conversation reads keep it until API keys for conversation data are available.
+- **`CustomerSpec.mfa_off` is deprecated.** With a key, `create_customer` raises `ApiKeyNotAllowedError` before any request; with a password it works and issues a `DeprecationWarning`. `MfaRequiredError`'s text now points to API keys.
+- **Testing module:** `FakeAPI.client(api_key=FAKE_API_KEY)` returns a key client that acts as the reseller admin; the fake answers `403 API_KEY_NOT_ALLOWED` to a key for sign-in, the MFA and security settings, the product list and the connector-type list, and `401 API_KEY_INVALID` (with `WWW-Authenticate`) for `FAKE_REVOKED_API_KEY`. New exports `FAKE_API_KEY`, `FAKE_REVOKED_API_KEY`.
+- Live suite: the admin tests run with `IC_API_KEY` when set, and check the platform's refusal of `mfa_enforced`. Examples read `IC_API_KEY` for administrator work. README "Credentials" and "Upgrading from 0.3".
+
 ## 0.3.0 (2026-12-01)
 
 ### What changed for callers

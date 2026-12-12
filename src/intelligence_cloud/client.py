@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import json
+import os
 import random
 import re
 import threading
 import time
 import uuid
+import warnings
 from typing import Any, Callable, ContextManager, Dict, Iterator, Mapping, Optional
 from urllib.parse import quote, urlsplit
 
@@ -17,11 +20,13 @@ from . import _spec
 from ._base import Page
 from ._version import __version__
 from ._redact import RedactedDict
+from ._apikey import INVALID_KEY, PASSWORD_DEPRECATION, is_api_key, refused_with_key
 from .auth import MemoryTokenStore, Tokens, TokenStore
 from .errors import (
     NetworkError,
     EXTENSION_CONFLICT_MESSAGE,
     ApiError,
+    ApiKeyNotAllowedError,
     AuthError,
     ConflictError,
     InvalidRequestError,
@@ -45,6 +50,20 @@ RETRY_METHODS = {"GET", "PUT", "PATCH", "DELETE"}
 LOGIN_RATE_LIMIT_WAIT = 60.0
 MAX_RETRY_AFTER = 60.0  # a longer Retry-After is not waited out: the request fails with RateLimitError
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+API_KEY_ENV = "IC_API_KEY"
+# Set by intelligence_cloud.testing while it builds its own password clients, so the deprecation warning
+# is kept for the caller's own code.
+_QUIET_PASSWORD_WARNING: contextvars.ContextVar[bool] = contextvars.ContextVar("ic_quiet_password_warning", default=False)
+_password_warned = False
+
+
+def _warn_password_sign_in() -> None:
+    """The password sign-in deprecation warning, once per process."""
+    global _password_warned
+    if _password_warned or _QUIET_PASSWORD_WARNING.get():
+        return
+    _password_warned = True
+    warnings.warn(PASSWORD_DEPRECATION, DeprecationWarning, stacklevel=3)
 
 
 def check_base_url(base_url: str) -> str:
@@ -96,7 +115,12 @@ def check_app_url(app_url: str) -> str:
 
 
 class Client:
-    """Signs in with an integration user's email and password and calls the API.
+    """Calls the API with an API key, or (deprecated) an integration user's email and password.
+
+    ``Client(api_key=...)`` sends the key on every request; with no ``api_key``, ``email`` or
+    ``password`` the key is read from the ``IC_API_KEY`` environment variable. A key acts as the user it
+    belongs to, with that user's permissions. Signing in with an email and password still works, is
+    deprecated and will be retired on 31 March 2027.
 
     One client per credential. Admin (reseller admin) and frontline logins see different data:
     use one client for each. ``client.accounts`` needs an administrator login and
@@ -105,7 +129,7 @@ class Client:
     app's address for call and alert page links (default https://app.intelligence.cloud).
     Options, retries and errors: https://docs.intelligence.cloud/sdk/configuration
 
-    >>> client = Client(email="integration@example.com", password="...")
+    >>> client = Client()  # the key from IC_API_KEY
     >>> client.intelligence.whoami()["role"]
     """
 
@@ -114,6 +138,7 @@ class Client:
         email: Optional[str] = None,
         password: Optional[str] = None,
         *,
+        api_key: Optional[str] = None,
         base_url: str = DEFAULT_BASE_URL,
         token_store: Optional[TokenStore] = None,
         timeout: float = 30,
@@ -129,8 +154,20 @@ class Client:
         clock: Callable[[], float] = time.monotonic,
     ):
         self.base_url = check_base_url(base_url).rstrip("/")
+        if api_key is not None and (email is not None or password is not None):
+            raise InvalidRequestError("Use either api_key or email and password, not both.")
+        if api_key is None and email is None and password is None:
+            api_key = os.environ.get(API_KEY_ENV) or None
+        if api_key is not None:
+            if not is_api_key(api_key):
+                raise InvalidRequestError(INVALID_KEY)
+            if token_store is not None:
+                raise InvalidRequestError("token_store is not used with an API key: a key needs no sign-in or tokens.")
+        self._api_key = api_key  # never printed: __repr__ and errors leave it out
         self._email = email
         self._password = password
+        if api_key is None and email is not None and password is not None:
+            _warn_password_sign_in()
         self._store: TokenStore = token_store or MemoryTokenStore()
         self._auth_lock = threading.Lock()
         self._max_retries = max_retries
@@ -188,7 +225,14 @@ class Client:
         self.conversations = Conversations(self)
 
     def __repr__(self) -> str:
+        if self._api_key is not None:
+            return f"Client(base_url={self.base_url!r}, auth_method='api_key')"
         return f"Client(base_url={self.base_url!r}, email={self._email!r})"
+
+    @property
+    def auth_method(self) -> str:
+        """``"api_key"`` or ``"password"``: how this client authenticates. The key itself is never exposed."""
+        return "api_key" if self._api_key is not None else "password"
 
     def __enter__(self) -> "Client":
         return self
@@ -208,7 +252,9 @@ class Client:
         return lock() if callable(lock) else contextlib.nullcontext()
 
     def login(self) -> Dict[str, Any]:
-        """Sign in now and return the signed-in user. The client also signs in by itself on first use."""
+        """Sign in now and return the signed-in user. The client also signs in by itself on first use.
+        Only for email and password sign-in (deprecated): a client with an API key needs no sign-in."""
+        self._no_key("login()")
         with self._budget(), self._auth_lock, self._store_lock():
             return self._login_locked()
 
@@ -216,7 +262,9 @@ class Client:
         """Sign out. **This ends every session of this user**, including the web app.
 
         The SDK never calls it by itself. Integration jobs normally let tokens expire instead.
+        Only for email and password sign-in: an API key is revoked in the app, not signed out.
         """
+        self._no_key("logout()")
         tokens = self._store.get()
         if tokens is None:
             return
@@ -225,6 +273,10 @@ class Client:
         self._store.set(None)
         if resp.status_code >= 400 and resp.status_code != 401:
             self._raise(resp, "logout")
+
+    def _no_key(self, what: str) -> None:
+        if self._api_key is not None:
+            raise InvalidRequestError(f"{what} is for email and password sign-in; a client with an API key needs none.")
 
     def _login_locked(self) -> Dict[str, Any]:
         if not self._email or not self._password:
@@ -344,7 +396,9 @@ class Client:
         h = RedactedDict({"Accept": "application/json", "X-Request-ID": str(uuid.uuid4())})  # Authorization hidden
         if headers:
             h.update(headers)
-        if tokens is not None:
+        if self._api_key is not None and op_id not in ("login", "refresh", "logout"):
+            h["Authorization"] = f"Bearer {self._api_key}"
+        elif tokens is not None:
             h["Authorization"] = f"Bearer {tokens.access_token}"
         failed = None
         sent = True
@@ -382,7 +436,7 @@ class Client:
         while True:
             if attempt > 0 and "Idempotency-Key" in headers:
                 headers["Accept-Encoding"] = "identity"
-            tokens = self._current_tokens() if auth else None
+            tokens = self._current_tokens() if auth and self._api_key is None else None
             try:
                 resp = self._send_raw(method, path, op_id=op_id, tokens=tokens, params=params,
                                       json_body=json_body, headers=headers)
@@ -394,7 +448,7 @@ class Client:
                     attempt += 1
                     continue
                 raise
-            if resp.status_code == 401 and auth and not refreshed:
+            if resp.status_code == 401 and auth and not refreshed and self._api_key is None:
                 refreshed = True
                 self._renew(tokens)  # type: ignore[arg-type]
                 continue
@@ -477,7 +531,12 @@ class Client:
         if op_id in SANITIZED_ERRORS:
             message = public = f"Request failed (HTTP {status})."
         if status == 401:
+            if self._api_key is not None and public is None:
+                public = "The API key cannot be used: it is not valid, has expired or was revoked."
             raise AuthError(status, code, message, request_id, public_message=public)
+        if status == 403 and code == "API_KEY_NOT_ALLOWED":
+            raise ApiKeyNotAllowedError(self._operation_name(op_id), request_id=request_id,
+                                        server_message=message)
         if status == 404:
             raise NotFoundError(status, code, message, request_id, public_message=public)
         if status == 409:
@@ -495,6 +554,15 @@ class Client:
                                  retry_after=parse_retry_after(ra),
                                  public_message=public)
         raise ApiError(status, code, message, request_id, public_message=public)
+
+    @staticmethod
+    def _operation_name(op_id: str) -> str:
+        """``"<METHOD> <path template>"`` for an operation: the template, never the filled path."""
+        try:
+            op = _spec.operation(op_id)
+            return f"{op['method']} {op['path']}"
+        except Exception:  # an operation the bundled spec does not have
+            return op_id
 
     # ------------------------------------------------------------------ operations
 
@@ -515,6 +583,8 @@ class Client:
     def _request(self, op_id: str, path: Mapping[str, Any], query: Mapping[str, Any], body: Any,
                  headers: Optional[Dict[str, str]] = None) -> httpx.Response:
         op, url_path, params = self._build(op_id, path, query, body)
+        if self._api_key is not None and refused_with_key(op_id, body):
+            raise ApiKeyNotAllowedError(f"{op['method']} {op['path']}")
         if op["method"] != "GET":
             self._writes += 1
         with self._budget():

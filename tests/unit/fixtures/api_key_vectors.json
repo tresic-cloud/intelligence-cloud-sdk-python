@@ -1,0 +1,64 @@
+{
+  "description": "Intelligence Cloud API key shape and checksum vectors, shared by the Python, TypeScript and PHP SDKs. Every 'valid' key passes the client check; every 'invalid' key is refused before any request. Keys are fictional.",
+  "format": "icl_<env>_<12 base62 lookup id>_<43 base62 secret>_<6 base62 checksum>; env is live, stg or dev; checksum = CRC-32 (IEEE) of everything before the last underscore, in base62 (0-9A-Za-z, ASCII order), left-padded with 0 to 6 characters.",
+  "valid": [
+    "icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7Z",
+    "icl_live_000000000000_0000000000000000000000000000000000000000000_3x6H6V",
+    "icl_stg_4LOex8w9qdbv_F06w06G7AQRdnnGiwWXzfnuY2M8MFHiQPSgoCDMrrl5_1bqfhC",
+    "icl_dev_5yNyGHHVrHqT_zNESiBs8ZK5WXWthuiLrDKVgLOOpFd3WJDg8lkkiFhE_3We1iU"
+  ],
+  "invalid": [
+    {
+      "name": "empty",
+      "key": ""
+    },
+    {
+      "name": "bad checksum",
+      "key": "icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7A"
+    },
+    {
+      "name": "wrong prefix",
+      "key": "ick_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7Z"
+    },
+    {
+      "name": "unknown environment",
+      "key": "icl_prod_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_1uIt8j"
+    },
+    {
+      "name": "four parts",
+      "key": "icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB"
+    },
+    {
+      "name": "short lookup id",
+      "key": "icl_live_cVmjpHbFHJk_xK1IkQMFgNprYwhyVG0xIqsFbFcy2xbjEB1crNJXZDK_2cP6aX"
+    },
+    {
+      "name": "short secret",
+      "key": "icl_live_ER5YGpcONwAD_KGDYIDwiUtPWCxTqqIUcKrVXtOp2yRnglT9tndqqBf_229KXG"
+    },
+    {
+      "name": "long secret",
+      "key": "icl_live_FtPzdsgzrE75_mRK6LNmvTA3froZUem46TsXJNs31beheJwk2M91cGHFX_13qOem"
+    },
+    {
+      "name": "character outside base62",
+      "key": "icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklf-_0s3z7Z"
+    },
+    {
+      "name": "leading space",
+      "key": " icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7Z"
+    },
+    {
+      "name": "trailing newline",
+      "key": "icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7Z\n"
+    },
+    {
+      "name": "bearer prefix included",
+      "key": "Bearer icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7Z"
+    },
+    {
+      "name": "lowercase checksum change",
+      "key": "icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0S3Z7z"
+    }
+  ]
+}

@@ -1,7 +1,10 @@
 """Live suite against the real API. Opt-in: IC_LIVE=1. Point it at a test reseller, never at a customer.
 
 Everything comes from the environment; nothing about the test tenant is written here.
-  IC_RESELLER_USER / IC_RESELLER_PASSWORD     reseller admin integration user
+  IC_API_KEY                                  full-access API key of a reseller admin (preferred: the admin
+                                              tests run with it when it is set)
+  IC_RESELLER_USER / IC_RESELLER_PASSWORD     reseller admin integration user (deprecated; used when
+                                              IC_API_KEY is not set)
   IC_FRONTLINE_USER / IC_FRONTLINE_PASSWORD   frontline integration user, READ ONLY (shapes and counts only)
   SBX_NS_API_URL / SBX_NS_DOMAIN / SBX_NS_API_KEY   phone-system connector settings for the test company
   IC_LIVE_COMPANY_NAME        the test company this suite creates (or finds) and deactivates at the end
@@ -69,10 +72,16 @@ def env(name):
     return v
 
 
+KEY = os.environ.get("IC_API_KEY") or None
+
+
 @pytest.fixture(scope="module")
 def admin():
-    c = ic.Client(email=env("IC_RESELLER_USER"), password=env("IC_RESELLER_PASSWORD"), user_agent="sdk-live-tests")
-    c.login()
+    if KEY:
+        c = ic.Client(api_key=KEY, user_agent="sdk-live-tests")
+    else:
+        c = ic.Client(email=env("IC_RESELLER_USER"), password=env("IC_RESELLER_PASSWORD"), user_agent="sdk-live-tests")
+        c.login()
     yield c
     c.close()  # never logout: it would end every session of this user
 
@@ -124,11 +133,22 @@ def test_admin_identity(admin):
 
 
 def test_admin_catalogue_reads(admin):
-    keys = {p["key"] for p in unwrap(admin.products.list_products())}
-    assert {"after-call-copilot", "first-alert-copilot", "insights-hub"} <= keys
     verticals = unwrap(admin.locations.list_verticals())
     vid = next(v["id"] for v in verticals if v.get("key") == os.environ.get("IC_LIVE_VERTICAL", "csps-msps"))
     STATE["vertical"] = vid
+    if KEY:
+        # Sent to the platform, which decides: refused today (403 API_KEY_NOT_ALLOWED), read normally once
+        # the platform opens these routes to keys. Either answer passes; the result is reported.
+        for name, call in (("products", admin.products.list_products),
+                           ("connector_types", admin.connectors.list_connector_types)):
+            try:
+                call()
+                REPORT.setdefault("key_catalogue_reads", {})[name] = "allowed"
+            except ic.ApiKeyNotAllowedError:
+                REPORT.setdefault("key_catalogue_reads", {})[name] = "refused"
+        return
+    keys = {p["key"] for p in unwrap(admin.products.list_products())}
+    assert {"after-call-copilot", "first-alert-copilot", "insights-hub"} <= keys
     types = {t["key"] for t in unwrap(admin.connectors.list_connector_types())}
     assert "netsapiens" in types
 
@@ -179,7 +199,7 @@ def _spec_for(admin, **kw):
         admin=ic.PersonSpec(email(0), "SDK Test", "Admin", phone_number="+15555550100"),
         team=ic.TeamSpec(name=LOCATION, street="1 Example Way", city="Springfield", state="IL",
                          country="US", zipcode="62701", vertical=STATE["vertical"]),
-        connector=_connector(), alerts=_alerts(), mfa_off=True, reactivate=True,
+        connector=_connector(), alerts=_alerts(), mfa_off=not KEY, reactivate=True,
         sso_domain=SSO_DOMAIN or None, company_id=STATE.get("company_id"),
     )
     base.update(kw)
@@ -234,7 +254,7 @@ def test_create_customer(admin, customer):
                                                  "insights_hub_access", "weekly_reports"))
     assert mgmt.groups.weekly_reports and team.rules.low_sentiment
     company = unwrap(admin.companies.get_company(customer.company_id))
-    assert company["mfa_enforced"] is False and company["is_active"]
+    assert company["is_active"] and (KEY or company["mfa_enforced"] is False)
     assert team.connector_status in (("active", "connected") if EXPECT_CONNECTOR == "active" else ("error",))
     if EXPECT_CONNECTOR == "error":
         assert team.connector_state_reason == "invalid_permissions"
@@ -249,6 +269,21 @@ def test_create_customer(admin, customer):
     _no_monitor_all_no_rules_at_management(admin, customer)
     raw_keys(admin, "getConnector", {"locationId": team.location_id, "connectorId": team.connector_id})
     raw_keys(admin, "getCompany", {"companyId": customer.company_id})
+
+
+def test_key_refusals_on_the_platform(admin, customer):
+    """With a key: the platform itself refuses mfa_enforced (sent past the client's own check) and the
+    client refuses mfa_off before any request."""
+    if not KEY:
+        pytest.skip("IC_API_KEY not set")
+    current = unwrap(admin.companies.get_company(customer.company_id))["mfa_enforced"]
+    resp = admin._send_with_retries("PATCH", f"/companies/{customer.company_id}", op_id="updateCompany",
+                                    json_body={"mfa_enforced": current})  # unchanged value: harmless if accepted
+    assert resp.status_code == 403 and (resp.json().get("error") or {}).get("code") == "API_KEY_NOT_ALLOWED"
+    with pytest.raises(ic.ApiKeyNotAllowedError):
+        admin.companies.update_company(customer.company_id, {"mfa_enforced": current})
+    with pytest.raises(ic.ApiKeyNotAllowedError):
+        admin.accounts.create_customer(_spec_for(admin, mfa_off=True))
 
 
 def test_create_customer_is_idempotent(admin, customer):

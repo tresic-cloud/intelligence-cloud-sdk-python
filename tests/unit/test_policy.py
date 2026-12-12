@@ -25,6 +25,7 @@ ERROR_TREE = [
     ("AuthError", "ApiError"),
     ("MfaRequiredError", "AuthError"),
     ("PasswordExpiredError", "AuthError"),
+    ("ApiKeyNotAllowedError", "ApiError"),
     ("NotFoundError", "ApiError"),
     ("ConflictError", "ApiError"),
     ("ValidationError", "ApiError"),
@@ -64,7 +65,7 @@ def test_api_error_fields():
     assert (e.status, e.code, e.request_id, e.public_message) == (409, "CONFLICT", "req-1", "ours")
     assert "5555550142" not in str(e)
     m = ic.MfaRequiredError()
-    assert m.code == "mfa_required" and "December 2026" in str(m) and isinstance(m, ic.AuthError)
+    assert m.code == "mfa_required" and "Use an API key instead" in str(m) and isinstance(m, ic.AuthError)
     t = ic.ConnectorTimeoutError({"id": "c1", "status": "connecting"}, 600)
     assert isinstance(t, ic.ConnectorError) and t.connector_id == "c1" and t.status == "connecting"
 
