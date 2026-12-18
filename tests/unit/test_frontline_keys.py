@@ -91,9 +91,11 @@ def test_generic_frontline_key_sees_every_seeded_call():
 def test_frontline_key_cannot_run_the_account_layer(world):
     api, seeded, _ = world
     c = api.client(role="user", as_user=_base_user(seeded).email, api_key=api.new_api_key())
-    with pytest.raises(ic.WrongLoginError):
+    with pytest.raises(ic.WrongLoginError) as e:
         c.accounts.add_base_user(seeded.customer, ic.PersonSpec("sam.ortiz@example.com", "Sam", "Ortiz"),
                                  team=seeded.customer.teams[0], line="2109")
+    assert str(e.value) == ("This login has role 'frontline_user'. Account helpers need an administrator login: "
+                            "create the client with an administrator's API key.")
     assert api.writes == []
 
 
@@ -123,6 +125,44 @@ def test_deactivated_persons_key_stops_working(world):
     with pytest.raises(ic.AuthError) as e:
         c.conversations.calls()
     assert e.value.code == "API_KEY_INVALID"
+
+
+def test_deactivation_revokes_the_key_for_good(world):
+    """As on the platform: deactivating a person revokes their keys (owner_deactivated); reactivating them
+    does not bring the keys back."""
+    api, seeded, _ = world
+    person = _base_user(seeded)
+    key = api.new_api_key()
+    c = api.client(role="user", as_user=person.email, api_key=key)
+    admin = api.client(api_key=FAKE_API_KEY)
+    admin.users.deactivate_company_user(seeded.company_id, person.user_id)
+    admin.users.reactivate_company_user(seeded.company_id, person.user_id)
+    with pytest.raises(ic.AuthError) as e:
+        c.conversations.calls()
+    assert e.value.code == "API_KEY_INVALID"
+    again = api.client(role="user", as_user=person.email, api_key=key)  # the same revoked key, a new client
+    with pytest.raises(ic.AuthError):
+        again.intelligence.whoami()
+    fresh = api.client(role="user", as_user=person.email, api_key=api.new_api_key())  # a new key works
+    assert fresh.conversations.calls()
+
+
+def test_company_deactivation_revokes_every_key_of_the_company(world):
+    """As on the platform: deactivating a company revokes all its keys (company_deactivated), for good."""
+    api, seeded, _ = world
+    first, second = [p for p in seeded.people if p.license == "base_user"][:2]
+    clients = [api.client(role="user", as_user=p.email, api_key=api.new_api_key()) for p in (first, second)]
+    other = FakeAPI().new_api_key()
+    outsider = api.client(role="user", api_key=other)  # a generic frontline login: no company in the fake
+    admin = api.client(api_key=FAKE_API_KEY)
+    admin.companies.deactivate_company(seeded.company_id)
+    admin.companies.reactivate_company(seeded.company_id)
+    for c in clients:
+        with pytest.raises(ic.AuthError) as e:
+            c.conversations.calls()
+        assert e.value.code == "API_KEY_INVALID"
+    assert admin.intelligence.whoami()["role"] == "reseller_admin"  # the reseller's own key is not the company's
+    assert outsider.intelligence.whoami()["role"] == "frontline_user"
 
 
 def test_one_key_belongs_to_one_person(world):
@@ -161,10 +201,14 @@ def test_reseller_admin_key_still_gets_no_conversation_data(world):
     assert admin.intelligence.whoami()["role"] == "reseller_admin"
     with pytest.raises(ic.WrongLoginError) as wrong:
         admin.conversations.calls()
-    assert "user login" in str(wrong.value) and "own API key" in str(wrong.value)
+    assert str(wrong.value) == ("This login has role 'reseller_admin'. Conversation helpers need a user login: a "
+                                "frontline user's own API key (the person whose calls, tasks and alerts you want), "
+                                "or their sign-in.")
     with pytest.raises(ic.FrontlineRequiredError) as frontline:
         admin.intelligence.search_calls()
-    assert "own API key" in str(frontline.value)
+    assert str(frontline.value) == ("This login has role 'reseller_admin'. Conversation data (calls, alerts, tasks, "
+                                    "insights) needs a frontline_user login, such as a frontline user's own API key; "
+                                    "admin logins get empty lists.")
     assert admin.calls.list_calls().items == []  # the API's own answer: an empty list
 
 
