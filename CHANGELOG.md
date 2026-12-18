@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+### What changed for callers
+
+Signed webhooks with one webhook model (IDB-3484). Nothing breaks: the After Call automation methods keep working and now warn.
+
+- **`verify_webhook(body, headers, secret, *, tolerance=300, now=None)`** checks a webhook request's Standard Webhooks signature, with no network and no client, and returns its `webhook-id` (the same on every retry and resend: drop repeats by it). It reads the raw body bytes, any header mapping or `(name, value)` pairs in any case, and a `whsec_...` secret (prefix optional) or a list of secrets during a switch; it accepts any matching `v1` signature among several, compares in constant time and refuses a timestamp more than `tolerance` seconds (at least 1) from your clock. Failures raise the new **`WebhookSignatureError`** with `.reason` (`missing_headers`, `invalid_timestamp`, `timestamp_too_old`, `timestamp_too_new`, `no_matching_signature`): answer 401. A bad secret, no secret, a parsed body or a tolerance under 1 second raise `InvalidRequestError`; no error shows a secret, a signature or the body. Shared vectors in `tests/unit/fixtures/webhook_signature_vectors.json` (the Standard Webhooks specification example and the platform signing library's cases), the same in every SDK.
+- **Webhook methods on `client.webhooks`**: `list_location_webhooks`, `create_location_webhook` (its reply carries the first signing secret), `get_webhook`, `update_webhook`, `delete_webhook`; signing secrets `list_webhook_signing_secrets`, `create_webhook_signing_secret` (the previous secret keeps signing for 24 hours), `get_webhook_signing_secret`; `test_webhook`; the delivery log `list_webhook_deliveries` / `iter_webhook_deliveries` (cursor pages, `status` filter), `get_webhook_delivery` (with its attempts) and `resend_webhook_delivery`. Replies that carry a webhook address or a signing secret print with both hidden. Create, test send and resend are not repeated after a 5xx or a lost answer. The routes answer 404 until your platform has them on.
+- **Deprecated:** `client.webhooks.get_after_call_webhook`, `save_after_call_webhook`, `test_after_call_webhook` and `client.intelligence.get_after_call_webhook`, `set_after_call_webhook`, `test_after_call_webhook` issue a `DeprecationWarning` naming the replacement. The platform removes their routes no sooner than 5 April 2027; a major SDK version removes the methods then. `accounts.offboard_customer` keeps using the old route without a warning.
+- **Testing module:** `sign_webhook(body, secret, *, webhook_id=None, timestamp=None)` returns the signed headers the platform would send, for testing a receiver.
+- README "Configure", "Verify the signature", "Upgrading from 0.4"; `examples/signed_webhooks.py` (create, keep the secret, switch secrets, test, resend failures); `examples/webhook_receiver.py` checks signatures when `IC_WEBHOOK_SECRET` is set. The bundled spec adds the twelve webhook operations.
+
 ## 0.4.1 (2026-12-12)
 
 ### What changed for callers
