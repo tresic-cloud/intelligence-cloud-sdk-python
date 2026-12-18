@@ -62,6 +62,16 @@ class RedactedDict(dict):
     __str__ = __repr__
 
 
+def redacted_copy(value: Any) -> Any:
+    """The same data with every mapping, at any depth, a :class:`RedactedDict`: a reply that carries a
+    signing secret or a webhook address reads as usual but prints with them hidden."""
+    if isinstance(value, Mapping):
+        return RedactedDict({k: redacted_copy(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return [redacted_copy(v) for v in value]
+    return value
+
+
 class SecretURL(str):
     """A webhook address: used as the plain string, printed with its path hidden."""
 

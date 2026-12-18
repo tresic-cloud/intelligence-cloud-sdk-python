@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "intelligence-cloud"
-version = "0.4.1"
+version = "0.5.0"
 description = "Python client for the Intelligence Cloud partner API: customer lifecycle and conversation intelligence."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -42,4 +42,6 @@ markers = ["live: calls the real API (needs IC_LIVE=1)"]
 filterwarnings = [
   "ignore:Signing in with an email and password is deprecated:DeprecationWarning",
   "ignore:mfa_off is deprecated:DeprecationWarning",
+  # Older tests use the After Call automation methods on purpose; test_outbound_webhooks.py checks the warnings.
+  "ignore:client\\.(webhooks|intelligence)\\.[a-z_]+_after_call_webhook is deprecated:DeprecationWarning",
 ]

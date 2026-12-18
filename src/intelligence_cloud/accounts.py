@@ -33,6 +33,7 @@ import httpx
 
 from ._apikey import MFA_OFF_DEPRECATION, MFA_OFF_WITH_KEY
 from ._base import Namespace, unwrap
+from ._deprecation import quiet as quiet_deprecations
 from ._spec import check_path_value, is_uuid
 from .errors import (
     ApiKeyNotAllowedError,
@@ -2117,10 +2118,13 @@ class Accounts(Namespace):
             locs = self._locations(cust)
             run.step = "webhooks"
             for t in locs:
-                hook = c.intelligence.get_after_call_webhook(t.location_id) or {}
-                if hook.get("webhook_url") and hook.get("enabled"):
-                    c.intelligence.set_after_call_webhook(t.location_id, hook["webhook_url"], enabled=False)
-                    out["webhooks_paused"].append(t.location_id)
+                # The After Call automation routes on purpose: they answer on every platform until their
+                # removal (no sooner than 5 April 2027), and they pause the same webhook the new routes show.
+                with quiet_deprecations():
+                    hook = c.intelligence.get_after_call_webhook(t.location_id) or {}
+                    if hook.get("webhook_url") and hook.get("enabled"):
+                        c.intelligence.set_after_call_webhook(t.location_id, hook["webhook_url"], enabled=False)
+                        out["webhooks_paused"].append(t.location_id)
                 if c.intelligence.get_first_alert_webhook(t.location_id):
                     c.intelligence.set_first_alert_webhook(t.location_id, None)
                     out["first_alert_webhooks_cleared"].append(t.location_id)

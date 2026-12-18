@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
+import warnings
 
 import pytest
 
@@ -536,7 +537,9 @@ def test_offboard_customer(api, client, customer):
     client.intelligence.set_after_call_webhook(team.location_id, "https://hooks.example.com/ic/" + "x" * 32)
     client.intelligence.set_first_alert_webhook(team.location_id, "https://hooks.example.com/fa/" + "y" * 32)
     start = len(api._calls)
-    out = client.accounts.offboard_customer(customer)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)   # the helper's own use of the After Call routes is quiet
+        out = client.accounts.offboard_customer(customer)
     kinds = [("automation" in p and "hook") or ("first-alert/config" in p and "fa") or
              ("/connectors/" in p and "conn") or ("/users/" in p and "user") or ("/deactivate" in p and "company")
              for _, p in api.writes_since(start)]

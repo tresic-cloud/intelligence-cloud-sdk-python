@@ -18,11 +18,11 @@ def client_from_env(kind: str = "user") -> Client:
     """kind: "admin", "user", or "any" (the first pair that is set)."""
     kinds = ["admin", "user"] if kind == "any" else [kind]
     if "admin" in kinds and os.environ.get("IC_API_KEY"):
-        return Client(api_key=os.environ["IC_API_KEY"], user_agent="ic-examples/0.4")
+        return Client(api_key=os.environ["IC_API_KEY"], user_agent="ic-examples/0.5")
     for k in kinds:
         for e, p in [PAIRS[k]] + ([OLD_NAMES[k]] if k in OLD_NAMES else []):
             email, password = os.environ.get(e), os.environ.get(p)
             if email and password:
-                return Client(email, password, user_agent="ic-examples/0.4")
+                return Client(email, password, user_agent="ic-examples/0.5")
     names = " or ".join(("IC_API_KEY or " if k == "admin" else "") + f"{PAIRS[k][0]} and {PAIRS[k][1]}" for k in kinds)
     sys.exit(f"Set {names}.")

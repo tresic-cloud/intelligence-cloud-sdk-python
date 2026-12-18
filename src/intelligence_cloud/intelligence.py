@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Sequence,
 
 from . import _spec
 from ._base import Namespace, Page, unwrap
+from ._deprecation import deprecated_after_call, quiet
 from ._redact import RedactedDict, SecretURL
 from .errors import FrontlineRequiredError, InvalidRequestError
 
@@ -265,23 +266,40 @@ class Intelligence(Namespace):
     # ------------------------------------------------------------------ webhook configuration (admin)
 
     def get_after_call_webhook(self, location_id: str) -> Optional[Dict[str, Any]]:
-        """The location's After Call webhook (``webhook_url``, ``enabled``), or None when not set."""
-        return unwrap(self._c.webhooks.get_after_call_webhook(location_id))
+        """The location's After Call webhook (``webhook_url``, ``enabled``), or None when not set.
+
+        Deprecated: use ``client.webhooks.list_location_webhooks(location_id)``."""
+        deprecated_after_call("client.intelligence.get_after_call_webhook",
+                              "client.webhooks.list_location_webhooks(location_id)")
+        with quiet():
+            return unwrap(self._c.webhooks.get_after_call_webhook(location_id))
 
     def set_after_call_webhook(self, location_id: str, url: str, enabled: bool = True) -> Dict[str, Any]:
         """Set the After Call webhook (HTTPS). It receives every call at the location. Pause with
-        ``enabled=False``; there is no delete."""
+        ``enabled=False``; there is no delete.
+
+        Deprecated: use ``client.webhooks.create_location_webhook(location_id, {"url": ..., "events":
+        ["end_of_call_summary"]})``, or ``client.webhooks.update_webhook(webhook_id, ...)``."""
+        deprecated_after_call("client.intelligence.set_after_call_webhook",
+                              "client.webhooks.create_location_webhook(location_id, body) or "
+                              "client.webhooks.update_webhook(webhook_id, body)")
         _spec.check_path_value(location_id, "location_id")
         _https(url)
         if not isinstance(enabled, bool):
             raise InvalidRequestError("enabled: True or False")
         url = SecretURL(url)  # its path is the secret: printed (and in tracebacks) with the path hidden
-        return unwrap(self._c.webhooks.save_after_call_webhook(
-            location_id, RedactedDict(webhook_url=url, enabled=enabled)))
+        with quiet():
+            return unwrap(self._c.webhooks.save_after_call_webhook(
+                location_id, RedactedDict(webhook_url=url, enabled=enabled)))
 
     def test_after_call_webhook(self, location_id: str) -> WebhookTestResult:
-        """Send the test payload to the saved URL."""
-        data = unwrap(self._c.webhooks.test_after_call_webhook(location_id)) or {}
+        """Send the test payload to the saved URL.
+
+        Deprecated: use ``client.webhooks.test_webhook(webhook_id)``."""
+        deprecated_after_call("client.intelligence.test_after_call_webhook",
+                              "client.webhooks.test_webhook(webhook_id)")
+        with quiet():
+            data = unwrap(self._c.webhooks.test_after_call_webhook(location_id)) or {}
         return WebhookTestResult(bool(data.get("success")), data.get("http_status"))
 
     def get_first_alert_webhook(self, location_id: str) -> Optional[str]:
