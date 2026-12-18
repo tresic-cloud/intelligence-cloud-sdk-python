@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import uuid
 import warnings
 from dataclasses import dataclass, field
@@ -13,7 +14,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import httpx
 
 from .. import _spec
-from .._apikey import is_api_key
+from .._apikey import ALPHABET, checksum, is_api_key
 from ..client import _QUIET_PASSWORD_WARNING, Client
 from .._redact import redact
 from ..errors import InvalidRequestError
@@ -25,7 +26,9 @@ SECRET_WORDS = ("key", "secret", "token", "password")
 ROLES = {"admin": "reseller_admin", "user": "frontline_user"}
 CONNECTOR_OUTCOMES = ("active", "connected", "error", "stuck")
 # Fictional keys (the first two valid vectors of api_key_vectors.json). The fake accepts any key that
-# passes the client's check and treats it as the reseller admin's; FAKE_REVOKED_API_KEY is answered 401.
+# passes the client's check. A key given to FakeAPI.client() belongs to the person that client acts as
+# (the reseller admin, or a frontline user with role="user"); any other key acts as the reseller admin.
+# FAKE_REVOKED_API_KEY is answered 401.
 FAKE_API_KEY = "icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7Z"
 FAKE_REVOKED_API_KEY = "icl_live_000000000000_0000000000000000000000000000000000000000000_3x6H6V"
 # What the platform refuses to any key with 403 API_KEY_NOT_ALLOWED, among the published paths.
@@ -40,6 +43,13 @@ KEY_REFUSED = [
 
 def new_id() -> str:
     return str(uuid.uuid4())
+
+
+def _fake_key() -> str:
+    """A new fictional key that passes the client's shape and checksum check."""
+    body = "icl_live_" + "".join(secrets.choice(ALPHABET) for _ in range(12)) + "_" + \
+        "".join(secrets.choice(ALPHABET) for _ in range(43))
+    return f"{body}_{checksum(body)}"
 
 
 def res(type_: str, attrs: Dict[str, Any]) -> Dict[str, Any]:
@@ -131,7 +141,7 @@ class FakeAPI:
     and sorts; its data is simpler than the platform's. Run once against a test company before release.
 
     **Supported surface** (everything else is internal and may change): the constructor, :meth:`client`,
-    :meth:`seed_customer`, :meth:`seed_calls`, ``connector_outcome``, :meth:`settle_connector`,
+    :meth:`new_api_key`, :meth:`seed_customer`, :meth:`seed_calls`, ``connector_outcome``, :meth:`settle_connector`,
     :meth:`fail_next`, :meth:`fail_write`, :meth:`network_down`, :meth:`rate_limit`, :meth:`expire_access_tokens`, the
     request log (:attr:`requests`, :attr:`writes`, :meth:`writes_since`, :meth:`count`,
     :meth:`reset_log`, :attr:`auth_log`) and the readers :meth:`products`, :meth:`numbers`,
@@ -176,6 +186,7 @@ class FakeAPI:
         self._refresh: Dict[str, Tuple[str, str]] = {}  # unused refresh token -> (role, email)
         self._used_refresh: Dict[str, str] = {}  # used refresh token -> email
         self._logins: Dict[str, str] = {}  # email -> role
+        self._keys: Dict[str, Tuple[str, Optional[str]]] = {}  # API key -> (role, email or None) of its owner
         self._token_n = 0
         self._request_role = self._role
         self._request_email: Optional[str] = None
@@ -196,19 +207,19 @@ class FakeAPI:
         or email of a person ``seed_customer`` created; the client signs in as them, so the calls, alerts,
         tasks and Insights Hub it sees follow their license and teams. Clients for the same person share
         that login's sessions. ``api_key``: a client that sends this key instead of signing in (for example
-        :data:`FAKE_API_KEY`); it acts as the reseller admin, and the fake refuses what the platform refuses
-        to a key. Other options go to Client, for example ``mask_numbers=False``. Waits
-        (retries, connector checks) do not sleep unless you pass ``sleep``."""
+        :data:`FAKE_API_KEY`, or :meth:`new_api_key`). The key acts as its owner, exactly as that person's
+        password login would: the reseller admin by default, or, with ``role="user"`` (and ``as_user``), that
+        frontline user, conversation data included. A key belongs to one person: giving the same key for
+        someone else raises InvalidRequestError, so use :meth:`new_api_key` for each person. The fake refuses
+        what the platform refuses to any key, and answers 401 once the key's owner is deactivated. Other
+        options go to Client, for example ``mask_numbers=False``. Waits (retries, connector checks) do not
+        sleep unless you pass ``sleep``."""
         if "transport" in client_options:
             raise InvalidRequestError("FakeAPI.client() wires the fake as the transport: do not pass transport=")
         if role is not None and role not in ROLES and role not in ROLES.values():
             raise InvalidRequestError('role: "admin" or "user"')
         r = ROLES.get(role, role) if role else self._role
-        if api_key is not None:
-            if as_user is not None or (role is not None and r != "reseller_admin"):
-                raise InvalidRequestError('api_key: a key client acts as the reseller admin (no role="user" or as_user)')
-            client_options.setdefault("sleep", lambda s: None)
-            return Client(api_key=api_key, transport=httpx.MockTransport(self), **client_options)
+        email: Optional[str] = None
         if as_user is not None:
             if r != "frontline_user":
                 raise InvalidRequestError('as_user needs role="user"')
@@ -216,7 +227,19 @@ class FakeAPI:
             if user is None:
                 raise InvalidRequestError("as_user: the user id or email of a person seed_customer created")
             email = user["email"]
-        else:
+        if api_key is not None:
+            # Without an explicit role="user" or as_user a key client is the reseller admin, whatever the
+            # fake's default role, as before frontline keys existed.
+            frontline = as_user is not None or (role is not None and r == "frontline_user")
+            owner = ("frontline_user", email) if frontline else ("reseller_admin", None)
+            if self._keys.get(api_key, owner) != owner:
+                raise InvalidRequestError("api_key: a key belongs to one person, and this key already acts as "
+                                          "someone else in this fake. Use FakeAPI.new_api_key() for each person.")
+            client_options.setdefault("sleep", lambda s: None)
+            key_client = Client(api_key=api_key, transport=httpx.MockTransport(self), **client_options)
+            self._keys[api_key] = owner  # only once the client has accepted the key
+            return key_client
+        if email is None:
             email = f"{'admin' if r == 'reseller_admin' else 'user'}.{len(self._logins) + 1}@example.com"
         self._logins[email] = r
         client_options.setdefault("sleep", lambda s: None)
@@ -225,6 +248,11 @@ class FakeAPI:
             return Client(email, "fake-password", transport=httpx.MockTransport(self), **client_options)
         finally:
             _QUIET_PASSWORD_WARNING.reset(quiet)
+
+    def new_api_key(self) -> str:
+        """A new fictional API key that passes the client's check, different every time. Give it to
+        :meth:`client` (``api_key=``) to say whose key it is; one key per person, as on the platform."""
+        return _fake_key()
 
     @property
     def writes(self) -> List[Tuple[str, str]]:
@@ -457,7 +485,7 @@ class FakeAPI:
         presented = (request.headers.get("Authorization") or "")[len("Bearer "):]
         with_key = presented.startswith("icl_")
         if with_key:
-            if not is_api_key(presented) or presented == FAKE_REVOKED_API_KEY:
+            if not is_api_key(presented) or presented == FAKE_REVOKED_API_KEY or self._key_owner_deactivated(presented):
                 return self._done(rec, httpx.Response(401, headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
                                                       json={"error": {"code": "API_KEY_INVALID",
                                                                       "message": "The API key cannot be used.",
@@ -492,8 +520,8 @@ class FakeAPI:
         if path == "/auth/logout":
             return httpx.Response(204)
         token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
-        if with_key:
-            self._request_role, self._request_email = "reseller_admin", None
+        if with_key:  # the key acts as its owner; a key no client() was given acts as the reseller admin
+            self._request_role, self._request_email = self._keys.get(presented, ("reseller_admin", None))
         elif token not in self._access:
             return self._done(rec, _error(401, "UNAUTHORIZED", "The access token is not valid"))
         else:
@@ -1092,6 +1120,12 @@ class FakeAPI:
             if viewer is not None and not any("insights-hub" in p for p in viewer["_products"].values()):
                 return 403, {"error": {"code": "FORBIDDEN", "message": "Insights Hub access is needed"}}
             return 200, {"data": api._insights}
+
+    def _key_owner_deactivated(self, key: str) -> bool:
+        """True when the key belongs to a seeded person who has been deactivated: the platform answers 401."""
+        email = self._keys.get(key, ("", None))[1]
+        return email is not None and any(u["email"] == email and u["status"] == "deactivated"
+                                         for u in self._users.values())
 
     def _viewer(self) -> Optional[Dict[str, Any]]:
         """The seeded person this request signed in as (client(as_user=...)), or None for a generic login."""
