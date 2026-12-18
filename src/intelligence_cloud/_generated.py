@@ -532,7 +532,7 @@ class WebhooksAPI(Namespace):
         return self._c._call('testAfterCallWebhook', path={'locationId': location_id}, query={}, body=None)
 
     def list_location_webhooks(self, location_id: str) -> Any:
-        """List the location's webhooks. `GET /locations/{locationId}/webhooks` (reseller_admin)."""
+        """List a location's webhooks. `GET /locations/{locationId}/webhooks` (reseller_admin)."""
         return self._c._call('listLocationWebhooks', path={'locationId': location_id}, query={}, body=None)
 
     def create_location_webhook(self, location_id: str, body: Mapping[str, Any]) -> Any:
@@ -556,11 +556,11 @@ class WebhooksAPI(Namespace):
         return self._c._call('listWebhookSigningSecrets', path={'webhookId': webhook_id}, query={}, body=None)
 
     def create_webhook_signing_secret(self, webhook_id: str) -> Any:
-        """Replace a webhook's signing secret. `POST /webhooks/{webhookId}/signing-secrets` (reseller_admin)."""
+        """Create a new signing secret. `POST /webhooks/{webhookId}/signing-secrets` (reseller_admin)."""
         return self._c._call('createWebhookSigningSecret', path={'webhookId': webhook_id}, query={}, body=None)
 
     def get_webhook_signing_secret(self, webhook_id: str, secret_id: str) -> Any:
-        """View a signing secret. `GET /webhooks/{webhookId}/signing-secrets/{secretId}` (reseller_admin)."""
+        """Read a signing secret. `GET /webhooks/{webhookId}/signing-secrets/{secretId}` (reseller_admin)."""
         return self._c._call('getWebhookSigningSecret', path={'webhookId': webhook_id, 'secretId': secret_id}, query={}, body=None)
 
     def test_webhook(self, webhook_id: str) -> Any:
@@ -576,7 +576,7 @@ class WebhooksAPI(Namespace):
         return self._c._iter('listWebhookDeliveries', path={'webhookId': webhook_id}, query={'status': status})
 
     def get_webhook_delivery(self, webhook_id: str, delivery_id: str) -> Any:
-        """Read a delivery. `GET /webhooks/{webhookId}/deliveries/{deliveryId}` (reseller_admin)."""
+        """Read a delivery and its attempts. `GET /webhooks/{webhookId}/deliveries/{deliveryId}` (reseller_admin)."""
         return self._c._call('getWebhookDelivery', path={'webhookId': webhook_id, 'deliveryId': delivery_id}, query={}, body=None)
 
     def resend_webhook_delivery(self, webhook_id: str, delivery_id: str) -> Any:

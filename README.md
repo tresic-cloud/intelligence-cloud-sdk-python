@@ -366,7 +366,7 @@ admin.intelligence.test_first_alert_webhook(location_id)
 ```
 
 - One webhook per event at a location: a second `end_of_call_summary` webhook raises `ConflictError`. It receives **every call at the location**. URLs are HTTPS only; private and loopback addresses are refused (`ValidationError`). `first_alert_triggered` is refused (`ValidationError`, code `EVENT_NOT_SUPPORTED`) until First Alert moves onto these routes.
-- The key (or login) needs the `calls:write` scope; frontline logins get 403, and a location or webhook in another company is `NotFoundError`.
+- The key (or login) needs the `calls:write` scope: reseller admins, customer admins, and location admins for their own locations. Frontline and reseller support logins get 403, and a location or webhook outside your login's reach is `NotFoundError`.
 - Replies that carry a webhook address or a signing secret are dicts that print with both hidden (`https://hooks.example.com/***`, `***`): read them by key, never log them.
 - Limits per webhook: 5 new secrets and 20 secret views an hour, one test send every 10 seconds, 30 resends an hour (`RateLimitError`, with `retry_after` on resends). `test_webhook` raises `ApiError` 503 `SIGNING_UNAVAILABLE` when the webhook cannot be signed: nothing is sent unsigned.
 - `create_location_webhook`, `create_webhook_signing_secret`, `test_webhook` and `resend_webhook_delivery` are never repeated after a 5xx or a lost answer (reads, updates and deletes are, as described under "Retries"); read the webhook or the delivery log before you try again.

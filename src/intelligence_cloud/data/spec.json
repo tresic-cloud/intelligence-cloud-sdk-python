@@ -302,7 +302,7 @@
     }
    },
    "role": "reseller_admin",
-   "summary": "Replace a webhook's signing secret"
+   "summary": "Create a new signing secret"
   },
   "deactivateCompany": {
    "body": null,
@@ -1199,7 +1199,7 @@
     }
    },
    "role": "reseller_admin",
-   "summary": "Read a delivery"
+   "summary": "Read a delivery and its attempts"
   },
   "getWebhookSigningSecret": {
    "body": null,
@@ -1219,7 +1219,7 @@
     }
    },
    "role": "reseller_admin",
-   "summary": "View a signing secret"
+   "summary": "Read a signing secret"
   },
   "listAlertRules": {
    "body": null,
@@ -1837,7 +1837,7 @@
     }
    },
    "role": "reseller_admin",
-   "summary": "List the location's webhooks"
+   "summary": "List a location's webhooks"
   },
   "listProducts": {
    "body": null,

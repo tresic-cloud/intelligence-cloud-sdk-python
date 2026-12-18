@@ -326,3 +326,33 @@ def test_posts_are_never_retried_after_a_5xx(log):
     with pytest.raises(ic.ApiError):
         c2.webhooks.get_webhook(WID)
     assert sum(1 for m, p, _, _ in log if (m, p) == ("GET", f"/webhooks/{WID}")) == 4
+
+
+# The published spec's summary for each webhook route (docs IDB-3483). The routes allow reseller admins,
+# customer admins and location admins for their own locations; the summaries name what each route does.
+PUBLISHED_SUMMARIES = {
+    "listLocationWebhooks": "List a location's webhooks",
+    "createLocationWebhook": "Create a location webhook",
+    "getWebhook": "Read a webhook",
+    "updateWebhook": "Change a webhook",
+    "deleteWebhook": "Delete a webhook",
+    "listWebhookSigningSecrets": "List a webhook's signing secrets",
+    "createWebhookSigningSecret": "Create a new signing secret",
+    "getWebhookSigningSecret": "Read a signing secret",
+    "testWebhook": "Send a test event",
+    "listWebhookDeliveries": "List a webhook's deliveries",
+    "getWebhookDelivery": "Read a delivery and its attempts",
+    "resendWebhookDelivery": "Resend a delivery",
+}
+
+
+def test_webhook_routes_carry_the_published_summaries():
+    from importlib.resources import files
+
+    spec = json.loads(files("intelligence_cloud").joinpath("data/spec.json").read_text(encoding="utf-8"))
+    got = {op: spec["operations"][op]["summary"] for op in PUBLISHED_SUMMARIES}
+    assert got == PUBLISHED_SUMMARIES
+    c = ic.Client(api_key=FAKE_API_KEY, base_url="https://api.example.com")
+    for op, summary in PUBLISHED_SUMMARIES.items():
+        name = "".join("_" + ch.lower() if ch.isupper() else ch for ch in op)
+        assert getattr(c.webhooks, name).__doc__.startswith(summary + ". "), name
