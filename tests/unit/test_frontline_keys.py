@@ -19,6 +19,9 @@ def world():
     return api, seeded, ids
 
 
+REUSED = r"^This API key already belongs to another login in this fake; use api\.new_api_key\(\) for a second one\.$"
+
+
 def _base_user(seeded):
     return next(p for p in seeded.people if p.license == "base_user")
 
@@ -71,12 +74,15 @@ def test_manager_key_sees_the_team(world):
     assert c.conversations.alerts()  # a manager is in the team's alert groups
 
 
-def test_frontline_key_from_the_fakes_default_role():
+def test_frontline_key_needs_role_user_even_when_it_is_the_fakes_default():
     api = FakeAPI(role="user")
     seeded = api.seed_customer()
     api.seed_calls(2)
     person = _base_user(seeded)
-    c = api.client(as_user=person.email, api_key=api.new_api_key())
+    with pytest.raises(ic.InvalidRequestError) as e:
+        api.client(as_user=person.email, api_key=api.new_api_key())
+    assert str(e.value) == "as_user needs role='user'"
+    c = api.client(role="user", as_user=person.email, api_key=api.new_api_key())
     assert c.conversations.me().email == person.email
 
 
@@ -165,29 +171,29 @@ def test_company_deactivation_revokes_every_key_of_the_company(world):
     assert outsider.intelligence.whoami()["role"] == "frontline_user"
 
 
-def test_one_key_belongs_to_one_person(world):
+def test_one_key_belongs_to_one_login(world):
     api, seeded, _ = world
     first, second = [p for p in seeded.people if p.license == "base_user"][:2]
     key = api.new_api_key()
     api.client(role="user", as_user=first.email, api_key=key)
     api.client(role="user", as_user=first.user_id, api_key=key)  # the same person again: fine
-    with pytest.raises(ic.InvalidRequestError, match="one person"):
+    with pytest.raises(ic.InvalidRequestError, match=REUSED):
         api.client(role="user", as_user=second.email, api_key=key)
-    with pytest.raises(ic.InvalidRequestError, match="one person"):
+    with pytest.raises(ic.InvalidRequestError, match=REUSED):
         api.client(api_key=key)  # the reseller admin
-    with pytest.raises(ic.InvalidRequestError, match="one person"):
+    with pytest.raises(ic.InvalidRequestError, match=REUSED):
         api.client(role="user", api_key=key)  # a generic frontline login
     api.client(api_key=FAKE_API_KEY)
-    with pytest.raises(ic.InvalidRequestError, match="one person"):
+    with pytest.raises(ic.InvalidRequestError, match=REUSED):
         api.client(role="user", as_user=first.email, api_key=FAKE_API_KEY)  # already the reseller admin's
 
 
 def test_key_client_argument_checks(world):
     api, seeded, _ = world
     person = _base_user(seeded)
-    with pytest.raises(ic.InvalidRequestError, match='as_user needs role="user"'):
+    with pytest.raises(ic.InvalidRequestError, match="as_user needs role='user'"):
         api.client(role="admin", as_user=person.email, api_key=api.new_api_key())
-    with pytest.raises(ic.InvalidRequestError, match='as_user needs role="user"'):
+    with pytest.raises(ic.InvalidRequestError, match="as_user needs role='user'"):
         api.client(as_user=person.email, api_key=api.new_api_key())  # the fake's default role is admin
     with pytest.raises(ic.InvalidRequestError, match="as_user: the user id or email"):
         api.client(role="user", as_user="nobody@example.com", api_key=api.new_api_key())
