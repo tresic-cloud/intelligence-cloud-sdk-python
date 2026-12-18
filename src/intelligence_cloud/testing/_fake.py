@@ -187,6 +187,7 @@ class FakeAPI:
         self._used_refresh: Dict[str, str] = {}  # used refresh token -> email
         self._logins: Dict[str, str] = {}  # email -> role
         self._keys: Dict[str, Tuple[str, Optional[str]]] = {}  # API key -> (role, email or None) of its owner
+        self._revoked_keys: set = set()  # keys revoked when their person or company was deactivated
         self._token_n = 0
         self._request_role = self._role
         self._request_email: Optional[str] = None
@@ -211,7 +212,8 @@ class FakeAPI:
         password login would: the reseller admin by default, or, with ``role="user"`` (and ``as_user``), that
         frontline user, conversation data included. A key belongs to one person: giving the same key for
         someone else raises InvalidRequestError, so use :meth:`new_api_key` for each person. The fake refuses
-        what the platform refuses to any key, and answers 401 once the key's owner is deactivated. Other
+        what the platform refuses to any key. Deactivating the key's person or their company revokes the key for
+        good (401), as on the platform; reactivating does not bring it back. Other
         options go to Client, for example ``mask_numbers=False``. Waits (retries, connector checks) do not
         sleep unless you pass ``sleep``."""
         if "transport" in client_options:
@@ -485,7 +487,7 @@ class FakeAPI:
         presented = (request.headers.get("Authorization") or "")[len("Bearer "):]
         with_key = presented.startswith("icl_")
         if with_key:
-            if not is_api_key(presented) or presented == FAKE_REVOKED_API_KEY or self._key_owner_deactivated(presented):
+            if not is_api_key(presented) or presented == FAKE_REVOKED_API_KEY or presented in self._revoked_keys:
                 return self._done(rec, httpx.Response(401, headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
                                                       json={"error": {"code": "API_KEY_INVALID",
                                                                       "message": "The API key cannot be used.",
@@ -752,6 +754,7 @@ class FakeAPI:
             if not api._companies[cid]["is_active"]:
                 return 409, {"error": {"code": "CONFLICT", "message": "Company is already inactive"}}
             api._companies[cid]["is_active"] = False
+            api._revoke_keys({u["email"] for u in api._users.values() if u["company_id"] == cid})
             return 200, res("company", api._companies[cid])
 
         @self._route("GET", r"/locations/([^/]+)/after-call/automation")
@@ -995,6 +998,7 @@ class FakeAPI:
             if api._users[uid]["status"] == "deactivated":
                 return 409, {"error": {"code": "CONFLICT", "message": "User is already deactivated"}}
             api._users[uid]["status"] = "deactivated"
+            api._revoke_keys({api._users[uid]["email"]})
             return get_user(req, None, cid, uid)
 
         @self._route("POST", r"/companies/([^/]+)/users/([^/]+)/resend-invitation")
@@ -1121,11 +1125,11 @@ class FakeAPI:
                 return 403, {"error": {"code": "FORBIDDEN", "message": "Insights Hub access is needed"}}
             return 200, {"data": api._insights}
 
-    def _key_owner_deactivated(self, key: str) -> bool:
-        """True when the key belongs to a seeded person who has been deactivated: the platform answers 401."""
-        email = self._keys.get(key, ("", None))[1]
-        return email is not None and any(u["email"] == email and u["status"] == "deactivated"
-                                         for u in self._users.values())
+    def _revoke_keys(self, emails: set) -> None:
+        """Revoke, for good, every key that belongs to one of these people, as the platform does when a
+        person (owner_deactivated) or their company (company_deactivated) is deactivated. Reactivating
+        does not bring the keys back."""
+        self._revoked_keys.update(k for k, (_, email) in self._keys.items() if email is not None and email in emails)
 
     def _viewer(self) -> Optional[Dict[str, Any]]:
         """The seeded person this request signed in as (client(as_user=...)), or None for a generic login."""
