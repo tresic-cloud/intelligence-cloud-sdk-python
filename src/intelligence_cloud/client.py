@@ -550,7 +550,8 @@ class Client:
             if op_id in EXTENSION_CONFLICT_OPS or requested:
                 exts = extension_conflict_numbers(message or "", requested)
                 message = public = EXTENSION_CONFLICT_MESSAGE
-            raise ConflictError(status, code, message, request_id, extensions=exts, public_message=public)
+            raise ConflictError(status, code, message, request_id, extensions=exts, public_message=public,
+                                location=resp.headers.get("Location"))
         if status in (400, 422):
             raise ValidationError(status, code, message, request_id, public_message=public)
         if status == 429:

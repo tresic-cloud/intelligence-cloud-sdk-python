@@ -138,11 +138,16 @@ class NotFoundError(ApiError):
 
 
 class ConflictError(ApiError):
-    """409: duplicate name or email, already active or inactive, or an extension already monitored."""
+    """409: duplicate name or email, already active or inactive, or an extension already monitored.
+
+    ``location`` is the reply's ``Location`` header when it has one: a repeated signing-secret create
+    (``SECRET_ALREADY_CREATED``) names the secret the first request made there."""
 
     def __init__(self, status: int, code: Optional[str], message: str, request_id: Optional[str] = None,
-                 extensions: Optional[List[str]] = None, *, public_message: Optional[str] = None):
+                 extensions: Optional[List[str]] = None, *, public_message: Optional[str] = None,
+                 location: Optional[str] = None):
         self.extensions: List[str] = extensions or []
+        self.location: Optional[str] = location
         super().__init__(status, code, message, request_id, public_message=public_message)
 
 

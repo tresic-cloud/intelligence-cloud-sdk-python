@@ -184,6 +184,77 @@ def test_webhook_errors_map_to_the_error_tree(log):
 # ---------------------------------------------------------------------- signing secrets and test sends
 
 
+def _secret_create_recorder(replies):
+    """POST /signing-secrets answering each reply in turn, recording the Idempotency-Key of every try."""
+    keys = []
+
+    def h(r: httpx.Request) -> httpx.Response:
+        keys.append(r.headers.get("Idempotency-Key"))
+        return replies[min(len(keys), len(replies)) - 1]()
+    return keys, h
+
+
+def _created():
+    return httpx.Response(201, json={"data": {
+        "id": SID, "signing_secret": NEW_SECRET, "last4": "AAA=", "created_via": "rotation",
+        "created_at": "2026-12-18T10:00:00Z", "expires_at": None, "previous": None}})
+
+
+def _already_created():
+    return httpx.Response(409, json={"error": {
+        "code": "SECRET_ALREADY_CREATED",
+        "message": "A signing secret was already created for this Idempotency-Key. Its value is shown only once; "
+                   "view it at the address in the Location header."}},
+        headers={"Location": f"/api/v1/webhooks/{WID}/signing-secrets/{SID}", "Cache-Control": "no-store"})
+
+
+def test_creating_a_secret_sends_an_idempotency_key(log):
+    keys, h = _secret_create_recorder([_created])
+    c = client(log, {("POST", f"/webhooks/{WID}/signing-secrets"): h})
+    c.webhooks.create_webhook_signing_secret(WID)
+    c.webhooks.create_webhook_signing_secret(WID, idempotency_key="my-key-1")
+    assert keys[0] and len(keys[0]) == 36 and keys[1] == "my-key-1"
+
+
+def test_creating_a_secret_retries_a_5xx_with_the_same_key(log):
+    keys, h = _secret_create_recorder([lambda: httpx.Response(502), _created])
+    c = client(log, {("POST", f"/webhooks/{WID}/signing-secrets"): h})
+    created = ic.unwrap(c.webhooks.create_webhook_signing_secret(WID))
+    assert created["signing_secret"] == NEW_SECRET
+    assert len(keys) == 2 and keys[0] == keys[1]
+
+
+def test_a_retry_the_api_already_answered_returns_the_secret_it_made(log):
+    """The first try made the secret but its reply was lost (here a 502); the retry gets 409
+    SECRET_ALREADY_CREATED, so the SDK reads the secret at the Location the API names."""
+    keys, h = _secret_create_recorder([lambda: httpx.Response(502), _already_created])
+    c = client(log, {("POST", f"/webhooks/{WID}/signing-secrets"): h})
+    got = ic.unwrap(c.webhooks.create_webhook_signing_secret(WID))
+    assert got["id"] == SID and got["signing_secret"] == NEW_SECRET
+    assert log[-1][:2] == ("GET", f"/webhooks/{WID}/signing-secrets/{SID}")
+
+
+def test_other_conflicts_on_secret_create_are_raised(log):
+    other = lambda: httpx.Response(409, json={"error": {"code": "CONFLICT", "message": "request is already in progress"}})  # noqa: E731
+    keys, h = _secret_create_recorder([other])
+    c = client(log, {("POST", f"/webhooks/{WID}/signing-secrets"): h})
+    with pytest.raises(ic.ConflictError) as e:
+        c.webhooks.create_webhook_signing_secret(WID)
+    assert e.value.location is None
+
+
+def test_a_conflict_keeps_the_location_header(log):
+    keys, h = _secret_create_recorder([_already_created])
+    c = client(log, {("POST", f"/webhooks/{WID}/signing-secrets"): h,
+                     ("GET", f"/webhooks/{WID}/signing-secrets/{SID}"): lambda r: httpx.Response(404, json={"error": {"code": "NOT_FOUND", "message": "gone"}})})
+    with pytest.raises(ic.NotFoundError):
+        c.webhooks.create_webhook_signing_secret(WID)
+    with pytest.raises(ic.ConflictError) as e:
+        c._call("createWebhookSigningSecret", path={"webhookId": WID}, query={}, body=None)
+    assert e.value.location == f"/api/v1/webhooks/{WID}/signing-secrets/{SID}"
+
+
+
 def test_signing_secrets(log):
     c = client(log)
     listed = ic.unwrap(c.webhooks.list_webhook_signing_secrets(WID))
@@ -305,17 +376,17 @@ def test_deprecated_methods_return_what_they_did(log):
 
 
 def test_posts_are_never_retried_after_a_5xx(log):
-    """Create, the test send and resend are not idempotent: one 5xx answer is final (sent once)."""
+    """Create, the test send and resend are not idempotent: one 5xx answer is final (sent once).
+    Creating a signing secret carries an Idempotency-Key, so it is retried (see the tests above)."""
     def fail(r):
         return httpx.Response(503, json={"error": {"code": "SIGNING_UNAVAILABLE", "message": "m"}})
     posts = [("POST", f"/locations/{LID}/webhooks"), ("POST", f"/webhooks/{WID}/test-deliveries"),
-             ("POST", f"/webhooks/{WID}/deliveries/{DID}/attempts"), ("POST", f"/webhooks/{WID}/signing-secrets")]
+             ("POST", f"/webhooks/{WID}/deliveries/{DID}/attempts")]
     c = client(log, {k: fail for k in posts})
     calls = [lambda: c.webhooks.create_location_webhook(LID, {"url": "https://h.example.com/a",
                                                               "events": ["end_of_call_summary"]}),
              lambda: c.webhooks.test_webhook(WID),
-             lambda: c.webhooks.resend_webhook_delivery(WID, DID),
-             lambda: c.webhooks.create_webhook_signing_secret(WID)]
+             lambda: c.webhooks.resend_webhook_delivery(WID, DID)]
     for (method, path), call in zip(posts, calls):
         with pytest.raises(ic.ApiError) as e:
             call()

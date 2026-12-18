@@ -15,6 +15,7 @@ from . import _generated as g
 from ._base import unwrap
 from ._deprecation import deprecated_after_call
 from .errors import (
+    ConflictError,
     NetworkError,
     ConnectorError,
     ConnectorTimeoutError,
@@ -368,6 +369,14 @@ class UsersAPI(g.UsersAPI):
             company_id, user_id, {"mappings": merge_mappings(others, connector_id, add=numbers)})
 
 
+def _secret_id_from_location(location: Optional[str]) -> Optional[str]:
+    """The secret id at the end of ``.../signing-secrets/{secretId}``, or None for anything else."""
+    if not location:
+        return None
+    parts = location.split("?", 1)[0].rstrip("/").split("/")
+    return parts[-1] if len(parts) >= 2 and parts[-2] == "signing-secrets" and parts[-1] else None
+
+
 class WebhooksAPI(g.WebhooksAPI):
     """Outbound webhooks: one webhook model for every event the platform sends (``list_location_webhooks``,
     ``create_location_webhook``, ``get_webhook``, ``update_webhook``, ``delete_webhook``), their Standard
@@ -379,6 +388,24 @@ class WebhooksAPI(g.WebhooksAPI):
     Replies that carry a webhook address or a signing secret print with both hidden; read the values by
     key as usual. The three After Call automation methods are deprecated (removed no sooner than
     5 April 2027)."""
+
+    def create_webhook_signing_secret(self, webhook_id: str, *, idempotency_key: Optional[str] = None) -> Any:
+        """Create a new signing secret. Sends an ``Idempotency-Key`` (reused on retries), so a lost reply
+        is retried without making a second secret.
+
+        If the API answers that this key already made a secret (409 ``SECRET_ALREADY_CREATED``, the first
+        try's reply was lost), the SDK reads that secret at the address the API names and returns it.
+        That reply has no ``previous``. Reading a secret is audited and rate-limited like any view.
+        """
+        key = idempotency_key or str(uuid.uuid4())
+        try:
+            return self._c._call("createWebhookSigningSecret", path={"webhookId": webhook_id}, query={}, body=None,
+                                 headers={"Idempotency-Key": key})
+        except ConflictError as exc:
+            secret_id = _secret_id_from_location(exc.location) if exc.code == "SECRET_ALREADY_CREATED" else None
+            if secret_id is None:
+                raise
+            return self.get_webhook_signing_secret(webhook_id, secret_id)
 
     def get_after_call_webhook(self, location_id: str) -> Any:
         """Deprecated: use ``list_location_webhooks(location_id)``, then ``get_webhook(webhook_id)``."""
