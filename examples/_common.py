@@ -2,9 +2,9 @@
 
 Administrator examples read IC_API_KEY (a full-access reseller admin key). Examples that act as a person
 (conversation data: calls, alerts, tasks, insights) read IC_USER_API_KEY, that person's own API key: a
-frontline user creates it for themselves, and it acts exactly as they do. The deprecated email and password
-still work when no key is set: IC_ADMIN_EMAIL / IC_ADMIN_PASSWORD and IC_USER_EMAIL / IC_USER_PASSWORD (the
-older IC_DATA_EMAIL / IC_DATA_PASSWORD still work here).
+frontline user creates it on the web app's API Keys page, and it acts exactly as they do. The deprecated
+email and password still work when no key is set: IC_ADMIN_EMAIL / IC_ADMIN_PASSWORD and IC_USER_EMAIL /
+IC_USER_PASSWORD (the older IC_DATA_EMAIL / IC_DATA_PASSWORD still work here).
 """
 import os
 import sys

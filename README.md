@@ -30,7 +30,7 @@ The examples are not in the wheel. They ship in the source distribution (`pip do
 
 **Customer and user management uses an API key.** `Client(api_key=...)`, or `Client()` with the key in the `IC_API_KEY` environment variable, sends the key on every request: there is no sign-in, token or renewal. A key acts as the user it belongs to, with that user's permissions; the account layer needs a full-access key that belongs to a reseller admin. To get a key, email support@tresic.cloud.
 
-**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.4.1 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) are available with the user's own key: a frontline user (for example your integration user) creates their own API key in the web app, and that key acts exactly as they do, conversation data included (calls, transcripts, tasks, alerts, Insights). Creating a key needs the person's session; from 31 March 2027 a session works only in the web app. A frontline user's email and password still work for conversation reads until then (deprecated); such a user's company needs MFA off for it (ask support@tresic.cloud).
+**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.4.1 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) are available with the user's own key: a frontline user (for example your integration user) creates their own API key on the web app's API Keys page, and that key acts exactly as they do, conversation data included (calls, transcripts, tasks, alerts, Insights). A frontline user's email and password still work for conversation reads until then (deprecated); such a user's company needs MFA off for it (ask support@tresic.cloud).
 
 Use one client per credential:
 
@@ -128,7 +128,7 @@ admin.accounts.activate_alerts(customer)    # every team; a team with no manager
 | `set_connector(customer, connector, *, team=None)` | Attaches a phone system to the named team, or the first team and Management; refuses where an active one exists | `list[Team]` |
 | `add_base_user(customer, person, *, team, line, invite=True)` | After Call, their line on the team's connector, First Alert and Insights Hub lists and the team's managers | `Member` |
 | `add_base_manager(customer, person, *, teams, line=None, company_reports=False, invite=True)` | All three products on each team and Management, own line at Management, the teams' lines and groups; `company_reports=True` adds the company-wide reports group | `Member` |
-| `add_integration_user(customer, person)` | A data-reading user across every team: password sign-in, tagged `department: "integration"`, every line. The user then creates its own API key in the web app; your integration reads conversation data with that key | `Member` |
+| `add_integration_user(customer, person)` | A data-reading user across every team: password sign-in, tagged `department: "integration"`, every line. The user then creates its own API key on the web app's API Keys page; your integration reads conversation data with that key | `Member` |
 | `change_license(customer, user_id, to, *, teams=None, line=None)` | `"base_manager"` or `"base_user"`, moving their own line between the team and Management | `Member` |
 | `move_user(customer, user_id, *, from_team, to_team)` | Moves a Base User's membership and line, or swaps one of a manager's teams; call history stays with the old team | `Member` |
 | `change_line(customer, user_id, old, new)` | A Base User's line: their mapping and the team's lists (a line another Base User still holds stays listed). A manager's own line at Management only | `Member` |
@@ -530,7 +530,7 @@ That table is the whole supported surface; anything else on `FakeAPI` starts wit
 
 - **API keys.** Replace `Client(email, password)` for customer and user management with `Client(api_key=...)` or `Client()` and `IC_API_KEY`. Delete the stored password, then ask support@tresic.cloud to deactivate the password login. Drop `token_store` and `FileTokenStore` for a key client: a key needs no tokens.
 - **`CustomerSpec.mfa_off` is deprecated.** With a key it raises `ApiKeyNotAllowedError` before any request; with a password it still works and warns. Leave it out.
-- **Password sign-in** still works and warns once (`DeprecationWarning`); it is removed in the release after 31 March 2027. Conversation integrations move to the user's own key: the frontline integration user creates their own API key in the web app, then replace `Client(email, password)` with `Client(api_key=...)`.
+- **Password sign-in** still works and warns once (`DeprecationWarning`); it is removed in the release after 31 March 2027. Conversation integrations move to the user's own key: the frontline integration user creates their own API key on the web app's API Keys page, then replace `Client(email, password)` with `Client(api_key=...)`.
 - New error `ApiKeyNotAllowedError`. Catch it beside `AuthError` if your code reads or changes the MFA settings.
 
 ## Upgrading from 0.2

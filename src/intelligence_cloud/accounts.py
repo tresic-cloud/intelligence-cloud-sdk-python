@@ -1615,9 +1615,9 @@ class Accounts(Namespace):
         Access, alert email off, every team's lines. Later Base Users' lines are added to it. The
         company needs MFA off (``CustomerSpec.mfa_off``, deprecated) for it to sign in with a password.
         Conversation reads are available with the user's own key: the integration user creates its own
-        API key, and ``Client(api_key=...)`` with that key reads what the user can (calls, transcripts,
-        tasks, alerts, Insights). Its email and password still work for reads until 31 March 2027
-        (deprecated)."""
+        API key on the web app's API Keys page, and ``Client(api_key=...)`` with that key reads what the
+        user can (calls, transcripts, tasks, alerts, Insights). Its email and password still work for
+        reads until 31 March 2027 (deprecated)."""
         _check_customer_ref(customer)
         _check_person(person)
         if person.auth_method != "password":
