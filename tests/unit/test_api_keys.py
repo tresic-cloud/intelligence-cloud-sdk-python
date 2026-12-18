@@ -222,5 +222,5 @@ def test_fake_models_refusals_and_revocation():
     c = api.client(api_key=FAKE_API_KEY)
     resp = c._send_with_retries("GET", "/products", op_id="listProducts")  # past the client's own check
     assert resp.status_code == 403 and resp.json()["error"]["code"] == "API_KEY_NOT_ALLOWED"
-    with pytest.raises(ic.InvalidRequestError):
-        api.client(role="user", api_key=FAKE_API_KEY)
+    with pytest.raises(ic.InvalidRequestError):  # a frontline key needs role="user" (test_frontline_keys.py)
+        api.client(role="admin", as_user="nobody@example.com", api_key=FAKE_API_KEY)

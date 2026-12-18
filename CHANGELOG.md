@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### What changed for callers
+
+A frontline user's own API key reads their conversation data (IDB-3186). Nothing breaks.
+
+- **Conversation data is available with the user's own key.** A frontline user (for example your integration user) creates their own API key on the web app's API Keys page. The key acts exactly as that person, conversation data included: `Client(api_key=...)` with it runs `client.conversations` and `client.intelligence` (calls, transcripts, tasks, alerts, Insights) and sees what that person sees. The SDK already decided by the person's role, not by how the client signs in, so no code changes. Admin keys still get no conversation data (`WrongLoginError`, `FrontlineRequiredError`), as before.
+- **Password sign-in is unchanged:** deprecated, and retired on 31 March 2027. Conversation integrations should move to the user's own key before then.
+- **Testing module:** `FakeAPI.client(role="user", as_user=..., api_key=...)` returns a client that sends that person's own key and reads their calls, alerts, tasks and Insights, as their password login does. A key client needs `role="user"` for `as_user`, even when that is the fake's default role (`InvalidRequestError`, "as_user needs role='user'"). `FakeAPI.new_api_key()` makes a new fictional key; one key belongs to one login (a person may own several), so giving one key for another login raises `InvalidRequestError`. Deactivating a person or their company revokes their keys for good (`401 API_KEY_INVALID`), as on the platform; reactivating does not bring them back. A key client without `role="user"` still acts as the reseller admin.
+- `WrongLoginError` and `FrontlineRequiredError` texts now point to a frontline user's own API key, and the account-helper text asks for an administrator's API key (the same texts in every SDK). The docstrings of `Client`, the conversation layer and `accounts.add_integration_user`, and the README point to the person's own key. The examples read `IC_USER_API_KEY` for conversation data (`IC_USER_EMAIL` and `IC_USER_PASSWORD` still work, deprecated).
+
 ## 0.4.1 (2026-12-12)
 
 ### What changed for callers

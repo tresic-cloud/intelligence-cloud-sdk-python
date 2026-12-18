@@ -119,7 +119,8 @@ class Client:
 
     ``Client(api_key=...)`` sends the key on every request; with no ``api_key``, ``email`` or
     ``password`` the key is read from the ``IC_API_KEY`` environment variable. A key acts as the user it
-    belongs to, with that user's permissions. Signing in with an email and password still works, is
+    belongs to, with that user's permissions: an admin's key for customers and users, a frontline user's own
+    key for that person's conversation data. Signing in with an email and password still works, is
     deprecated and will be retired on 31 March 2027.
 
     One client per credential. Admin (reseller admin) and frontline logins see different data:
