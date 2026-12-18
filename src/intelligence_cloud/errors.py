@@ -234,7 +234,7 @@ class WrongLoginError(IntelligenceCloudError):
     """The helper needs the other kind of login.
 
     Account helpers (``client.accounts``) need an administrator login. Conversation helpers
-    (``client.conversations``) need the person's own user login.
+    (``client.conversations``) need the person's own user login: their own API key, or their sign-in.
     """
 
     def __init__(self, role: Optional[str], needed: str):
@@ -244,21 +244,21 @@ class WrongLoginError(IntelligenceCloudError):
             text = (f"This login has role {role!r}. Account helpers need an administrator login: "
                     "create the client with an administrator's email and password.")
         else:
-            text = (f"This login has role {role!r}. Conversation helpers need a user login: "
-                    "sign in as the person whose calls, tasks and alerts you want.")
+            text = (f"This login has role {role!r}. Conversation helpers need a user login: the "
+                    "person's own API key (the person whose calls, tasks and alerts you want), or their sign-in.")
         super().__init__(text)
 
 
 class FrontlineRequiredError(WrongLoginError):
-    """``client.intelligence`` conversation data needs a frontline login. Admin logins see empty lists by
-    design. A WrongLoginError, kept under this name for ``client.intelligence``."""
+    """``client.intelligence`` conversation data needs a frontline login: the frontline user's own API key,
+    or their sign-in. Admin logins and admin keys see empty lists by design. A WrongLoginError, kept under this name for ``client.intelligence``."""
 
     def __init__(self, role: Optional[str]):
         self.role = role
         self.needed = "user"
         IntelligenceCloudError.__init__(
             self, f"This login has role {role!r}. Conversation data (calls, alerts, tasks, insights) needs a "
-            "frontline_user login; admin logins get empty lists.")
+            "frontline_user login, such as that person's own API key; admin logins get empty lists.")
 
 
 class WebhookPayloadError(IntelligenceCloudError, ValueError):
