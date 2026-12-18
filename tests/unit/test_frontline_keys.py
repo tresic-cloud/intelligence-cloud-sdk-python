@@ -159,10 +159,12 @@ def test_reseller_admin_key_still_gets_no_conversation_data(world):
     api, _, _ = world
     admin = api.client(api_key=FAKE_API_KEY)
     assert admin.intelligence.whoami()["role"] == "reseller_admin"
-    with pytest.raises(ic.WrongLoginError):
+    with pytest.raises(ic.WrongLoginError) as wrong:
         admin.conversations.calls()
-    with pytest.raises(ic.FrontlineRequiredError):
+    assert "user login" in str(wrong.value) and "own API key" in str(wrong.value)
+    with pytest.raises(ic.FrontlineRequiredError) as frontline:
         admin.intelligence.search_calls()
+    assert "own API key" in str(frontline.value)
     assert admin.calls.list_calls().items == []  # the API's own answer: an empty list
 
 
