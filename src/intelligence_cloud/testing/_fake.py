@@ -26,7 +26,7 @@ SECRET_WORDS = ("key", "secret", "token", "password")
 ROLES = {"admin": "reseller_admin", "user": "frontline_user"}
 CONNECTOR_OUTCOMES = ("active", "connected", "error", "stuck")
 # Fictional keys (the first two valid vectors of api_key_vectors.json). The fake accepts any key that
-# passes the client's check. A key given to FakeAPI.client() belongs to the person that client acts as
+# passes the client's check. A key given to FakeAPI.client() belongs to the login that client acts as
 # (the reseller admin, or a frontline user with role="user"); any other key acts as the reseller admin.
 # FAKE_REVOKED_API_KEY is answered 401.
 FAKE_API_KEY = "icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7Z"
@@ -208,14 +208,15 @@ class FakeAPI:
         or email of a person ``seed_customer`` created; the client signs in as them, so the calls, alerts,
         tasks and Insights Hub it sees follow their license and teams. Clients for the same person share
         that login's sessions. ``api_key``: a client that sends this key instead of signing in (for example
-        :data:`FAKE_API_KEY`, or :meth:`new_api_key`). The key acts as its owner, exactly as that person's
+        :data:`FAKE_API_KEY`, or :meth:`new_api_key`). The key acts as its login, exactly as that person's
         password login would: the reseller admin by default, or, with ``role="user"`` (and ``as_user``), that
-        frontline user, conversation data included. A key belongs to one person: giving the same key for
-        someone else raises InvalidRequestError, so use :meth:`new_api_key` for each person. The fake refuses
-        what the platform refuses to any key. Deactivating the key's person or their company revokes the key for
-        good (401), as on the platform; reactivating does not bring it back. Other
-        options go to Client, for example ``mask_numbers=False``. Waits (retries, connector checks) do not
-        sleep unless you pass ``sleep``."""
+        frontline user, conversation data included. A key client needs ``role="user"`` given here for
+        ``as_user``, even when it is the fake's default role. One key belongs to one login (a person may own
+        several keys): giving the same key for another login raises InvalidRequestError, so use
+        :meth:`new_api_key` for a second one. The fake refuses what the platform refuses to any key.
+        Deactivating the key's person or their company revokes the key for good (401), as on the platform;
+        reactivating does not bring it back. Other options go to Client, for example
+        ``mask_numbers=False``. Waits (retries, connector checks) do not sleep unless you pass ``sleep``."""
         if "transport" in client_options:
             raise InvalidRequestError("FakeAPI.client() wires the fake as the transport: do not pass transport=")
         if role is not None and role not in ROLES and role not in ROLES.values():
@@ -223,20 +224,21 @@ class FakeAPI:
         r = ROLES.get(role, role) if role else self._role
         email: Optional[str] = None
         if as_user is not None:
-            if r != "frontline_user":
-                raise InvalidRequestError('as_user needs role="user"')
+            # A key client must say role="user" itself: the fake's default role does not make a key frontline.
+            if r != "frontline_user" or (api_key is not None and role is None):
+                raise InvalidRequestError("as_user needs role='user'")
             user = next((u for u in self._users.values() if as_user in (u["id"], u["email"])), None)
             if user is None:
                 raise InvalidRequestError("as_user: the user id or email of a person seed_customer created")
             email = user["email"]
         if api_key is not None:
-            # Without an explicit role="user" or as_user a key client is the reseller admin, whatever the
-            # fake's default role, as before frontline keys existed.
-            frontline = as_user is not None or (role is not None and r == "frontline_user")
+            # Without an explicit role="user" a key client is the reseller admin, whatever the fake's
+            # default role, as before frontline keys existed.
+            frontline = role is not None and r == "frontline_user"
             owner = ("frontline_user", email) if frontline else ("reseller_admin", None)
             if self._keys.get(api_key, owner) != owner:
-                raise InvalidRequestError("api_key: a key belongs to one person, and this key already acts as "
-                                          "someone else in this fake. Use FakeAPI.new_api_key() for each person.")
+                raise InvalidRequestError("This API key already belongs to another login in this fake; "
+                                          "use api.new_api_key() for a second one.")
             client_options.setdefault("sleep", lambda s: None)
             key_client = Client(api_key=api_key, transport=httpx.MockTransport(self), **client_options)
             self._keys[api_key] = owner  # only once the client has accepted the key
@@ -253,7 +255,8 @@ class FakeAPI:
 
     def new_api_key(self) -> str:
         """A new fictional API key that passes the client's check, different every time. Give it to
-        :meth:`client` (``api_key=``) to say whose key it is; one key per person, as on the platform."""
+        :meth:`client` (``api_key=``) to say whose key it is. One key belongs to one login, as on the
+        platform; a person may own several keys."""
         return _fake_key()
 
     @property
