@@ -13,6 +13,7 @@ import httpx
 
 from . import _generated as g
 from ._base import unwrap
+from ._deprecation import deprecated_after_call
 from .errors import (
     NetworkError,
     ConnectorError,
@@ -30,7 +31,6 @@ CallsAPI = g.CallsAPI
 AlertsAPI = g.AlertsAPI
 TasksAPI = g.TasksAPI
 InsightsAPI = g.InsightsAPI
-WebhooksAPI = g.WebhooksAPI
 
 PRODUCT_KEYS = ("after-call-copilot", "first-alert-copilot", "insights-hub")
 
@@ -366,3 +366,35 @@ class UsersAPI(g.UsersAPI):
         others = [m for m in current if m.get("connector_id") != connector_id]
         return self.set_user_number_mappings(
             company_id, user_id, {"mappings": merge_mappings(others, connector_id, add=numbers)})
+
+
+class WebhooksAPI(g.WebhooksAPI):
+    """Outbound webhooks: one webhook model for every event the platform sends (``list_location_webhooks``,
+    ``create_location_webhook``, ``get_webhook``, ``update_webhook``, ``delete_webhook``), their Standard
+    Webhooks signing secrets (``list_webhook_signing_secrets``, ``create_webhook_signing_secret``,
+    ``get_webhook_signing_secret``), test sends (``test_webhook``) and the delivery log
+    (``list_webhook_deliveries`` / ``iter_webhook_deliveries``, ``get_webhook_delivery``,
+    ``resend_webhook_delivery``).
+
+    Replies that carry a webhook address or a signing secret print with both hidden; read the values by
+    key as usual. The three After Call automation methods are deprecated (removed no sooner than
+    5 April 2027)."""
+
+    def get_after_call_webhook(self, location_id: str) -> Any:
+        """Deprecated: use ``list_location_webhooks(location_id)``, then ``get_webhook(webhook_id)``."""
+        deprecated_after_call("client.webhooks.get_after_call_webhook",
+                              "client.webhooks.list_location_webhooks(location_id)")
+        return super().get_after_call_webhook(location_id)
+
+    def save_after_call_webhook(self, location_id: str, body: Mapping[str, Any]) -> Any:
+        """Deprecated: use ``create_location_webhook(location_id, ...)`` or ``update_webhook(webhook_id, ...)``."""
+        deprecated_after_call("client.webhooks.save_after_call_webhook",
+                              "client.webhooks.create_location_webhook(location_id, body) or "
+                              "client.webhooks.update_webhook(webhook_id, body)")
+        return super().save_after_call_webhook(location_id, body)
+
+    def test_after_call_webhook(self, location_id: str) -> Any:
+        """Deprecated: use ``test_webhook(webhook_id)``."""
+        deprecated_after_call("client.webhooks.test_after_call_webhook",
+                              "client.webhooks.test_webhook(webhook_id)")
+        return super().test_after_call_webhook(location_id)

@@ -531,3 +531,55 @@ class WebhooksAPI(Namespace):
         """Send a test After Call event. `POST /locations/{locationId}/after-call/automation/test` (reseller_admin)."""
         return self._c._call('testAfterCallWebhook', path={'locationId': location_id}, query={}, body=None)
 
+    def list_location_webhooks(self, location_id: str) -> Any:
+        """List the location's webhooks. `GET /locations/{locationId}/webhooks` (reseller_admin)."""
+        return self._c._call('listLocationWebhooks', path={'locationId': location_id}, query={}, body=None)
+
+    def create_location_webhook(self, location_id: str, body: Mapping[str, Any]) -> Any:
+        """Create a location webhook. `POST /locations/{locationId}/webhooks` (reseller_admin)."""
+        return self._c._call('createLocationWebhook', path={'locationId': location_id}, query={}, body=body)
+
+    def get_webhook(self, webhook_id: str) -> Any:
+        """Read a webhook. `GET /webhooks/{webhookId}` (reseller_admin)."""
+        return self._c._call('getWebhook', path={'webhookId': webhook_id}, query={}, body=None)
+
+    def update_webhook(self, webhook_id: str, body: Mapping[str, Any]) -> Any:
+        """Change a webhook. `PATCH /webhooks/{webhookId}` (reseller_admin)."""
+        return self._c._call('updateWebhook', path={'webhookId': webhook_id}, query={}, body=body)
+
+    def delete_webhook(self, webhook_id: str) -> Any:
+        """Delete a webhook. `DELETE /webhooks/{webhookId}` (reseller_admin)."""
+        return self._c._call('deleteWebhook', path={'webhookId': webhook_id}, query={}, body=None)
+
+    def list_webhook_signing_secrets(self, webhook_id: str) -> Any:
+        """List a webhook's signing secrets. `GET /webhooks/{webhookId}/signing-secrets` (reseller_admin)."""
+        return self._c._call('listWebhookSigningSecrets', path={'webhookId': webhook_id}, query={}, body=None)
+
+    def create_webhook_signing_secret(self, webhook_id: str) -> Any:
+        """Replace a webhook's signing secret. `POST /webhooks/{webhookId}/signing-secrets` (reseller_admin)."""
+        return self._c._call('createWebhookSigningSecret', path={'webhookId': webhook_id}, query={}, body=None)
+
+    def get_webhook_signing_secret(self, webhook_id: str, secret_id: str) -> Any:
+        """View a signing secret. `GET /webhooks/{webhookId}/signing-secrets/{secretId}` (reseller_admin)."""
+        return self._c._call('getWebhookSigningSecret', path={'webhookId': webhook_id, 'secretId': secret_id}, query={}, body=None)
+
+    def test_webhook(self, webhook_id: str) -> Any:
+        """Send a test event. `POST /webhooks/{webhookId}/test-deliveries` (reseller_admin)."""
+        return self._c._call('testWebhook', path={'webhookId': webhook_id}, query={}, body=None)
+
+    def list_webhook_deliveries(self, webhook_id: str, *, status: Optional[str] = None, cursor: Optional[str] = None, limit: Optional[int] = None) -> Page:
+        """List a webhook's deliveries. `GET /webhooks/{webhookId}/deliveries` (reseller_admin)."""
+        return self._c._page('listWebhookDeliveries', path={'webhookId': webhook_id}, query={'status': status, 'cursor': cursor, 'limit': limit}, body=None)
+
+    def iter_webhook_deliveries(self, webhook_id: str, *, status: Optional[str] = None) -> Iterator[Any]:
+        """Every item of `list_webhook_deliveries`, following cursors 100 at a time."""
+        return self._c._iter('listWebhookDeliveries', path={'webhookId': webhook_id}, query={'status': status})
+
+    def get_webhook_delivery(self, webhook_id: str, delivery_id: str) -> Any:
+        """Read a delivery. `GET /webhooks/{webhookId}/deliveries/{deliveryId}` (reseller_admin)."""
+        return self._c._call('getWebhookDelivery', path={'webhookId': webhook_id, 'deliveryId': delivery_id}, query={}, body=None)
+
+    def resend_webhook_delivery(self, webhook_id: str, delivery_id: str) -> Any:
+        """Resend a delivery. `POST /webhooks/{webhookId}/deliveries/{deliveryId}/attempts` (reseller_admin)."""
+        return self._c._call('resendWebhookDelivery', path={'webhookId': webhook_id, 'deliveryId': delivery_id}, query={}, body=None)
+

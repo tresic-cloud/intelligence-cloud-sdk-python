@@ -15,8 +15,9 @@
     |   `- ConnectorTimeoutError
     |- ExtensionMappingError
     |- AccountError (step, result, cause, find())
-    `- WebhookPayloadError (also a ValueError)
-        `- PayloadTooLargeError
+    |- WebhookPayloadError (also a ValueError)
+    |   `- PayloadTooLargeError
+    `- WebhookSignatureError (reason)
 """
 from __future__ import annotations
 
@@ -267,6 +268,29 @@ class WebhookPayloadError(IntelligenceCloudError, ValueError):
 
 class PayloadTooLargeError(WebhookPayloadError):
     """The webhook body is larger than ``max_bytes``. Answer 413."""
+
+
+SIGNATURE_REASONS = {
+    "missing_headers": "the webhook-id, webhook-timestamp or webhook-signature header is missing",
+    "invalid_timestamp": "webhook-timestamp is not a Unix time in whole seconds",
+    "timestamp_too_old": "webhook-timestamp is older than the tolerance",
+    "timestamp_too_new": "webhook-timestamp is further ahead than the tolerance",
+    "no_matching_signature": "no v1 signature matches the body with any of your secrets",
+}
+
+
+class WebhookSignatureError(IntelligenceCloudError):
+    """A webhook request failed its Standard Webhooks signature check (``verify_webhook``). Answer 401 and
+    do not process it.
+
+    ``reason`` is one of ``missing_headers``, ``invalid_timestamp``, ``timestamp_too_old``,
+    ``timestamp_too_new`` or ``no_matching_signature`` (the same in every SDK). The text never shows the
+    secret, the signatures or the body."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(f"Webhook signature check failed ({reason}): {SIGNATURE_REASONS.get(reason, reason)}. "
+                         "Answer 401 and do not process the request.")
 
 
 _TOKEN_RE = re.compile(r"[0-9*#+]+")

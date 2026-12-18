@@ -200,6 +200,52 @@
    "role": "reseller_admin",
    "summary": "Create a location"
   },
+  "createLocationWebhook": {
+   "body": {
+    "required": true,
+    "schema": {
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "events": {
+       "items": {
+        "$ref": "#/components/schemas/OutboundWebhookEvent"
+       },
+       "type": "array"
+      },
+      "receiver_drops_duplicates": {
+       "type": "boolean"
+      },
+      "url": {
+       "format": "uri",
+       "type": "string"
+      }
+     },
+     "required": [
+      "url",
+      "events"
+     ],
+     "type": "object"
+    }
+   },
+   "headers": [],
+   "method": "POST",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/locations/{locationId}/webhooks",
+   "path_params": [
+    "locationId"
+   ],
+   "query": {},
+   "responses": {
+    "201": {
+     "$ref": "#/components/schemas/OutboundWebhookResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Create a location webhook"
+  },
   "createUserGroup": {
    "body": {
     "required": true,
@@ -238,6 +284,25 @@
    },
    "role": "reseller_admin",
    "summary": "Create a group"
+  },
+  "createWebhookSigningSecret": {
+   "body": null,
+   "headers": [],
+   "method": "POST",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/webhooks/{webhookId}/signing-secrets",
+   "path_params": [
+    "webhookId"
+   ],
+   "query": {},
+   "responses": {
+    "201": {
+     "$ref": "#/components/schemas/SigningSecretResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Replace a webhook's signing secret"
   },
   "deactivateCompany": {
    "body": null,
@@ -375,6 +440,23 @@
    },
    "role": "reseller_admin",
    "summary": "Delete a group"
+  },
+  "deleteWebhook": {
+   "body": null,
+   "headers": [],
+   "method": "DELETE",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/webhooks/{webhookId}",
+   "path_params": [
+    "webhookId"
+   ],
+   "query": {},
+   "responses": {
+    "204": null
+   },
+   "role": "reseller_admin",
+   "summary": "Delete a webhook"
   },
   "disableUserProduct": {
    "body": null,
@@ -1080,6 +1162,65 @@
    "role": "reseller_admin",
    "summary": "Read a user's numbers"
   },
+  "getWebhook": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/webhooks/{webhookId}",
+   "path_params": [
+    "webhookId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/OutboundWebhookResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Read a webhook"
+  },
+  "getWebhookDelivery": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/webhooks/{webhookId}/deliveries/{deliveryId}",
+   "path_params": [
+    "webhookId",
+    "deliveryId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/DeliveryDetailResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Read a delivery"
+  },
+  "getWebhookSigningSecret": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/webhooks/{webhookId}/signing-secrets/{secretId}",
+   "path_params": [
+    "webhookId",
+    "secretId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/SigningSecretResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "View a signing secret"
+  },
   "listAlertRules": {
    "body": null,
    "headers": [],
@@ -1679,6 +1820,25 @@
    "role": "reseller_admin",
    "summary": "List a location's users with products and groups"
   },
+  "listLocationWebhooks": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/locations/{locationId}/webhooks",
+   "path_params": [
+    "locationId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/OutboundWebhookList"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "List the location's webhooks"
+  },
   "listProducts": {
    "body": null,
    "headers": [],
@@ -2021,6 +2181,66 @@
    "role": "frontline_user",
    "summary": "Locations this login can see"
   },
+  "listWebhookDeliveries": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "webhooks",
+   "paged": true,
+   "path": "/webhooks/{webhookId}/deliveries",
+   "path_params": [
+    "webhookId"
+   ],
+   "query": {
+    "cursor": {
+     "required": false,
+     "type": "string"
+    },
+    "limit": {
+     "maximum": 100,
+     "minimum": 1,
+     "required": false,
+     "type": "integer"
+    },
+    "status": {
+     "enum": [
+      "waiting",
+      "sending",
+      "delivered",
+      "failed",
+      "cancelled"
+     ],
+     "required": false,
+     "type": "string"
+    }
+   },
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/DeliveryList"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "List a webhook's deliveries"
+  },
+  "listWebhookSigningSecrets": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/webhooks/{webhookId}/signing-secrets",
+   "path_params": [
+    "webhookId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/SigningSecretList"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "List a webhook's signing secrets"
+  },
   "login": {
    "body": {
     "required": true,
@@ -2240,6 +2460,26 @@
    },
    "role": "reseller_admin",
    "summary": "Resend the invitation email"
+  },
+  "resendWebhookDelivery": {
+   "body": null,
+   "headers": [],
+   "method": "POST",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/webhooks/{webhookId}/deliveries/{deliveryId}/attempts",
+   "path_params": [
+    "webhookId",
+    "deliveryId"
+   ],
+   "query": {},
+   "responses": {
+    "202": {
+     "$ref": "#/components/schemas/DeliveryResendResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Resend a delivery"
   },
   "resetPassword": {
    "body": null,
@@ -2755,6 +2995,25 @@
    "role": "reseller_admin",
    "summary": "Test the identity provider connection"
   },
+  "testWebhook": {
+   "body": null,
+   "headers": [],
+   "method": "POST",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/webhooks/{webhookId}/test-deliveries",
+   "path_params": [
+    "webhookId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/TestDeliveryResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Send a test event"
+  },
   "updateAlertRule": {
    "body": {
     "required": true,
@@ -3070,6 +3329,48 @@
    },
    "role": "reseller_admin",
    "summary": "Rename a group or set its members"
+  },
+  "updateWebhook": {
+   "body": {
+    "required": true,
+    "schema": {
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "events": {
+       "items": {
+        "$ref": "#/components/schemas/OutboundWebhookEvent"
+       },
+       "type": "array"
+      },
+      "receiver_drops_duplicates": {
+       "type": "boolean"
+      },
+      "url": {
+       "format": "uri",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "headers": [],
+   "method": "PATCH",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/webhooks/{webhookId}",
+   "path_params": [
+    "webhookId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/OutboundWebhookResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Change a webhook"
   },
   "verifyDomain": {
    "body": null,
@@ -4941,6 +5242,224 @@
    ],
    "type": "string"
   },
+  "Delivery": {
+   "properties": {
+    "attempt_count": {
+     "type": "integer"
+    },
+    "body_cleared": {
+     "type": "boolean"
+    },
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "event_type": {
+     "type": "string"
+    },
+    "id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "last_attempt_at": {
+     "format": "date-time",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "last_error_class": {
+     "oneOf": [
+      {
+       "$ref": "#/components/schemas/DeliveryErrorClass"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "last_http_status": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "next_attempt_at": {
+     "format": "date-time",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "status": {
+     "$ref": "#/components/schemas/DeliveryStatus"
+    },
+    "subject_id": {
+     "type": "string"
+    },
+    "updated_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "webhook_id": {
+     "format": "uuid",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "webhook_id",
+    "event_type",
+    "subject_id",
+    "status",
+    "attempt_count",
+    "last_attempt_at",
+    "next_attempt_at",
+    "last_http_status",
+    "last_error_class",
+    "body_cleared",
+    "created_at",
+    "updated_at"
+   ],
+   "type": "object"
+  },
+  "DeliveryAttempt": {
+   "properties": {
+    "attempted_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "duration_ms": {
+     "type": "integer"
+    },
+    "error_class": {
+     "oneOf": [
+      {
+       "$ref": "#/components/schemas/DeliveryErrorClass"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "http_status": {
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "resent_by": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "id",
+    "attempted_at",
+    "http_status",
+    "duration_ms",
+    "error_class",
+    "resent_by"
+   ],
+   "type": "object"
+  },
+  "DeliveryDetailResponse": {
+   "properties": {
+    "data": {
+     "allOf": [
+      {
+       "$ref": "#/components/schemas/Delivery"
+      },
+      {
+       "properties": {
+        "attempts": {
+         "items": {
+          "$ref": "#/components/schemas/DeliveryAttempt"
+         },
+         "type": "array"
+        }
+       },
+       "type": "object"
+      }
+     ]
+    }
+   },
+   "type": "object"
+  },
+  "DeliveryErrorClass": {
+   "enum": [
+    "timeout",
+    "connect",
+    "tls",
+    "blocked_address",
+    "redirect",
+    "unknown_outcome",
+    "http_4xx",
+    "http_5xx"
+   ],
+   "type": "string"
+  },
+  "DeliveryList": {
+   "properties": {
+    "data": {
+     "items": {
+      "$ref": "#/components/schemas/Delivery"
+     },
+     "type": "array"
+    },
+    "pagination": {
+     "properties": {
+      "has_more": {
+       "type": "boolean"
+      },
+      "next_cursor": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "DeliveryResendResponse": {
+   "properties": {
+    "data": {
+     "properties": {
+      "id": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "status": {
+       "enum": [
+        "waiting"
+       ],
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "DeliveryStatus": {
+   "enum": [
+    "waiting",
+    "sending",
+    "delivered",
+    "failed",
+    "cancelled"
+   ],
+   "type": "string"
+  },
   "DomainVerification": {
    "properties": {
     "checked_at": {
@@ -5862,6 +6381,105 @@
    ],
    "type": "object"
   },
+  "OutboundWebhook": {
+   "properties": {
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "enabled": {
+     "type": "boolean"
+    },
+    "events": {
+     "items": {
+      "$ref": "#/components/schemas/OutboundWebhookEvent"
+     },
+     "type": "array"
+    },
+    "id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "owner": {
+     "properties": {
+      "location_id": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "type": {
+       "enum": [
+        "location",
+        "user"
+       ],
+       "type": "string"
+      },
+      "user_id": {
+       "format": "uuid",
+       "type": "string"
+      }
+     },
+     "required": [
+      "type"
+     ],
+     "type": "object"
+    },
+    "receiver_drops_duplicates": {
+     "type": "boolean"
+    },
+    "signing_secret": {
+     "type": "string"
+    },
+    "signing_secret_last4": {
+     "type": "string"
+    },
+    "updated_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "url": {
+     "format": "uri",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "owner",
+    "url",
+    "events",
+    "enabled",
+    "receiver_drops_duplicates",
+    "signing_secret_last4",
+    "created_at",
+    "updated_at"
+   ],
+   "type": "object"
+  },
+  "OutboundWebhookEvent": {
+   "enum": [
+    "end_of_call_summary",
+    "first_alert_triggered"
+   ],
+   "type": "string"
+  },
+  "OutboundWebhookList": {
+   "properties": {
+    "data": {
+     "items": {
+      "$ref": "#/components/schemas/OutboundWebhook"
+     },
+     "type": "array"
+    }
+   },
+   "type": "object"
+  },
+  "OutboundWebhookResponse": {
+   "properties": {
+    "data": {
+     "$ref": "#/components/schemas/OutboundWebhook"
+    }
+   },
+   "type": "object"
+  },
   "Pagination": {
    "properties": {
     "has_more": {
@@ -6089,6 +6707,85 @@
    ],
    "type": "string"
   },
+  "SigningSecret": {
+   "properties": {
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "created_via": {
+     "enum": [
+      "webhook_created",
+      "rotation",
+      "backfill"
+     ],
+     "type": "string"
+    },
+    "expires_at": {
+     "format": "date-time",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "last4": {
+     "type": "string"
+    },
+    "previous": {
+     "properties": {
+      "expires_at": {
+       "format": "date-time",
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "id": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "last4": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "signing_secret": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "last4",
+    "created_via",
+    "created_at",
+    "expires_at"
+   ],
+   "type": "object"
+  },
+  "SigningSecretList": {
+   "properties": {
+    "data": {
+     "items": {
+      "$ref": "#/components/schemas/SigningSecret"
+     },
+     "type": "array"
+    }
+   },
+   "type": "object"
+  },
+  "SigningSecretResponse": {
+   "properties": {
+    "data": {
+     "$ref": "#/components/schemas/SigningSecret"
+    }
+   },
+   "type": "object"
+  },
   "SmtpSettingsResponse": {
    "properties": {
     "data": {
@@ -6310,6 +7007,48 @@
     "object",
     "null"
    ]
+  },
+  "TestDeliveryResponse": {
+   "properties": {
+    "data": {
+     "properties": {
+      "duration_ms": {
+       "type": "integer"
+      },
+      "error_class": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/DeliveryErrorClass"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "http_status": {
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "status": {
+       "enum": [
+        "delivered",
+        "failed"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "status",
+      "http_status",
+      "duration_ms",
+      "error_class"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "object"
   },
   "TokenResponse": {
    "properties": {
