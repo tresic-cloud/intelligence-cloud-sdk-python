@@ -188,6 +188,32 @@ def test_header_containers_from_web_frameworks():
     assert ic.verify_webhook(BODY, EnvironLike(headers()), SECRET, now=TS) == MSG
 
 
+def test_raw_asgi_headers_with_bytes_names():
+    """An ASGI scope's headers are (bytes, bytes) pairs: names in bytes are read like str ones."""
+    raw = [(k.encode("latin-1"), v.encode("latin-1")) for k, v in headers().items()]
+    assert ic.verify_webhook(BODY, raw, SECRET, now=TS) == MSG
+    tampered = [(k.encode(), v.encode()) for k, v in headers(sig=independent_sign(OTHER, MSG, TS, BODY)).items()]
+    with pytest.raises(ic.WebhookSignatureError) as e:
+        ic.verify_webhook(BODY, tampered, SECRET, now=TS)
+    assert e.value.reason == "no_matching_signature"
+
+
+@pytest.mark.parametrize("ts", ["+" + str(TS), " +" + str(TS), "+0"])
+def test_a_plus_signed_timestamp_is_invalid_as_on_the_platform(ts):
+    """The platform's whsign.Verify takes digits only: '+1614265330' is invalid_timestamp, never a match."""
+    with pytest.raises(ic.WebhookSignatureError) as e:
+        ic.verify_webhook(BODY, headers(ts=ts), SECRET, now=TS)
+    assert e.value.reason == "invalid_timestamp"
+    assert ic.verify_webhook(BODY, headers(ts="0" + str(TS)), SECRET, now=TS) == MSG   # leading zero: digits
+
+
+def test_a_negative_timestamp_is_too_old_as_the_shared_vectors_say():
+    """The shared vectors (the same in every SDK) read a '-' timestamp as a time long past."""
+    with pytest.raises(ic.WebhookSignatureError) as e:
+        ic.verify_webhook(BODY, headers(ts="-" + str(TS)), SECRET, now=TS)
+    assert e.value.reason == "timestamp_too_old"
+
+
 def test_body_must_be_the_raw_bytes():
     assert ic.verify_webhook(bytearray(BODY), headers(), SECRET, now=TS) == MSG
     assert ic.verify_webhook(memoryview(BODY), headers(), SECRET, now=TS) == MSG
@@ -265,9 +291,7 @@ def test_sign_webhook_refuses_bad_input():
 def test_less_common_inputs():
     raw_pairs = [(k.encode(), v.encode()) for k, v in headers().items()]          # ASGI scope headers: bytes
     assert ic.verify_webhook(BODY, [(k.decode(), v) for k, v in raw_pairs], SECRET, now=TS) == MSG
-    with pytest.raises(ic.WebhookSignatureError) as e:                             # bytes names are not read
-        ic.verify_webhook(BODY, raw_pairs, SECRET, now=TS)
-    assert e.value.reason == "missing_headers"
+    assert ic.verify_webhook(BODY, raw_pairs, SECRET, now=TS) == MSG               # bytes names are read too
     with pytest.raises(ic.InvalidRequestError):
         ic.verify_webhook(BODY, 42, SECRET, now=TS)
     with pytest.raises(ic.InvalidRequestError):
