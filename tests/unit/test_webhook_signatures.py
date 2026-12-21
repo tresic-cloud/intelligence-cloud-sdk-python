@@ -198,20 +198,13 @@ def test_raw_asgi_headers_with_bytes_names():
     assert e.value.reason == "no_matching_signature"
 
 
-@pytest.mark.parametrize("ts", ["+" + str(TS), " +" + str(TS), "+0"])
-def test_a_plus_signed_timestamp_is_invalid_as_on_the_platform(ts):
-    """The platform's whsign.Verify takes digits only: '+1614265330' is invalid_timestamp, never a match."""
+@pytest.mark.parametrize("ts", ["+" + str(TS), " +" + str(TS), "+0", "-" + str(TS), "-0", "-9223372036854775808"])
+def test_a_signed_timestamp_is_invalid_as_on_the_platform(ts):
+    """The platform's whsign.Verify takes digits only: a leading '+' or '-' is invalid_timestamp."""
     with pytest.raises(ic.WebhookSignatureError) as e:
         ic.verify_webhook(BODY, headers(ts=ts), SECRET, now=TS)
     assert e.value.reason == "invalid_timestamp"
     assert ic.verify_webhook(BODY, headers(ts="0" + str(TS)), SECRET, now=TS) == MSG   # leading zero: digits
-
-
-def test_a_negative_timestamp_is_too_old_as_the_shared_vectors_say():
-    """The shared vectors (the same in every SDK) read a '-' timestamp as a time long past."""
-    with pytest.raises(ic.WebhookSignatureError) as e:
-        ic.verify_webhook(BODY, headers(ts="-" + str(TS)), SECRET, now=TS)
-    assert e.value.reason == "timestamp_too_old"
 
 
 def test_body_must_be_the_raw_bytes():

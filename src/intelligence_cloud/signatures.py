@@ -34,9 +34,8 @@ DEFAULT_TOLERANCE = 300  # seconds, in either direction
 SIGNATURE_VERSION = "v1"
 
 _INT64_MIN, _INT64_MAX = -(2 ** 63), 2 ** 63 - 1
-# Digits, as the platform's whsign.Verify reads them: a leading "+" is invalid. A leading "-" is kept so a
-# negative time reads as too old, as the shared vectors (the same in every SDK) expect.
-_TIMESTAMP = re.compile(r"-?[0-9]+")
+# Digits only, as the platform's whsign.Verify reads them: a leading "+" or "-" is invalid_timestamp.
+_TIMESTAMP = re.compile(r"[0-9]+")
 _B64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 
 Body = Union[bytes, bytearray, memoryview, str]
