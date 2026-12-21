@@ -5,6 +5,7 @@ List methods return a :class:`Page`; ``iter_*`` methods follow cursors for you.
 """
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
@@ -13,6 +14,7 @@ import httpx
 
 from . import _generated as g
 from ._base import unwrap
+from ._spec import is_uuid
 from ._deprecation import deprecated_after_call
 from .errors import (
     ConflictError,
@@ -369,12 +371,20 @@ class UsersAPI(g.UsersAPI):
             company_id, user_id, {"mappings": merge_mappings(others, connector_id, add=numbers)})
 
 
-def _secret_id_from_location(location: Optional[str]) -> Optional[str]:
-    """The secret id at the end of ``.../signing-secrets/{secretId}``, or None for anything else."""
+_NOT_HEADER_TEXT = re.compile(r"[^\x20-\x7e]")  # control characters, and anything past ASCII
+
+
+def _secret_id_from_location(location: Optional[str], webhook_id: str) -> Optional[str]:
+    """The secret id of ``.../webhooks/{webhook_id}/signing-secrets/{secretId}``, or None for anything
+    else: no Location, another webhook (compared in any case), or a secret id that is not a UUID."""
     if not location:
         return None
-    parts = location.split("?", 1)[0].rstrip("/").split("/")
-    return parts[-1] if len(parts) >= 2 and parts[-2] == "signing-secrets" and parts[-1] else None
+    parts = location.split("?", 1)[0].split("#", 1)[0].rstrip("/").split("/")
+    if (len(parts) < 4 or parts[-2] != "signing-secrets" or parts[-4] != "webhooks"
+            or parts[-3].lower() != str(webhook_id).lower()
+            or len(parts[-1]) != 36 or not is_uuid(parts[-1])):  # the hyphenated form only
+        return None
+    return parts[-1]
 
 
 class WebhooksAPI(g.WebhooksAPI):
@@ -391,18 +401,26 @@ class WebhooksAPI(g.WebhooksAPI):
 
     def create_webhook_signing_secret(self, webhook_id: str, *, idempotency_key: Optional[str] = None) -> Any:
         """Create a new signing secret. Sends an ``Idempotency-Key`` (reused on retries), so a lost reply
-        is retried without making a second secret.
+        is retried without making a second secret. A key you pass must be non-blank ASCII, without control
+        characters (``InvalidRequestError`` otherwise, nothing sent); left out, a new UUID is sent.
 
         If the API answers that this key already made a secret (409 ``SECRET_ALREADY_CREATED``, the first
         try's reply was lost), the SDK reads that secret at the address the API names and returns it.
         That reply has no ``previous``. Reading a secret is audited and rate-limited like any view.
         """
-        key = idempotency_key or str(uuid.uuid4())
+        if idempotency_key is not None and (not isinstance(idempotency_key, str) or not idempotency_key.strip()
+                                            or _NOT_HEADER_TEXT.search(idempotency_key)):
+            # A blank header is no key to the API, yet this POST is retried: a lost reply could then make a
+            # second secret. Control characters and non-ASCII text cannot go in a header.
+            raise InvalidRequestError("create_webhook_signing_secret: idempotency_key must be non-blank ASCII "
+                                      "text without control characters (a UUID is best), or left out for a new one.")
+        key = idempotency_key if idempotency_key is not None else str(uuid.uuid4())
         try:
             return self._c._call("createWebhookSigningSecret", path={"webhookId": webhook_id}, query={}, body=None,
                                  headers={"Idempotency-Key": key})
         except ConflictError as exc:
-            secret_id = _secret_id_from_location(exc.location) if exc.code == "SECRET_ALREADY_CREATED" else None
+            secret_id = (_secret_id_from_location(exc.location, webhook_id)
+                         if exc.code == "SECRET_ALREADY_CREATED" else None)
             if secret_id is None:
                 raise
             return self.get_webhook_signing_secret(webhook_id, secret_id)

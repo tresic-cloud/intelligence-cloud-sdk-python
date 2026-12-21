@@ -216,6 +216,25 @@ def test_creating_a_secret_sends_an_idempotency_key(log):
     assert keys[0] and len(keys[0]) == 36 and keys[1] == "my-key-1"
 
 
+@pytest.mark.parametrize("bad", ["", "   ", "\t", "key\r\nX-Evil: 1", "key\nnext", "k\x00y", "k\x7fy", "clé", 5, b"key"])
+def test_a_blank_or_control_character_idempotency_key_is_refused_before_sending(log, bad):
+    """A blank key reaches the API as no key, yet the POST would still be retried after a 5xx, so a lost
+    reply could make a second secret; control characters cannot go in a header. Nothing is sent."""
+    c = client(log)
+    with pytest.raises(ic.InvalidRequestError) as e:
+        c.webhooks.create_webhook_signing_secret(WID, idempotency_key=bad)
+    assert "idempotency_key" in str(e.value)
+    assert log == []
+
+
+def test_an_idempotency_key_with_inner_spaces_is_sent_as_given(log):
+    keys, h = _secret_create_recorder([_created])
+    c = client(log, {("POST", f"/webhooks/{WID}/signing-secrets"): h})
+    c.webhooks.create_webhook_signing_secret(WID, idempotency_key="rotate 2026-12-21 a")
+    c.webhooks.create_webhook_signing_secret(WID)                       # left out: a new UUID
+    assert keys[0] == "rotate 2026-12-21 a" and len(keys[1]) == 36
+
+
 def test_creating_a_secret_retries_a_5xx_with_the_same_key(log):
     keys, h = _secret_create_recorder([lambda: httpx.Response(502), _created])
     c = client(log, {("POST", f"/webhooks/{WID}/signing-secrets"): h})
@@ -253,6 +272,69 @@ def test_a_conflict_keeps_the_location_header(log):
         c._call("createWebhookSigningSecret", path={"webhookId": WID}, query={}, body=None)
     assert e.value.location == f"/api/v1/webhooks/{WID}/signing-secrets/{SID}"
 
+
+
+@pytest.mark.parametrize("location", [
+    None,                                                              # no Location header at all
+    f"/api/v1/webhooks/{WID}",                                         # names the webhook, not a secret
+    f"/api/v1/webhooks/{WID}/signing-secrets/",                        # no secret id
+    f"/api/v1/webhooks/{WID}/signing-secrets/..",                      # not an id
+    f"/api/v1/webhooks/{WID}/signing-secrets/a%2Fb",                   # not an id
+    f"/api/v1/webhooks/{WID}/signing-secrets/not-a-uuid",              # secret ids are UUIDs
+    f"/api/v1/webhooks/0193f1c2-0a1b-7c2d-8e3f-000000000000/signing-secrets/{SID}",  # another webhook
+])
+def test_already_created_whose_location_names_no_secret_of_this_webhook_is_raised(log, location):
+    """409 SECRET_ALREADY_CREATED whose Location is missing or does not name a secret of this webhook: the
+    SDK reads nothing and raises the ConflictError itself, never an error about an argument the caller
+    did not pass."""
+    def h(r):
+        return httpx.Response(409, json={"error": {"code": "SECRET_ALREADY_CREATED", "message": "m"}},
+                              headers={"Location": location} if location else {})
+    c = client(log, {("POST", f"/webhooks/{WID}/signing-secrets"): h})
+    with pytest.raises(ic.ConflictError) as e:
+        c.webhooks.create_webhook_signing_secret(WID)
+    assert e.value.code == "SECRET_ALREADY_CREATED" and e.value.location == location
+    assert not [x for x in log if x[0] == "GET"]
+
+
+def test_already_created_matches_the_webhook_id_in_any_case(log):
+    keys, h = _secret_create_recorder([_already_created])
+    c = client(log, {("POST", f"/webhooks/{WID.upper()}/signing-secrets"): h,
+                     ("GET", f"/webhooks/{WID.upper()}/signing-secrets/{SID}"):
+                         lambda r: httpx.Response(200, json={"data": {
+                             "id": SID, "signing_secret": NEW_SECRET, "last4": "AAA=", "created_via": "rotation",
+                             "created_at": "2026-12-18T10:00:00Z", "expires_at": None}})})
+    got = ic.unwrap(c.webhooks.create_webhook_signing_secret(WID.upper()))
+    assert got["id"] == SID
+
+
+def test_creating_a_secret_retries_a_network_failure_with_the_same_key(log):
+    tries = []
+
+    def h(r):
+        tries.append(r.headers.get("Idempotency-Key"))
+        if len(tries) == 1:
+            raise httpx.ReadTimeout("lost", request=r)
+        return _created()
+    c = client(log, {("POST", f"/webhooks/{WID}/signing-secrets"): h})
+    assert ic.unwrap(c.webhooks.create_webhook_signing_secret(WID))["signing_secret"] == NEW_SECRET
+    assert len(tries) == 2 and tries[0] == tries[1]
+
+
+def test_create_test_and_resend_are_never_retried_after_a_network_failure(log):
+    def lost(r):
+        raise httpx.ReadTimeout("lost", request=r)
+    posts = [("POST", f"/locations/{LID}/webhooks"), ("POST", f"/webhooks/{WID}/test-deliveries"),
+             ("POST", f"/webhooks/{WID}/deliveries/{DID}/attempts")]
+    c = client(log, {k: lost for k in posts})
+    calls = [lambda: c.webhooks.create_location_webhook(LID, {"url": "https://h.example.com/a",
+                                                              "events": ["end_of_call_summary"]}),
+             lambda: c.webhooks.test_webhook(WID),
+             lambda: c.webhooks.resend_webhook_delivery(WID, DID)]
+    for (method, path), call in zip(posts, calls):
+        with pytest.raises(ic.NetworkError):
+            call()
+        assert sum(1 for m, p, _, _ in log if (m, p) == (method, path)) == 1
 
 
 def test_signing_secrets(log):
