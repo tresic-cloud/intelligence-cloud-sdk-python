@@ -26,7 +26,9 @@ INVALID_KEY = "api_key: this is not an Intelligence Cloud API key. Check that it
 # Operations of the published API that no key will ever use: the platform answers 403 API_KEY_NOT_ALLOWED.
 # The client refuses them before sending anything. Other refusals (a route the platform has not opened to
 # keys yet) come from the platform's answer, so the client never blocks a route once it is opened.
-REFUSED_OPERATIONS = frozenset({"login", "logout", "refresh", "getCompaniesMfaSummary"})
+# /me/webhooks manages the signed-in person's own webhooks: a key is not a person.
+REFUSED_OPERATIONS = frozenset({"login", "logout", "refresh", "getCompaniesMfaSummary",
+                                "listMyWebhooks", "createMyWebhook"})
 # Body fields no key may set, per operation.
 REFUSED_FIELDS: Mapping[str, frozenset] = {"updateCompany": frozenset({"mfa_enforced"})}
 

@@ -2120,16 +2120,18 @@ class Accounts(Namespace):
             locs = self._locations(cust)
             run.step = "webhooks"
             for t in locs:
-                # The After Call automation routes on purpose: they answer on every platform until their
-                # removal (no sooner than 5 April 2027), and they pause the same webhook the new routes show.
+                # The After Call automation and First Alert configuration routes on purpose: they answer on
+                # every platform until their removal (no sooner than 5 April 2027 for the After Call
+                # route, 90 days after the notice for the First Alert one), and they pause or clear
+                # the same webhook the new routes show.
                 with quiet_deprecations():
                     hook = c.intelligence.get_after_call_webhook(t.location_id) or {}
                     if hook.get("webhook_url") and hook.get("enabled"):
                         c.intelligence.set_after_call_webhook(t.location_id, hook["webhook_url"], enabled=False)
                         out["webhooks_paused"].append(t.location_id)
-                if c.intelligence.get_first_alert_webhook(t.location_id):
-                    c.intelligence.set_first_alert_webhook(t.location_id, None)
-                    out["first_alert_webhooks_cleared"].append(t.location_id)
+                    if c.intelligence.get_first_alert_webhook(t.location_id):
+                        c.intelligence.set_first_alert_webhook(t.location_id, None)
+                        out["first_alert_webhooks_cleared"].append(t.location_id)
             run.step = "connectors"
             for t in locs:
                 for row in c.connectors.iter_location_connectors(t.location_id):

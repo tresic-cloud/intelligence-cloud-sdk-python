@@ -246,6 +246,50 @@
    "role": "reseller_admin",
    "summary": "Create a location webhook"
   },
+  "createMyWebhook": {
+   "body": {
+    "required": true,
+    "schema": {
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "events": {
+       "items": {
+        "$ref": "#/components/schemas/OutboundWebhookEvent"
+       },
+       "type": "array"
+      },
+      "receiver_drops_duplicates": {
+       "type": "boolean"
+      },
+      "url": {
+       "format": "uri",
+       "type": "string"
+      }
+     },
+     "required": [
+      "url",
+      "events"
+     ],
+     "type": "object"
+    }
+   },
+   "headers": [],
+   "method": "POST",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/me/webhooks",
+   "path_params": [],
+   "query": {},
+   "responses": {
+    "201": {
+     "$ref": "#/components/schemas/OutboundWebhookResponse"
+    }
+   },
+   "role": "frontline_user",
+   "summary": "Create your own personal webhook"
+  },
   "createUserGroup": {
    "body": {
     "required": true,
@@ -284,6 +328,53 @@
    },
    "role": "reseller_admin",
    "summary": "Create a group"
+  },
+  "createUserWebhook": {
+   "body": {
+    "required": true,
+    "schema": {
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "events": {
+       "items": {
+        "$ref": "#/components/schemas/OutboundWebhookEvent"
+       },
+       "type": "array"
+      },
+      "receiver_drops_duplicates": {
+       "type": "boolean"
+      },
+      "url": {
+       "format": "uri",
+       "type": "string"
+      }
+     },
+     "required": [
+      "url",
+      "events"
+     ],
+     "type": "object"
+    }
+   },
+   "headers": [],
+   "method": "POST",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/locations/{locationId}/users/{userId}/webhooks",
+   "path_params": [
+    "locationId",
+    "userId"
+   ],
+   "query": {},
+   "responses": {
+    "201": {
+     "$ref": "#/components/schemas/OutboundWebhookResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Create a personal webhook for a person"
   },
   "createWebhookSigningSecret": {
    "body": null,
@@ -1839,6 +1930,23 @@
    "role": "reseller_admin",
    "summary": "List a location's webhooks"
   },
+  "listMyWebhooks": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/me/webhooks",
+   "path_params": [],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/OutboundWebhookList"
+    }
+   },
+   "role": "frontline_user",
+   "summary": "List your own webhooks"
+  },
   "listProducts": {
    "body": null,
    "headers": [],
@@ -2088,6 +2196,26 @@
    },
    "role": "reseller_admin",
    "summary": "A user's products"
+  },
+  "listUserWebhooks": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "webhooks",
+   "paged": false,
+   "path": "/locations/{locationId}/users/{userId}/webhooks",
+   "path_params": [
+    "locationId",
+    "userId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/OutboundWebhookList"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "List a person's webhooks"
   },
   "listVerticals": {
    "body": null,
@@ -3564,6 +3692,9 @@
      ],
      "type": "object"
     },
+    "content": {
+     "type": "string"
+    },
     "is_test": {
      "type": "boolean"
     },
@@ -3587,6 +3718,15 @@
     "location_id": {
      "format": "uuid",
      "type": "string"
+    },
+    "recipient": {
+     "properties": {
+      "user_id": {
+       "format": "uuid",
+       "type": "string"
+      }
+     },
+     "type": "object"
     },
     "summary": {
      "properties": {
@@ -5568,6 +5708,193 @@
    ],
    "type": "object"
   },
+  "FirstAlertTriggeredEvent": {
+   "properties": {
+    "alert": {
+     "properties": {
+      "created_at": {
+       "format": "date-time",
+       "type": "string"
+      },
+      "id": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "link": {
+       "format": "uri",
+       "type": "string"
+      },
+      "rule_name": {
+       "type": "string"
+      },
+      "rules": {
+       "items": {
+        "properties": {
+         "id": {
+          "format": "uuid",
+          "type": "string"
+         },
+         "matched": {
+          "items": {
+           "type": "string"
+          },
+          "type": "array"
+         },
+         "name": {
+          "type": "string"
+         },
+         "priority": {
+          "enum": [
+           "high",
+           "medium",
+           "low"
+          ],
+          "type": "string"
+         }
+        },
+        "type": "object"
+       },
+       "type": "array"
+      },
+      "status": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "status",
+      "created_at",
+      "link",
+      "rule_name",
+      "rules"
+     ],
+     "type": "object"
+    },
+    "call": {
+     "properties": {
+      "callee_name": {
+       "type": "string"
+      },
+      "callee_number": {
+       "type": "string"
+      },
+      "caller_name": {
+       "type": "string"
+      },
+      "caller_number": {
+       "type": "string"
+      },
+      "direction": {
+       "type": "string"
+      },
+      "duration_seconds": {
+       "type": "integer"
+      },
+      "id": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "started_at": {
+       "format": "date-time",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "direction",
+      "duration_seconds",
+      "started_at"
+     ],
+     "type": "object"
+    },
+    "content": {
+     "type": "string"
+    },
+    "is_test": {
+     "type": "boolean"
+    },
+    "keywords": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "location": {
+     "properties": {
+      "company_id": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "connector_id": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "id": {
+       "format": "uuid",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "recipient": {
+     "properties": {
+      "user_id": {
+       "format": "uuid",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "sentiment": {
+     "properties": {
+      "label": {
+       "type": "string"
+      },
+      "score": {
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    },
+    "summary": {
+     "properties": {
+      "subject": {
+       "type": "string"
+      },
+      "text": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "timestamp": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "topics": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "type": {
+     "type": "string"
+    },
+    "version": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "version",
+    "type",
+    "is_test",
+    "timestamp",
+    "location",
+    "alert",
+    "call"
+   ],
+   "type": "object"
+  },
   "GroupMembershipList": {
    "properties": {
     "data": {
@@ -7472,8 +7799,7 @@
    "$ref": "#/components/schemas/AfterCallSummaryEvent"
   },
   "firstAlert": {
-   "additionalProperties": true,
-   "type": "object"
+   "$ref": "#/components/schemas/FirstAlertTriggeredEvent"
   }
  }
 }
