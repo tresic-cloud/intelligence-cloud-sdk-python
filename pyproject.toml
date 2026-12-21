@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "intelligence-cloud"
-version = "0.5.0"
+version = "0.6.0"
 description = "Python client for the Intelligence Cloud partner API: customer lifecycle and conversation intelligence."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -44,4 +44,6 @@ filterwarnings = [
   "ignore:mfa_off is deprecated:DeprecationWarning",
   # Older tests use the After Call automation methods on purpose; test_outbound_webhooks.py checks the warnings.
   "ignore:client\\.(webhooks|intelligence)\\.[a-z_]+_after_call_webhook is deprecated:DeprecationWarning",
+  # The same for the First Alert configuration's webhook methods; test_first_alert_personal_webhooks.py checks them.
+  "ignore:client\\.(first_alert|intelligence)\\.[a-z_]+_first_alert_webhook is deprecated:DeprecationWarning",
 ]

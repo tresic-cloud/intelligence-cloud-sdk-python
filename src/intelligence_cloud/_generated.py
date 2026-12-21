@@ -539,6 +539,22 @@ class WebhooksAPI(Namespace):
         """Create a location webhook. `POST /locations/{locationId}/webhooks` (reseller_admin)."""
         return self._c._call('createLocationWebhook', path={'locationId': location_id}, query={}, body=body)
 
+    def list_user_webhooks(self, location_id: str, user_id: str) -> Any:
+        """List a person's webhooks. `GET /locations/{locationId}/users/{userId}/webhooks` (reseller_admin)."""
+        return self._c._call('listUserWebhooks', path={'locationId': location_id, 'userId': user_id}, query={}, body=None)
+
+    def create_user_webhook(self, location_id: str, user_id: str, body: Mapping[str, Any]) -> Any:
+        """Create a personal webhook for a person. `POST /locations/{locationId}/users/{userId}/webhooks` (reseller_admin)."""
+        return self._c._call('createUserWebhook', path={'locationId': location_id, 'userId': user_id}, query={}, body=body)
+
+    def list_my_webhooks(self) -> Any:
+        """List your own webhooks. `GET /me/webhooks` (frontline_user)."""
+        return self._c._call('listMyWebhooks', path={}, query={}, body=None)
+
+    def create_my_webhook(self, body: Mapping[str, Any]) -> Any:
+        """Create your own personal webhook. `POST /me/webhooks` (frontline_user)."""
+        return self._c._call('createMyWebhook', path={}, query={}, body=body)
+
     def get_webhook(self, webhook_id: str) -> Any:
         """Read a webhook. `GET /webhooks/{webhookId}` (reseller_admin)."""
         return self._c._call('getWebhook', path={'webhookId': webhook_id}, query={}, body=None)

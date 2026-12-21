@@ -15,7 +15,7 @@ import httpx
 from . import _generated as g
 from ._base import unwrap
 from ._spec import is_uuid
-from ._deprecation import deprecated_after_call
+from ._deprecation import deprecated_after_call, deprecated_first_alert
 from .errors import (
     ConflictError,
     NetworkError,
@@ -228,6 +228,22 @@ class ConnectorsAPI(g.ConnectorsAPI):
 
 
 class FirstAlertAPI(g.FirstAlertAPI):
+    """First Alert rules, monitored numbers and notification settings.
+
+    The First Alert configuration's ``webhook_url`` field is deprecated: the First Alert location address
+    is a webhook carrying ``first_alert_triggered`` on ``client.webhooks`` (``list_location_webhooks``,
+    ``create_location_webhook``, ``update_webhook``, ``test_webhook``). ``save_first_alert_config`` still
+    replaces the whole configuration, so the monitored-number helpers keep sending the saved address.
+    ``test_first_alert_webhook`` is deprecated (removed no sooner than 90 days after the notice, in a
+    new major SDK version)."""
+
+    def test_first_alert_webhook(self, location_id: str, body: Mapping[str, Any]) -> Any:
+        """Deprecated: use ``client.webhooks.test_webhook(webhook_id)`` on the webhook carrying
+        ``first_alert_triggered``."""
+        deprecated_first_alert("client.first_alert.test_first_alert_webhook",
+                               "client.webhooks.test_webhook(webhook_id)")
+        return super().test_first_alert_webhook(location_id, body)
+
     def _config(self, location_id: str) -> Dict[str, Any]:
         return unwrap(self.get_first_alert_config(location_id)) or {}
 
@@ -389,7 +405,9 @@ def _secret_id_from_location(location: Optional[str], webhook_id: str) -> Option
 
 class WebhooksAPI(g.WebhooksAPI):
     """Outbound webhooks: one webhook model for every event the platform sends (``list_location_webhooks``,
-    ``create_location_webhook``, ``get_webhook``, ``update_webhook``, ``delete_webhook``), their Standard
+    ``create_location_webhook``, ``get_webhook``, ``update_webhook``, ``delete_webhook``), a person's
+    personal webhooks (``list_user_webhooks``, ``create_user_webhook``; and, signed in as that person,
+    ``list_my_webhooks``, ``create_my_webhook``, which no API key may call), their Standard
     Webhooks signing secrets (``list_webhook_signing_secrets``, ``create_webhook_signing_secret``,
     ``get_webhook_signing_secret``), test sends (``test_webhook``) and the delivery log
     (``list_webhook_deliveries`` / ``iter_webhook_deliveries``, ``get_webhook_delivery``,

@@ -46,7 +46,8 @@ DEFAULT_APP_URL = "https://app.intelligence.cloud"  # the app's own address; pro
 SANITIZED_ERRORS = {"testConnector", "testFirstAlertWebhook", "testAfterCallWebhook"}
 # Replies that carry a webhook address or a signing secret: returned as dicts that print with both hidden.
 REDACTED_RESPONSES = {"listLocationWebhooks", "createLocationWebhook", "getWebhook", "updateWebhook",
-                      "createWebhookSigningSecret", "getWebhookSigningSecret"}
+                      "createWebhookSigningSecret", "getWebhookSigningSecret",
+                      "listUserWebhooks", "createUserWebhook", "listMyWebhooks", "createMyWebhook"}
 # Endpoints whose 409 is the extension-conflict check. The SDK replaces its text with a fixed message.
 EXTENSION_CONFLICT_OPS = {"setUserNumberMappings", "updateUserAfterCallSettings"}
 RETRY_METHODS = {"GET", "PUT", "PATCH", "DELETE"}

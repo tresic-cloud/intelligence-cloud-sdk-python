@@ -58,6 +58,42 @@ class AfterCallLocation:
 
 
 @dataclass
+class EventRecipient:
+    """The person a personal webhook belongs to (``recipient`` in the body). A location webhook's events
+    carry none."""
+
+    user_id: str
+
+
+@dataclass
+class FirstAlertRule:
+    """One rule that fired (``alert.rules`` in the body, highest priority first). ``matched`` lists the
+    conditions that matched, for example ``Sentiment < -40``; it is empty in a restricted body."""
+
+    id: Optional[str] = None
+    name: Optional[str] = None
+    priority: Optional[str] = None  # critical, high, medium or low
+    matched: List[str] = field(default_factory=list)
+
+
+CONTENT_FULL = "full"
+CONTENT_RESTRICTED = "restricted"
+
+
+def _content(body: Mapping[str, Any]) -> str:
+    """The body's ``content`` marker: ``restricted`` when the company's email content policy is restricted
+    (personal webhooks only), ``full`` when absent. A value this SDK does not know is passed on as is."""
+    v = body.get("content")
+    return v if isinstance(v, str) and v else CONTENT_FULL
+
+
+def _recipient(body: Mapping[str, Any]) -> Optional[EventRecipient]:
+    r = body.get("recipient")
+    uid = r.get("user_id") if isinstance(r, Mapping) else None
+    return EventRecipient(user_id=uid) if isinstance(uid, str) and ID_RE.fullmatch(uid) else None
+
+
+@dataclass
 class AfterCallEvent:
     """An ``end_of_call_summary`` event. Fetch full detail with ``client.intelligence.get_call(event.call.id)``."""
 
@@ -70,6 +106,16 @@ class AfterCallEvent:
     location: AfterCallLocation
     summary: Optional[AfterCallSummary] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
+    # A personal webhook's events name their person; a location webhook's carry none.
+    recipient: Optional[EventRecipient] = None
+    # "restricted" for a personal webhook of a company whose email content policy is restricted: no names,
+    # numbers or summary. "full" otherwise.
+    content: str = CONTENT_FULL
+
+    @property
+    def restricted(self) -> bool:
+        """True when the body is the restricted form (``content == "restricted"``)."""
+        return self.content == CONTENT_RESTRICTED
 
 
 @dataclass
@@ -129,7 +175,9 @@ def parse_after_call_event(body: Union[bytes, str, Mapping[str, Any]],
     The same rule in every SDK: the event is refused exactly when a field the published schema marks
     required (version, type, is_test, location_id, timestamp, call, location; call.id, call.call_type,
     call.duration_seconds, call.call_date) is missing or has the wrong JSON type. Other fields may be
-    absent, and are None when they have the wrong type. A ``type`` other than "end_of_call_summary" is
+    absent, and are None when they have the wrong type. A personal webhook's event also carries
+    ``recipient`` (its person) and, for a company whose email content policy is restricted,
+    ``content == "restricted"`` (no names, numbers or summary). A ``type`` other than "end_of_call_summary" is
     an :class:`UnknownEvent`. ``call_date`` and ``timestamp`` are None when their text is not a date.
 
     Returns :class:`AfterCallEvent`, or :class:`UnknownEvent` for any other event type (answer 2xx and
@@ -189,6 +237,8 @@ def parse_after_call_event(body: Union[bytes, str, Mapping[str, Any]],
             key_points=_str_list(summary, "key_points"), action_items=_str_list(summary, "action_items"),
         ) if isinstance(summary, dict) else None,
         raw=data,
+        recipient=_recipient(data),
+        content=_content(data),
     )
 
 
@@ -202,7 +252,14 @@ class FirstAlertEvent:
     128) under ``alert_id``, else ``alert.id``, else ``id``; the first of these present decides. Rule, location, call and time are read from the shapes seen today
     (``rule_name``/``rule.name``/``rule``/``alert_name``, ``location_id``/``location.id``,
     ``call_id``/``call.id``, ``timestamp``/``fired_at``/``created_at``) and are None when absent. ``raw`` is
-    the whole payload as received, for anything the parser does not read yet."""
+    the whole payload as received, for anything the parser does not read yet.
+
+    The event body (``type`` ``first_alert_triggered``) also carries every rule that fired, highest
+    priority first (``rules``; ``rule`` is the first one's name), the person a personal webhook belongs
+    to (``recipient``; None on a location webhook) and the ``content`` marker: ``restricted`` for a
+    personal webhook of a company whose email content policy is restricted (no names, numbers, matched
+    conditions, sentiment, summary, keywords or topics), else ``full``. An older body without them reads
+    as no rules, no recipient and ``full``."""
 
     alert_id: str
     rule: Optional[str] = None
@@ -211,6 +268,14 @@ class FirstAlertEvent:
     timestamp: Optional[datetime] = None
     is_test: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
+    rules: List[FirstAlertRule] = field(default_factory=list, repr=False)
+    recipient: Optional[EventRecipient] = field(default=None, repr=False)
+    content: str = field(default=CONTENT_FULL, repr=False)
+
+    @property
+    def restricted(self) -> bool:
+        """True when the body is the restricted form (``content == "restricted"``)."""
+        return self.content == CONTENT_RESTRICTED
 
     def __repr__(self) -> str:
         when = self.timestamp.isoformat() if self.timestamp else None
@@ -224,6 +289,17 @@ def _first_str(*values: Any) -> Optional[str]:
         if isinstance(v, str) and v.strip():
             return v.strip()
     return None
+
+
+def _rules(alert: Mapping[str, Any]) -> List[FirstAlertRule]:
+    """``alert.rules`` in the order sent (highest priority first). Entries that are not objects are
+    skipped; a field of the wrong type, or an empty string, reads as None; ``matched`` keeps its strings."""
+    rules = alert.get("rules")
+    if not isinstance(rules, list):
+        return []
+    return [FirstAlertRule(id=_first_str(r.get("id")), name=_first_str(r.get("name")),
+                           priority=_first_str(r.get("priority")), matched=_str_list(r, "matched"))
+            for r in rules if isinstance(r, Mapping)]
 
 
 
@@ -456,6 +532,9 @@ def parse_first_alert_event(body: Union[bytes, str, Mapping[str, Any]],
         timestamp=when,
         is_test=data.get("is_test") is True,
         raw=dict(data),
+        rules=_rules(alert),
+        recipient=_recipient(data),
+        content=_content(data),
     )
 
 

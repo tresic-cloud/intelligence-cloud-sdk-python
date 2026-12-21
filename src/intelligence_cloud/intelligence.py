@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Sequence,
 
 from . import _spec
 from ._base import Namespace, Page, unwrap
-from ._deprecation import deprecated_after_call, quiet
+from ._deprecation import deprecated_after_call, deprecated_first_alert, quiet
 from ._redact import RedactedDict, SecretURL
 from .errors import FrontlineRequiredError, InvalidRequestError
 
@@ -303,11 +303,22 @@ class Intelligence(Namespace):
         return WebhookTestResult(bool(data.get("success")), data.get("http_status"))
 
     def get_first_alert_webhook(self, location_id: str) -> Optional[str]:
-        """The First Alert location webhook URL, or None."""
+        """The First Alert location webhook URL, or None.
+
+        Deprecated: use ``client.webhooks.list_location_webhooks(location_id)`` and take the webhook whose
+        ``events`` include ``first_alert_triggered``."""
+        deprecated_first_alert("client.intelligence.get_first_alert_webhook",
+                               "client.webhooks.list_location_webhooks(location_id)")
         return (unwrap(self._c.first_alert.get_first_alert_config(location_id)) or {}).get("webhook_url")
 
     def set_first_alert_webhook(self, location_id: str, url: Optional[str]) -> Dict[str, Any]:
-        """Set (or clear with None) the First Alert location webhook. Monitored numbers are kept."""
+        """Set (or clear with None) the First Alert location webhook. Monitored numbers are kept.
+
+        Deprecated: use ``client.webhooks.create_location_webhook(location_id, {"url": ..., "events":
+        ["first_alert_triggered"]})``, ``update_webhook(webhook_id, ...)`` or ``delete_webhook(webhook_id)``."""
+        deprecated_first_alert("client.intelligence.set_first_alert_webhook",
+                               "client.webhooks.create_location_webhook(location_id, body), "
+                               "update_webhook(webhook_id, body) or delete_webhook(webhook_id)")
         _spec.check_path_value(location_id, "location_id")
         if url is not None:
             _https(url)
@@ -321,13 +332,20 @@ class Intelligence(Namespace):
         return unwrap(fa.save_first_alert_config(location_id, RedactedDict(webhook_url=url, connector_mappings=mappings)))
 
     def test_first_alert_webhook(self, location_id: str, url: Optional[str] = None) -> WebhookTestResult:
-        """Send a test to ``url`` (default: the saved URL)."""
-        target = url or self.get_first_alert_webhook(location_id)
+        """Send a test to ``url`` (default: the saved URL).
+
+        Deprecated: use ``client.webhooks.test_webhook(webhook_id)``: it sends the real event's shape,
+        signed."""
+        deprecated_first_alert("client.intelligence.test_first_alert_webhook",
+                               "client.webhooks.test_webhook(webhook_id)")
+        with quiet():
+            target = url or self.get_first_alert_webhook(location_id)
         if not target:
             raise InvalidRequestError("No First Alert webhook URL is set for this location")
         _https(target)
         target = SecretURL(target)
-        data = unwrap(self._c.first_alert.test_first_alert_webhook(location_id, RedactedDict(url=target))) or {}
+        with quiet():
+            data = unwrap(self._c.first_alert.test_first_alert_webhook(location_id, RedactedDict(url=target))) or {}
         return WebhookTestResult(bool(data.get("success")), data.get("status_code"))
 
 

@@ -5,7 +5,7 @@ Python client for the Intelligence Cloud partner API. It covers both jobs:
 - **Customers** with an administrator login: the account layer (`client.accounts`) creates and maintains a customer on Base User and Base Manager licenses, beside one method per API operation (companies, locations, users, products, connectors, First Alert, Insights Hub).
 - **Conversations** with a user login: the conversation layer (`client.conversations`) gives a signed-in person their own calls, tasks and alerts; `client.intelligence` reads calls, transcripts, recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.5.0. Python 3.10 or later. One dependency: `httpx` (0.27 or later). Changes: `CHANGELOG.md`.
+Version 0.6.0. Python 3.10 or later. One dependency: `httpx` (0.27 or later). Changes: `CHANGELOG.md`.
 
 SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
@@ -30,7 +30,7 @@ The examples are not in the wheel. They ship in the source distribution (`pip do
 
 **Customer and user management uses an API key.** `Client(api_key=...)`, or `Client()` with the key in the `IC_API_KEY` environment variable, sends the key on every request: there is no sign-in, token or renewal. A key acts as the user it belongs to, with that user's permissions; the account layer needs a full-access key that belongs to a reseller admin. To get a key, email support@tresic.cloud.
 
-**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.5.0 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) are available with the user's own key: a frontline user (for example your integration user) creates their own API key on the web app's API Keys page, and that key acts exactly as they do, conversation data included (calls, transcripts, tasks, alerts, Insights). A frontline user's email and password still work for conversation reads until 31 March 2027 (deprecated); such a user's company needs MFA off for it (ask support@tresic.cloud).
+**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.6.0 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) are available with the user's own key: a frontline user (for example your integration user) creates their own API key on the web app's API Keys page, and that key acts exactly as they do, conversation data included (calls, transcripts, tasks, alerts, Insights). A frontline user's email and password still work for conversation reads until 31 March 2027 (deprecated); such a user's company needs MFA off for it (ask support@tresic.cloud).
 
 Use one client per credential:
 
@@ -43,7 +43,7 @@ Use one client per credential:
 **With an API key:**
 
 - A 401 is final (`AuthError`, code `API_KEY_INVALID`: the key is not valid, has expired, was revoked or its user was deactivated). The client never retries it. A revoked key stops working within 30 seconds.
-- A request no key may make raises `ApiKeyNotAllowedError`; `.operation` names it (`"PATCH /companies/{companyId}"`). The client raises it before sending for the ones it knows: sign-in and the MFA settings (`mfa_enforced` on `update_company`, `get_companies_mfa_summary`). Other refusals (today `list_products` and `list_connector_types`) come from the platform's answer. `login()` and `logout()` raise `InvalidRequestError`.
+- A request no key may make raises `ApiKeyNotAllowedError`; `.operation` names it (`"PATCH /companies/{companyId}"`). The client raises it before sending for the ones it knows: sign-in, the MFA settings (`mfa_enforced` on `update_company`, `get_companies_mfa_summary`) and a person's own webhooks (`list_my_webhooks`, `create_my_webhook`). Other refusals (today `list_products` and `list_connector_types`) come from the platform's answer. `login()` and `logout()` raise `InvalidRequestError`.
 - The key is checked for shape and checksum when the client is built (`InvalidRequestError`, which never shows the key). Nothing is trimmed: a copied newline fails the check.
 - The key never appears in `repr(client)` or any error: `icl_` keys are shown as `icl_live_<id>_[REDACTED]`. `client.auth_method` is `"api_key"` or `"password"`.
 - Keep the key in a secrets manager, one key per system. Never put it in source code, a repository, a ticket, chat or email. If it may have been exposed, email support@tresic.cloud to have it revoked at once.
@@ -242,7 +242,7 @@ Every API operation is a method named after its `operationId` in snake case, gro
 | `client.locations` | `list_verticals`, `list_company_locations` / `iter_company_locations`, `create_location`, `get_location`, `update_location`, `deactivate_location`, `reactivate_location`; helpers `add_products`, `remove_products`, `find_location` |
 | `client.groups` | `list_user_groups` / `iter_user_groups`, `create_user_group`, `get_user_group`, `update_user_group`, `delete_user_group`, `get_user_group_membership`, `set_user_group_membership`; helpers `add_members`, `remove_members`, `add_user_to_groups`, `remove_user_from_groups`, `user_group_ids`, `find_group` |
 | `client.connectors` | `list_connector_types`, `test_connector`, `list_location_connectors` / `iter_location_connectors`, `create_connector`, `get_connector`, `update_connector`, `deactivate_connector`, `reactivate_connector`, `list_company_connectors` / `iter_company_connectors`; helpers `wait_for_status`, `find_connector` |
-| `client.first_alert` | `list_alert_rules` / `iter_alert_rules`, `create_alert_rule`, `get_alert_rule`, `update_alert_rule`, `delete_alert_rule`, `duplicate_alert_rule`, `get_first_alert_config`, `save_first_alert_config`, `test_first_alert_webhook`, `get_alert_notification_preferences`, `set_alert_email_preferences`, `set_alert_digest_preferences`; helpers `add_monitored_numbers`, `remove_monitored_numbers`, `set_monitored_numbers`, `add_rule_groups`, `remove_rule_groups`, `find_rule` |
+| `client.first_alert` | `list_alert_rules` / `iter_alert_rules`, `create_alert_rule`, `get_alert_rule`, `update_alert_rule`, `delete_alert_rule`, `duplicate_alert_rule`, `get_first_alert_config`, `save_first_alert_config` (its `webhook_url` field deprecated), `test_first_alert_webhook` (deprecated), `get_alert_notification_preferences`, `set_alert_email_preferences`, `set_alert_digest_preferences`; helpers `add_monitored_numbers`, `remove_monitored_numbers`, `set_monitored_numbers`, `add_rule_groups`, `remove_rule_groups`, `find_rule` |
 | `client.insights_hub` | `get_insights_hub_setup`, `save_insights_hub_setup`, `update_insights_hub_setup`, `get_insights_hub_config`, `update_insights_hub_config`, `get_user_insights_hub_access`; helpers `add_numbers`, `remove_numbers`, `set_numbers`, `add_groups`, `remove_groups` |
 | `client.users` | `list_company_users` / `iter_company_users`, `create_company_user`, `get_company_user`, `update_company_user`, `deactivate_company_user`, `reactivate_company_user`, `resend_invitation`, `reset_password`, `get_user_number_mappings`, `set_user_number_mappings`, `list_location_users` / `iter_location_users`, `get_location_user`; helpers `find_user_by_email`, `add_locations`, `remove_locations`, `user_numbers`, `add_numbers`, `remove_numbers`, `set_numbers` |
 | `client.after_call_settings` | `get_user_after_call_settings`, `update_user_after_call_settings` |
@@ -251,13 +251,13 @@ Every API operation is a method named after its `operationId` in snake case, gro
 | `client.alerts` | `list_alerts` / `iter_alerts`, `get_alerts_dashboard` |
 | `client.tasks` | `list_tasks` / `iter_tasks` |
 | `client.insights` | `get_insights_dashboard`, `list_topic_calls` / `iter_topic_calls` |
-| `client.webhooks` | `list_location_webhooks`, `create_location_webhook`, `get_webhook`, `update_webhook`, `delete_webhook`, `list_webhook_signing_secrets`, `create_webhook_signing_secret`, `get_webhook_signing_secret`, `test_webhook`, `list_webhook_deliveries` / `iter_webhook_deliveries`, `get_webhook_delivery`, `resend_webhook_delivery`; deprecated: `get_after_call_webhook`, `save_after_call_webhook`, `test_after_call_webhook` |
-| `client.intelligence` | `whoami`, `require_frontline`, `search_calls` / `iter_calls`, `get_call`, `get_transcript`, `get_recording_url`, `search_alerts` / `iter_alerts`, `get_alert(alert_id, with_call=False)`, `get_alerts_dashboard`, `list_tasks` / `iter_tasks`, `get_insights_dashboard`, `list_topic_calls` / `iter_topic_calls`, `get_after_call_webhook`, `set_after_call_webhook`, `test_after_call_webhook` (these three deprecated), `get_first_alert_webhook`, `set_first_alert_webhook`, `test_first_alert_webhook` |
+| `client.webhooks` | `list_location_webhooks`, `create_location_webhook`, `list_user_webhooks`, `create_user_webhook`, `list_my_webhooks`, `create_my_webhook`, `get_webhook`, `update_webhook`, `delete_webhook`, `list_webhook_signing_secrets`, `create_webhook_signing_secret`, `get_webhook_signing_secret`, `test_webhook`, `list_webhook_deliveries` / `iter_webhook_deliveries`, `get_webhook_delivery`, `resend_webhook_delivery`; deprecated: `get_after_call_webhook`, `save_after_call_webhook`, `test_after_call_webhook` |
+| `client.intelligence` | `whoami`, `require_frontline`, `search_calls` / `iter_calls`, `get_call`, `get_transcript`, `get_recording_url`, `search_alerts` / `iter_alerts`, `get_alert(alert_id, with_call=False)`, `get_alerts_dashboard`, `list_tasks` / `iter_tasks`, `get_insights_dashboard`, `list_topic_calls` / `iter_topic_calls`, `get_after_call_webhook`, `set_after_call_webhook`, `test_after_call_webhook`, `get_first_alert_webhook`, `set_first_alert_webhook`, `test_first_alert_webhook` (these six deprecated) |
 | `client.accounts` | see "Account layer" |
 | `client.conversations` | see "Conversation layer" |
 | `client` | `login`, `logout`, `close` |
 
-Module level: `verify_webhook`, `parse_after_call_event`, `parse_first_alert_event`, `UnknownEvent`, `MAX_EVENT_BYTES`, `mask_number`, `Deduplicator`, `FileTokenStore`, `unwrap`, `Page`, the error classes and the spec dataclasses.
+Module level: `verify_webhook`, `parse_after_call_event`, `parse_first_alert_event` (with `FirstAlertRule` and `EventRecipient`), `UnknownEvent`, `MAX_EVENT_BYTES`, `mask_number`, `Deduplicator`, `FileTokenStore`, `unwrap`, `Page`, the error classes and the spec dataclasses.
 
 ### Rules the SDK applies for you
 
@@ -338,7 +338,7 @@ Webhooks are how your integration hears about new calls and alerts: the After Ca
 
 ### Configure (admin)
 
-A webhook belongs to a location and names the events it carries (today `end_of_call_summary`, the After Call event). Every request it sends is signed with its **signing secret** (Standard Webhooks), and every delivery is logged and can be resent.
+A webhook belongs to a location, or to a person (a personal webhook, below), and names the events it carries: `end_of_call_summary` (the After Call event) and `first_alert_triggered` (the First Alert event). Every request it sends is signed with its **signing secret** (Standard Webhooks), and every delivery is logged and can be resent.
 
 ```python
 hook = unwrap(admin.webhooks.create_location_webhook(location_id, {
@@ -362,11 +362,14 @@ for d in admin.webhooks.iter_webhook_deliveries(hook["id"], status="failed"):
         admin.webhooks.resend_webhook_delivery(hook["id"], d["id"])
 admin.webhooks.get_webhook_delivery(hook["id"], delivery_id)        # the delivery and its attempts
 
-admin.intelligence.set_first_alert_webhook(location_id, f"https://hooks.example.com/ic/alerts/{alert_path_token}")
-admin.intelligence.test_first_alert_webhook(location_id)
+# The First Alert location webhook: every alert at the location whose call involves a monitored number.
+alerts = unwrap(admin.webhooks.create_location_webhook(location_id, {
+    "url": f"https://hooks.example.com/ic/alerts/{alert_path_token}",
+    "events": ["first_alert_triggered"],
+}))
 ```
 
-- One webhook per event at a location: a second `end_of_call_summary` webhook raises `ConflictError`. It receives **every call at the location**. URLs are HTTPS only; private and loopback addresses are refused (`ValidationError`). `first_alert_triggered` is refused (`ValidationError`, code `EVENT_NOT_SUPPORTED`) until First Alert moves onto these routes.
+- One webhook per event at a location: a second `end_of_call_summary` webhook raises `ConflictError`. It receives **every call at the location**. URLs are HTTPS only; private and loopback addresses are refused (`ValidationError`). `first_alert_triggered` is refused (`ValidationError`, code `EVENT_NOT_SUPPORTED`) until your platform has First Alert on these routes; until then keep using the First Alert configuration methods below. A First Alert location webhook needs the `alert_rules:read` scope to read and `alert_rules:update` to change.
 - The key (or login) needs the `calls:write` scope: reseller admins, customer admins, and location admins for their own locations. Frontline and reseller support logins get 403, and a location or webhook outside your login's reach is `NotFoundError`.
 - Replies that carry a webhook address or a signing secret are dicts that print with both hidden (`https://hooks.example.com/***`, `***`): read them by key, never log them.
 - Limits per webhook: 5 new secrets and 20 secret views an hour, one test send every 10 seconds, 30 resends an hour (`RateLimitError`, with `retry_after` on resends). `test_webhook` raises `ApiError` 503 `SIGNING_UNAVAILABLE` when the webhook cannot be signed: nothing is sent unsigned.
@@ -374,7 +377,32 @@ admin.intelligence.test_first_alert_webhook(location_id)
 - `create_webhook_signing_secret` sends an `Idempotency-Key` (pass `idempotency_key=` to choose it: non-blank ASCII without control characters, or `InvalidRequestError` before anything is sent) and is retried like user create. If an earlier try already made the secret and only its answer was lost, the API answers `409 SECRET_ALREADY_CREATED` with the secret's address; the SDK then reads that secret (an audited view) and returns it, without `previous`. Any other 409 is raised as `ConflictError`, whose `.location` holds the `Location` header when there is one.
 - Retries: a failed delivery is tried again on the Standard Webhooks schedule for at least 24 hours (8 to 10 attempts), honouring `Retry-After`. A 3xx (redirects are never followed) and 4xx answers other than 408, 425 and 429 are final. A request that was sent but got no answer is repeated only when `receiver_drops_duplicates` is on.
 - The routes answer `NotFoundError` until your platform has them on: until then keep using the After Call methods below.
-- The First Alert location webhook is still set in the location's First Alert configuration. `set_first_alert_webhook` keeps the monitored numbers.
+- Monitored numbers stay on the First Alert configuration (`client.first_alert.add_monitored_numbers` and the other helpers). Its `webhook_url` field is deprecated: the same address is the location webhook carrying `first_alert_triggered`, and either route shows a change made through the other.
+
+#### Personal webhooks
+
+A frontline user can have their own First Alert and After Call webhooks (`owner.type` `user`). A personal First Alert webhook receives the alerts that user would get by email (a rule of one of their groups fired on a call they were on); a personal After Call webhook receives the calls the user can see. The user's email settings do not apply: the webhook's own `enabled` decides. The same webhook model, secrets, test sends and delivery log as a location webhook.
+
+```python
+# An admin, for a person at one of their locations (calls:read / calls:write, and first-alert:read /
+# first-alert:write for first_alert_triggered). An API key may call these.
+hooks = unwrap(admin.webhooks.list_user_webhooks(location_id, user_id))
+hook = unwrap(admin.webhooks.create_user_webhook(location_id, user_id, {
+    "url": "https://hooks.example.com/ic/people/7f3c...",
+    "events": ["first_alert_triggered"],
+}))
+store_secret(hook["id"], hook["signing_secret"])
+
+# The person themself, signed in: /me/webhooks.
+mine = unwrap(person.webhooks.list_my_webhooks())
+person.webhooks.create_my_webhook({"url": "https://hooks.example.com/ic/me", "events": ["end_of_call_summary"]})
+```
+
+- **Frontline users only.** Creating a personal webhook for a person whose role is not `frontline_user`, or switching one on with `update_webhook(webhook_id, {"enabled": True})`, raises `ValidationError` with `code == "WEBHOOK_OWNER_NOT_ELIGIBLE"` (422). Reading, switching off and deleting stay allowed, so a webhook kept after its person's role changed can be removed; it receives nothing.
+- **`list_my_webhooks` and `create_my_webhook` need a signed-in person**, not an API key: a key is not a person. With an API key the client raises `ApiKeyNotAllowedError` before sending anything (the platform answers 403 `API_KEY_NOT_ALLOWED` the same way). The only sign-in this SDK has besides a key is the deprecated email and password, retired on 31 March 2027: a person normally manages their own webhooks in the web app. A frontline user's own key reads their conversation data but cannot manage their webhooks through these two; an admin's key manages them with `list_user_webhooks` and `create_user_webhook`.
+- One webhook per event per person (`ConflictError`). The same URL saved for both events is two webhooks. Manage each one afterwards with `get_webhook`, `update_webhook`, `delete_webhook`, the signing-secret methods, `test_webhook` and the delivery log; a frontline user may call those on their own personal webhooks.
+- For a company whose email content policy is restricted, a personal webhook receives the restricted body (`content == "restricted"`, see "Receive First Alert"). A location webhook always receives the full body.
+- The routes answer `NotFoundError` until your platform has them on.
 
 **Deprecated: the After Call automation methods.** `client.webhooks.get_after_call_webhook`, `save_after_call_webhook` and `test_after_call_webhook`, and `client.intelligence.get_after_call_webhook`, `set_after_call_webhook` and `test_after_call_webhook`, still work and read and write the same webhook as the new routes, but each call issues a `DeprecationWarning`. The platform removes their routes no sooner than **5 April 2027** (its replies carry `Deprecation` and `Sunset` headers); a major SDK version removes the methods then.
 
@@ -384,7 +412,15 @@ admin.intelligence.test_first_alert_webhook(location_id)
 | `save_after_call_webhook(location_id, {"webhook_url", "enabled"})`, `set_after_call_webhook(location_id, url, enabled)` | `create_location_webhook(location_id, {"url", "events": ["end_of_call_summary"], "enabled"})`, or `update_webhook(webhook_id, {"url", "enabled"})` |
 | `test_after_call_webhook(location_id)` | `test_webhook(webhook_id)` (its reply is `status`, `http_status`, `duration_ms`, `error_class`) |
 
-`accounts.offboard_customer` still pauses the webhook through the old route, without a warning, so it works on every platform until the removal.
+**Deprecated: the First Alert configuration's webhook methods.** `client.intelligence.get_first_alert_webhook`, `set_first_alert_webhook` and `test_first_alert_webhook`, and `client.first_alert.test_first_alert_webhook` (the `test-webhook` route), still work and read and write the same address as the webhook routes, but each call issues a `DeprecationWarning`. The `webhook_url` field of `get_first_alert_config` / `save_first_alert_config` is deprecated too; those methods stay for the monitored numbers. They are removed no sooner than 90 days after the notice, in a new major SDK version.
+
+| Deprecated | Use |
+|---|---|
+| `get_first_alert_webhook(location_id)` | `list_location_webhooks(location_id)`: the webhook whose `events` include `first_alert_triggered` |
+| `set_first_alert_webhook(location_id, url)` | `create_location_webhook(location_id, {"url", "events": ["first_alert_triggered"]})`, `update_webhook(webhook_id, {"url"})`, or `delete_webhook(webhook_id)` to clear it |
+| `test_first_alert_webhook(location_id)`, `first_alert.test_first_alert_webhook(location_id, {"url"})` | `test_webhook(webhook_id)`: it sends the real event's shape, signed |
+
+`accounts.offboard_customer` still pauses the After Call webhook and clears the First Alert address through the old routes, without a warning, so it works on every platform until the removal.
 
 ### Verify the signature
 
@@ -413,6 +449,7 @@ if already_processed(webhook_id):                # the same on every retry and r
 - Check the signature first (above). Until signing is on for your platform, and as a second check afterwards, use HTTPS and put a token of at least 32 random characters in the path, one per location, read from your secret store: `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Compare it in constant time (`hmac.compare_digest` on bytes). Treat the URL as a secret and keep it out of proxy, load balancer and APM logs.
 - Answer 2xx within 2 seconds and do the work afterwards. Redirects count as failures. Delivery is retried for at least 24 hours once your platform has the delivery queue on (before that: 3 tries, then dropped); a delivery keeps its `webhook-id` on every retry and resend.
 - `parse_after_call_event` refuses bodies over 256 KB (`PayloadTooLargeError`: answer 413) and returns `UnknownEvent` for event types it doesn't handle: answer 2xx and ignore them. It refuses an event (`WebhookPayloadError`: answer 400) exactly when a field the published schema marks required is missing or has the wrong JSON type (`version`, `type`, `is_test`, `location_id`, `timestamp`, `call` with `id`, `call_type`, `duration_seconds`, `call_date`, and `location`); other fields may be absent and read as None when they have the wrong type; unknown fields are dropped; an integer is a whole-number JSON number. `call_date` and `timestamp` read as None when their text is not a date. Answer 404 for a wrong token.
+- A personal After Call webhook's event is the location event plus `event.recipient` (an `EventRecipient` with `user_id`); a location webhook's event has `recipient` None. For a company whose email content policy is restricted, a personal webhook's event has `event.content == "restricted"` (`event.restricted` is True): no caller or callee names or numbers and no summary. Otherwise `content` is `"full"`.
 - Treat an event as a notification. Before you write anything from it into another system, read the call with `get_call(event.call.id)` using your frontline integration user; a `NotFoundError` means drop the event.
 - **Store by call id and upsert.** The same call can arrive again (retries, calls with several legs), and **a later delivery can carry newer data**: it replaces the earlier one. Store each delivery durably under `upsert_key(event)` (the call id) before acknowledging. Never drop a delivery because its call id was seen before.
 - **Check, compare, store, remember.** `Deduplicator.seen(event)` only checks whether this exact delivery was remembered; `remember(event)` records it and is called **after** your durable write. In order: parse → if `seen(event)`: answer 2xx → load what is stored under `upsert_key(event)` → if `is_older(event, stored)`: `remember(event)` and answer 2xx without storing → else upsert → `remember(event)` → answer 2xx. If the write fails, answer 5xx and do not remember: the sender's retry is then processed. `is_older` compares the events' own `timestamp` fields (false when either has none). **Ordering relies on the event's timestamp; when two deliveries carry the same timestamp, the later arrival wins.** Without the comparison, a v1 that failed to store and is retried after v2 was stored would overwrite newer data with older. An exact re-delivery is the same event type, location and call id with the same content: the SHA-256 of the **RFC 8785 (JSON Canonicalization Scheme)** form of the event as the SDK reads it (numbers as doubles, keys in UTF-16 order), because the payload carries no version marker. A later delivery with newer data is not seen. Bodies that are not I-JSON (duplicate keys, NaN, a lone surrogate) are refused with `WebhookPayloadError`. Two things follow: two identical deliveries arriving at the same moment can both be "not seen" (harmless, because storing is an upsert by call id); and a delivery that differs only in a field the SDK does not document counts as a re-delivery, because the event is read through the published schema before hashing. It takes an event, a parsed body or the raw bytes; a plain id is refused, because an id alone cannot tell newer data apart.
@@ -490,7 +527,15 @@ def after_call(token):
 
 ### Receive First Alert
 
-The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the time. **The First Alert payload is not final yet.** `parse_first_alert_event` returns a `FirstAlertEvent`: `alert_id` (letters, digits, `-` and `_`, at most 128 characters, under `alert_id`, else `alert.id`, else `id`; the first present decides, and anything else is refused), and `rule`, `location_id`, `call_id` and `timestamp` when the delivery carries them in the shapes known today; `raw` holds the whole payload. Take the alert id, answer 2xx at once, then fetch the alert and its call with a login in every alert group:
+The First Alert webhook posts the alert that fired (`type` `first_alert_triggered`): the alert, every rule that fired, the location, the call and the time. `parse_first_alert_event` returns a `FirstAlertEvent`:
+
+- `alert_id` (letters, digits, `-` and `_`, at most 128 characters, under `alert_id`, else `alert.id`, else `id`; the first present decides, and anything else is refused), and `rule` (the highest-priority rule's name, `alert.rule_name`), `location_id`, `call_id` and `timestamp` when the delivery carries them; `raw` holds the whole payload. Bodies in the shape sent before First Alert moved onto the webhook routes parse as they always did.
+- `rules`: a list of `FirstAlertRule` (`id`, `name`, `priority`: `critical`, `high`, `medium` or `low`, and `matched`, the conditions that matched, for example `Sentiment < -40`), highest priority first. Empty when the body has none.
+- `recipient`: an `EventRecipient` (`user_id`) on a personal webhook's event; None on a location webhook's.
+- `content`: `"restricted"` for a personal webhook of a company whose email content policy is restricted, else `"full"` (`event.restricted` is the same as a boolean). A restricted body keeps the alert (id, status, time, link, rule names and priorities) and the call's id, direction, duration and start time, and leaves out names, numbers, matched conditions, sentiment, summary, keywords and topics. Read the alert and call with the API if you need more.
+- Printing the event shows only the alert id and time.
+
+Take the alert id, answer 2xx at once, then fetch the alert and its call with a login in every alert group:
 
 ```python
 @app.post("/ic/alerts/{token}")
@@ -587,6 +632,12 @@ def test_resumes_after_a_stop():
 That table is the whole supported surface; anything else on `FakeAPI` starts with an underscore and may change. `client(transport=...)` is refused. The request log masks secret-named values and shows URL fields (`url`, `webhook_url`, any `*_url`) with their path hidden (`https://hooks.example.com/***`), as the SDK does in its own printed forms and tracebacks.
 
 **Strict mode** (`strict=True`) answers with the API's error shape when a request is not what the published spec defines: an unknown path or method (404); an unknown query parameter, or a query value of the wrong type, outside its enum or range, or not in its format (400); a body missing a required top-level field, carrying a top-level field the spec does not define, or with a top-level value of the wrong JSON type, outside its enum or not in its format, including each item of a top-level list (422). Formats use explicit patterns, the same in every SDK: whole number `-?(0|[1-9][0-9]*)`; date `YYYY-MM-DD` on a real calendar day; date-time RFC 3339 with seconds, `T`, and `Z` or `±HH:MM`; uuid hyphenated, all lower or all upper case. Body enums and formats come from the bundled spec. It does **not** check nested objects, rules that join several fields, or how the platform searches and sorts, and it can only refuse what the spec states (for example the spec gives no list of user roles). Code that passes against it still needs one run against a test company before release.
+
+## Upgrading from 0.5
+
+- Nothing breaks. `FirstAlertEvent` gains `rules`, `recipient` and `content`; `AfterCallEvent` gains `recipient` and `content`. Bodies without them read as before (no rules, no recipient, `"full"`).
+- The First Alert configuration's webhook methods (`get_first_alert_webhook`, `set_first_alert_webhook`, `test_first_alert_webhook`, `first_alert.test_first_alert_webhook`) now issue a `DeprecationWarning`; once your platform has First Alert on the webhook routes, move to a location webhook carrying `first_alert_triggered` (table under "Configure"); they are removed no sooner than 90 days after the notice, in a new major SDK version. The monitored-number methods are unchanged.
+- New: personal webhooks (`list_user_webhooks`, `create_user_webhook`, `list_my_webhooks`, `create_my_webhook`). A refused owner is `ValidationError` with code `WEBHOOK_OWNER_NOT_ELIGIBLE`.
 
 ## Upgrading from 0.4
 

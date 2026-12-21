@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+### What changed for callers
+
+First Alert on the webhook model, and personal webhooks (IDB-3508; platform IDB-3067). Nothing breaks: older First Alert bodies parse as before, and the First Alert configuration's webhook methods keep working and now warn.
+
+- **First Alert events:** `FirstAlertEvent.rules` lists every rule that fired, highest priority first, as `FirstAlertRule` (`id`, `name`, `priority`, `matched`: the conditions that matched; empty when the body has none). `FirstAlertEvent.recipient` is an `EventRecipient` (`user_id`) on a personal webhook's event and None on a location webhook's. `FirstAlertEvent.content` is `"restricted"` for a personal webhook of a company whose email content policy is restricted (no names, numbers, matched conditions, sentiment, summary, keywords or topics) and `"full"` otherwise; `.restricted` is the same as a boolean. `alert_id`, `rule` (from `alert.rule_name`), `location_id`, `call_id`, `timestamp`, the printed form and the duplicate key are unchanged.
+- **After Call events:** `AfterCallEvent.recipient` and `AfterCallEvent.content` (and `.restricted`), the same as above; the bundled spec (docs IDB-3507) adds both fields to the After Call event and the `first_alert_triggered` event schema (rule `priority` `critical`, `high`, `medium` or `low`; call `direction` `inbound`, `outbound`, `internal`, `missed`, `forwarded` or `unknown`, values the parser passes through as sent). A location webhook's event is unchanged.
+- **Personal webhook methods on `client.webhooks`:** `list_user_webhooks(location_id, user_id)` and `create_user_webhook(location_id, user_id, body)` (an admin, for a person at their location; an API key may call them), and `list_my_webhooks()` and `create_my_webhook(body)` (`/me/webhooks`: the signed-in person only; with an API key the client raises `ApiKeyNotAllowedError` before sending). They return the same webhook model as `list_location_webhooks` / `create_location_webhook`, print with the address and the secret hidden, and creates are never repeated after a 5xx. A person who is not a frontline user is refused with `ValidationError`, code `WEBHOOK_OWNER_NOT_ELIGIBLE` (422), on create and on `update_webhook(..., {"enabled": True})`.
+- **Deprecated:** `client.intelligence.get_first_alert_webhook`, `set_first_alert_webhook`, `test_first_alert_webhook` and `client.first_alert.test_first_alert_webhook` issue a `DeprecationWarning` naming the replacement (a location webhook carrying `first_alert_triggered`, and `test_webhook`). The `webhook_url` field of the First Alert configuration is deprecated; the configuration methods stay for the monitored numbers. Removed no sooner than 90 days after the notice, in a new major SDK version. `accounts.offboard_customer` keeps using the old routes without a warning.
+- README "Personal webhooks", "Receive First Alert", the First Alert deprecation table and "Upgrading from 0.5". The bundled spec adds the four personal webhook operations.
+
 ## 0.5.0 (2026-12-21)
 
 ### What changed for callers

@@ -38,3 +38,23 @@ def deprecated_after_call(method: str, replacement: str) -> None:
         f"SDK version, no sooner than {AFTER_CALL_SUNSET}. Use {replacement} instead "
         "(see https://docs.intelligence.cloud/sdk/events).",
         DeprecationWarning, stacklevel=3)
+
+
+# The First Alert location address on the First Alert configuration (its webhook_url field and its
+# test-webhook route): deprecated by IDB-3067. The platform sets its Sunset from the customer notice, so
+# no date is named: removed no sooner than 90 days after the notice, in a new major version.
+
+
+def deprecated_first_alert(method: str, replacement: str) -> None:
+    """Warn that ``method`` (a First Alert configuration webhook method) is deprecated in favour of
+    ``replacement``, a webhook carrying ``first_alert_triggered``. Called first thing in the deprecated
+    method, so the warning points at the line that called it."""
+    if _quiet.get():
+        return
+    warnings.warn(
+        f"{method} is deprecated: the First Alert webhook address (webhook_url and test-webhook on the "
+        "First Alert configuration) moves onto the webhook routes; its old fields and route will be "
+        f"removed no sooner than 90 days after the notice, in a new major SDK version. Use {replacement} "
+        "with a webhook carrying first_alert_triggered instead (see https://docs.intelligence.cloud/sdk/events). "
+        "The monitored numbers stay on the First Alert configuration.",
+        DeprecationWarning, stacklevel=3)
