@@ -10,7 +10,8 @@
     assert ("POST", f"/companies/{seeded.company_id}/users") in api.writes
 
     api.seed_calls(3)
-    briefs = api.client(role="user").conversations.calls()
+    me = api.client(role="user", as_user="dana.cho@example.com", api_key=api.new_api_key())  # her own key
+    briefs = me.conversations.calls()               # or api.client(role="user"): email and password
 
 ``FakeAPI.client`` returns a real :class:`~intelligence_cloud.Client`, so your code runs unchanged. The
 fake keeps its state in memory, refuses requests the published spec does not define, and has knobs for

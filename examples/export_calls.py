@@ -1,4 +1,5 @@
-"""Export yesterday's calls (UTC) to calls.csv: id, date, type, status, sentiment, duration. Frontline login."""
+"""Export yesterday's calls (UTC) to calls.csv: id, date, type, status, sentiment, duration.
+Uses a frontline user's own API key (IC_USER_API_KEY)."""
 import csv
 import sys
 from datetime import datetime, time, timedelta, timezone
