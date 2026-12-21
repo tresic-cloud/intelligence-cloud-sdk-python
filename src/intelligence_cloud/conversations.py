@@ -1,6 +1,6 @@
 """The conversation layer: what a signed-in person does with their own calls, tasks and alerts.
 
-Sign in as the person (a user login). The platform decides what each call returns: a Base User gets
+Use the person's own API key, or sign in as them (a user login). The platform decides what each call returns: a Base User gets
 their own calls, a Base Manager their teams'. An administrator login raises :class:`WrongLoginError`.
 
 Careful defaults: caller numbers are shown as their last four digits unless the client was created

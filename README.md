@@ -30,14 +30,15 @@ The examples are not in the wheel. They ship in the source distribution (`pip do
 
 **Customer and user management uses an API key.** `Client(api_key=...)`, or `Client()` with the key in the `IC_API_KEY` environment variable, sends the key on every request: there is no sign-in, token or renewal. A key acts as the user it belongs to, with that user's permissions; the account layer needs a full-access key that belongs to a reseller admin. To get a key, email support@tresic.cloud.
 
-**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.5.0 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) still sign in with a frontline integration user's email and password until API keys for conversation data are available; such a user's company needs MFA off (ask support@tresic.cloud).
+**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.5.0 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) are available with the user's own key: a frontline user (for example your integration user) creates their own API key on the web app's API Keys page, and that key acts exactly as they do, conversation data included (calls, transcripts, tasks, alerts, Insights). A frontline user's email and password still work for conversation reads until 31 March 2027 (deprecated); such a user's company needs MFA off for it (ask support@tresic.cloud).
 
 Use one client per credential:
 
 | Credential | Role | Use it for |
 |---|---|---|
 | API key of a reseller admin (full access) | `reseller_admin` | `client.accounts`, `client.companies`, `client.users`, ... |
-| Frontline email and password (deprecated) | `frontline_user` | `client.conversations` and `client.intelligence` (calls, alerts, tasks, insights) |
+| A frontline user's own API key | `frontline_user` | `client.conversations` and `client.intelligence` (calls, alerts, tasks, insights): what that person can see |
+| Frontline email and password (deprecated) | `frontline_user` | The same, until 31 March 2027 |
 
 **With an API key:**
 
@@ -47,7 +48,7 @@ Use one client per credential:
 - The key never appears in `repr(client)` or any error: `icl_` keys are shown as `icl_live_<id>_[REDACTED]`. `client.auth_method` is `"api_key"` or `"password"`.
 - Keep the key in a secrets manager, one key per system. Never put it in source code, a repository, a ticket, chat or email. If it may have been exposed, email support@tresic.cloud to have it revoked at once.
 
-Admin logins get empty lists from the conversation-data endpoints by design. `client.intelligence` checks the role once and raises `FrontlineRequiredError` instead of returning empty data. `client.conversations` raises `WrongLoginError` for an administrator login, and `client.accounts` raises it for a user login.
+Admin logins and admin keys get empty lists from the conversation-data endpoints by design: read conversation data with a frontline user's own key. `client.intelligence` checks the role once and raises `FrontlineRequiredError` instead of returning empty data. `client.conversations` raises `WrongLoginError` for an administrator login, and `client.accounts` raises it for a user login.
 
 Keep credentials out of source code. Read them from your secret store or environment. Report security issues to **security@tresic.cloud**.
 
@@ -56,7 +57,7 @@ import os
 from intelligence_cloud import Client
 
 admin = Client()  # reads IC_API_KEY
-data = Client(os.environ["IC_USER_EMAIL"], os.environ["IC_USER_PASSWORD"])  # deprecated: conversation reads
+data = Client(api_key=os.environ["IC_USER_API_KEY"])  # a frontline user's own key: conversation reads
 ```
 
 `Client(email=None, password=None, *, api_key=None, base_url="https://app.intelligence.cloud/api/v1", token_store=None, timeout=30, ...)`: `api_key` or email and password (never both; with none of the three, `IC_API_KEY` is read), everything else by keyword; `token_store` is for password sign-in only; also `user_agent=` (prefixed to the SDK's own), `max_retries=3`, `login_rate_limit_wait=60` (seconds; `0` raises `RateLimitError` at once, better inside a web request) and `keep_unknown_fields=False` (see "Rules the SDK applies for you"), `mask_numbers=True` and `app_url="https://app.intelligence.cloud"` (see "Conversation layer"), and `deadline=120` (see "Retries"). Two options are **test hooks**: `sleep=` (default `time.sleep`) is called for every wait (retries, Retry-After, connector checks), and `clock=` (default `time.monotonic`) is read for the deadline; pass your own to run waits instantly or drive time in a test (`intelligence_cloud.testing` passes a no-op `sleep`). `timeout=` is the per-attempt HTTP timeout; it is not the connector settle timeout, which `ConnectorSpec.timeout` sets. `base_url` must be `https://` (`http://` only for `localhost`). If you pass your own `transport=`, keep certificate verification on.
@@ -127,7 +128,7 @@ admin.accounts.activate_alerts(customer)    # every team; a team with no manager
 | `set_connector(customer, connector, *, team=None)` | Attaches a phone system to the named team, or the first team and Management; refuses where an active one exists | `list[Team]` |
 | `add_base_user(customer, person, *, team, line, invite=True)` | After Call, their line on the team's connector, First Alert and Insights Hub lists and the team's managers | `Member` |
 | `add_base_manager(customer, person, *, teams, line=None, company_reports=False, invite=True)` | All three products on each team and Management, own line at Management, the teams' lines and groups; `company_reports=True` adds the company-wide reports group | `Member` |
-| `add_integration_user(customer, person)` | A data-reading user across every team: password sign-in, tagged `department: "integration"`, every line | `Member` |
+| `add_integration_user(customer, person)` | A data-reading user across every team: password sign-in, tagged `department: "integration"`, every line. The user then creates its own API key on the web app's API Keys page; your integration reads conversation data with that key | `Member` |
 | `change_license(customer, user_id, to, *, teams=None, line=None)` | `"base_manager"` or `"base_user"`, moving their own line between the team and Management | `Member` |
 | `move_user(customer, user_id, *, from_team, to_team)` | Moves a Base User's membership and line, or swaps one of a manager's teams; call history stays with the old team | `Member` |
 | `change_line(customer, user_id, old, new)` | A Base User's line: their mapping and the team's lists (a line another Base User still holds stays listed). A manager's own line at Management only | `Member` |
@@ -154,10 +155,10 @@ except AccountError as err:
 
 ## Conversation layer: `client.conversations` (user login)
 
-Sign in as the person. The platform decides what each call returns: a Base User gets their own calls, a Base Manager their teams'.
+Use the person's own API key (or, deprecated, sign in as them). The platform decides what each call returns: a Base User gets their own calls, a Base Manager their teams'.
 
 ```python
-me = Client(email=..., password=...)
+me = Client(api_key=...)                             # the person's own key
 
 for brief in me.conversations.calls():               # today, newest first
     print(brief)                                     # CallBrief(id=..., when=...): no content
@@ -197,7 +198,7 @@ board = me.conversations.team_view(my_team)          # for a manager: counts, al
 from datetime import datetime, timedelta, timezone
 from intelligence_cloud import Client
 
-data = Client(email=..., password=...)
+data = Client(api_key=...)  # the frontline integration user's own key
 since = datetime.now(timezone.utc) - timedelta(days=1)
 
 for call in data.intelligence.iter_calls(date_from=since, sentiment="negative"):
@@ -527,7 +528,7 @@ Alerts are dated by their call, so start the window 30 minutes before the receiv
 
 ## Testing your code
 
-`intelligence_cloud.testing` is a supported fake API: run your code and CI with no account and no network. `FakeAPI.client(role="admin" | "user", **client_options)` returns a real `Client` wired to it; `FakeAPI.client(api_key=FAKE_API_KEY)` returns one that sends a key and acts as the reseller admin. The fake refuses to a key what the platform refuses (`403 API_KEY_NOT_ALLOWED`: sign-in, the MFA settings, the product and connector-type lists) and answers `FAKE_REVOKED_API_KEY` with `401 API_KEY_INVALID`.
+`intelligence_cloud.testing` is a supported fake API: run your code and CI with no account and no network. `FakeAPI.client(role="admin" | "user", **client_options)` returns a real `Client` wired to it; `FakeAPI.client(api_key=FAKE_API_KEY)` returns one that sends a key and acts as the reseller admin; `FakeAPI.client(role="user", as_user=..., api_key=api.new_api_key())` returns one that sends that person's own key and reads their conversation data. One key belongs to one login (a person may own several keys): use `new_api_key()` for each new one. A key client needs `role="user"` for `as_user`, even when that is the fake's default role. The fake refuses to a key what the platform refuses (`403 API_KEY_NOT_ALLOWED`: sign-in, the MFA settings, the product and connector-type lists) and answers `FAKE_REVOKED_API_KEY` with `401 API_KEY_INVALID`.
 
 ```python
 import pytest
@@ -547,8 +548,10 @@ def test_adds_a_base_user():
 
 def test_reads_todays_calls():
     api = FakeAPI()
+    api.seed_customer()
     ids = api.seed_calls(3)
-    briefs = api.client(role="user").conversations.calls()
+    dana = api.client(role="user", as_user="dana.cho@example.com", api_key=api.new_api_key())  # her own key
+    briefs = dana.conversations.calls()                  # a Base Manager: her teams' calls
     assert [b.id for b in briefs] == ids and briefs[0].caller_number.startswith("***")
 
 
@@ -568,7 +571,8 @@ def test_resumes_after_a_stop():
 | `FakeAPI` | Does |
 |---|---|
 | `FakeAPI(*, connector_outcome="active", role="admin", strict=True)` | A new, empty fake |
-| `client(role=None, *, as_user=None, **client_options)` | A real `Client` (role "admin" or "user"); waits do not sleep. `as_user` (role "user"): the id or email of a seeded person, so their calls, alerts, tasks and Insights Hub access follow their license and teams; clients for the same person share that login's sessions |
+| `client(role=None, *, as_user=None, api_key=None, **client_options)` | A real `Client` (role "admin" or "user"); waits do not sleep. `as_user` (role "user"): the id or email of a seeded person, so their calls, alerts, tasks and Insights Hub access follow their license and teams; clients for the same person share that login's sessions. `api_key`: the client sends this key instead of signing in, and the key acts as that client's person: the reseller admin, or with `role="user"` the frontline user (`as_user`, or a generic one). A key client needs `role="user"` for `as_user`. Giving one key for another login raises `InvalidRequestError`; deactivating a person or their company revokes their keys for good (`401 API_KEY_INVALID`), and reactivating does not bring them back |
+| `new_api_key()` | A new fictional key that passes the client's check, different every time. One key belongs to one login |
 | `seed_customer(*, teams=1, people=True)` | Riverbend Auto Group through the account layer: teams, Management, two Base Users per team, one manager. Returns `SeededCustomer` (`customer`, `company_id`, `base_users`, `managers`, `people`: `SeededPerson(user_id, email, license, teams, lines)`) |
 | `seed_calls(n=3, *, location_id=None, day=None, alerts=True, tasks=True, recording=False, topics=False)` | Fictional calls with details, tasks and alerts (555-01xx numbers), each reaching a seeded Base User's line in turn. `recording=True` adds a recording link (example.com, expires in two hours); `topics=True` fills topic volumes and rising topics. Returns the call ids, newest first |
 | `connector_outcome` | `"active"`, `"connected"`, `"error"` or `"stuck"` (never settles) for connection attempts made after it is set (a connector created or restarted later); it does not change connectors already waiting |
@@ -588,12 +592,13 @@ That table is the whole supported surface; anything else on `FakeAPI` starts wit
 
 - Nothing breaks. The After Call automation methods (`get_after_call_webhook`, `save_after_call_webhook` / `set_after_call_webhook`, `test_after_call_webhook`) now issue a `DeprecationWarning`; move to the webhook methods (table under "Configure") before 5 April 2027.
 - Add `verify_webhook` to your receiver once signing is on for your platform, and drop requests whose `webhook-id` you have already processed. New error `WebhookSignatureError`.
+- Conversation reads now work with a frontline user's own API key: replace `Client(email, password)` with `Client(api_key=...)` and that person's key (created on the web app's API Keys page) before password sign-in is retired on 31 March 2027. The examples read it from `IC_USER_API_KEY`.
 
 ## Upgrading from 0.3
 
 - **API keys.** Replace `Client(email, password)` for customer and user management with `Client(api_key=...)` or `Client()` and `IC_API_KEY`. Delete the stored password, then ask support@tresic.cloud to deactivate the password login. Drop `token_store` and `FileTokenStore` for a key client: a key needs no tokens.
 - **`CustomerSpec.mfa_off` is deprecated.** With a key it raises `ApiKeyNotAllowedError` before any request; with a password it still works and warns. Leave it out.
-- **Password sign-in** still works and warns once (`DeprecationWarning`); it is removed in the release after 31 March 2027. Conversation integrations keep it until API keys for conversation data are available.
+- **Password sign-in** still works and warns once (`DeprecationWarning`); it is removed in the release after 31 March 2027. Conversation integrations move to the user's own key: the frontline integration user creates their own API key on the web app's API Keys page, then replace `Client(email, password)` with `Client(api_key=...)`.
 - New error `ApiKeyNotAllowedError`. Catch it beside `AuthError` if your code reads or changes the MFA settings.
 
 ## Upgrading from 0.2
@@ -690,7 +695,7 @@ The examples ship in the source distribution and the source repository, not in t
 | `examples/signed_webhooks.py` | Create a location's webhook and keep its signing secret, switch secrets, send a test, list and resend failed deliveries (`--self-test` signs and verifies offline) | admin |
 | `examples/alert_webhook_receiver.py` | A First Alert receiver that fetches each alert and its call (`--self-test` to try it offline) | user |
 
-Administrator examples read `IC_API_KEY` (a full-access reseller admin key; `IC_ADMIN_EMAIL` and `IC_ADMIN_PASSWORD` still work, deprecated); the others read `IC_USER_EMAIL` and `IC_USER_PASSWORD` (deprecated). `whoami.py` uses whichever is set.
+Administrator examples read `IC_API_KEY` (a full-access reseller admin key; `IC_ADMIN_EMAIL` and `IC_ADMIN_PASSWORD` still work, deprecated); the others read `IC_USER_API_KEY`, a frontline user's own key (`IC_USER_EMAIL` and `IC_USER_PASSWORD` still work, deprecated). `whoami.py` uses whichever is set.
 
 ## Regenerating from the spec
 

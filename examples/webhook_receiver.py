@@ -1,6 +1,6 @@
 """A dependency-free After Call webhook receiver (standard library plus this SDK).
 
-    IC_WEBHOOK_TOKEN=<32+ random characters> IC_USER_EMAIL=... IC_USER_PASSWORD=... \
+    IC_WEBHOOK_TOKEN=<32+ random characters> IC_USER_API_KEY=... \
         python webhook_receiver.py [port]
 
 Make a token with: python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -24,7 +24,7 @@ Register https://<your host>/ic/after-call/<token> as the location's After Call 
   call's event timestamp, and a delivery older than the stored one (is_older) is remembered and
   acknowledged without overwriting newer data. Ordering relies on the event's timestamp; when two
   deliveries carry the same timestamp, the later arrival wins.
-- A worker reads each queued call with the person's login (the event is only a notification) and then
+- A worker reads each queued call with the person's own API key (the event is only a notification) and then
   upserts your copy on call.id. A 404 means drop it.
 
 Pass --self-test to post the sample event twice, a newer copy, the older one again, then a signed request
