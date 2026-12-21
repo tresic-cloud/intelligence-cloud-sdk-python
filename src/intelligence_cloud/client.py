@@ -19,7 +19,7 @@ import httpx
 from . import _spec
 from ._base import Page
 from ._version import __version__
-from ._redact import RedactedDict
+from ._redact import RedactedDict, redacted_copy
 from ._apikey import INVALID_KEY, PASSWORD_DEPRECATION, is_api_key, refused_with_key
 from .auth import MemoryTokenStore, Tokens, TokenStore
 from .errors import (
@@ -44,6 +44,9 @@ DEFAULT_APP_URL = "https://app.intelligence.cloud"  # the app's own address; pro
 
 # Test endpoints whose error text is never surfaced (only success and the HTTP status).
 SANITIZED_ERRORS = {"testConnector", "testFirstAlertWebhook", "testAfterCallWebhook"}
+# Replies that carry a webhook address or a signing secret: returned as dicts that print with both hidden.
+REDACTED_RESPONSES = {"listLocationWebhooks", "createLocationWebhook", "getWebhook", "updateWebhook",
+                      "createWebhookSigningSecret", "getWebhookSigningSecret"}
 # Endpoints whose 409 is the extension-conflict check. The SDK replaces its text with a fixed message.
 EXTENSION_CONFLICT_OPS = {"setUserNumberMappings", "updateUserAfterCallSettings"}
 RETRY_METHODS = {"GET", "PUT", "PATCH", "DELETE"}
@@ -548,7 +551,8 @@ class Client:
             if op_id in EXTENSION_CONFLICT_OPS or requested:
                 exts = extension_conflict_numbers(message or "", requested)
                 message = public = EXTENSION_CONFLICT_MESSAGE
-            raise ConflictError(status, code, message, request_id, extensions=exts, public_message=public)
+            raise ConflictError(status, code, message, request_id, extensions=exts, public_message=public,
+                                location=resp.headers.get("Location"))
         if status in (400, 422):
             raise ValidationError(status, code, message, request_id, public_message=public)
         if status == 429:
@@ -603,8 +607,9 @@ class Client:
         resp = self._request(op_id, path, query, body, headers)
         if resp.status_code == 204 or not resp.content:
             return None
-        return _spec.project_response(op_id, resp.status_code, self._json(resp),
+        data = _spec.project_response(op_id, resp.status_code, self._json(resp),
                                       keep_unknown=self.keep_unknown_fields)
+        return redacted_copy(data) if op_id in REDACTED_RESPONSES else data
 
     def _page(self, op_id: str, *, path: Mapping[str, Any], query: Mapping[str, Any], body: Any = None) -> Page:
         return Page.from_body(self._call(op_id, path=path, query=query, body=body))

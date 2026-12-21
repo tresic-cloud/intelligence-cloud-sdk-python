@@ -1,6 +1,8 @@
 """Receive the After Call and First Alert webhooks: parse the event and spot exact re-deliveries.
 
-The webhook sends every call at the location, unsigned. Use an unguessable HTTPS URL, answer 2xx
+The webhook sends every call at the location. Once signing is on for your platform, check each request
+with :func:`intelligence_cloud.verify_webhook` on the raw body before parsing it; until then rely on an
+unguessable HTTPS URL. Answer 2xx
 within 2 seconds and do the work afterwards. Treat an event as a notification: read the call with
 ``client.intelligence.get_call(event.call.id)`` before you write it anywhere. The same call can arrive
 again, and a later delivery can carry newer data: store by call id (``upsert_key``) and upsert, so the

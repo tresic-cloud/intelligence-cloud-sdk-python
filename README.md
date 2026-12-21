@@ -5,7 +5,7 @@ Python client for the Intelligence Cloud partner API. It covers both jobs:
 - **Customers** with an administrator login: the account layer (`client.accounts`) creates and maintains a customer on Base User and Base Manager licenses, beside one method per API operation (companies, locations, users, products, connectors, First Alert, Insights Hub).
 - **Conversations** with a user login: the conversation layer (`client.conversations`) gives a signed-in person their own calls, tasks and alerts; `client.intelligence` reads calls, transcripts, recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.3.0. Python 3.10 or later. One dependency: `httpx` (0.27 or later). Changes: `CHANGELOG.md`.
+Version 0.5.0. Python 3.10 or later. One dependency: `httpx` (0.27 or later). Changes: `CHANGELOG.md`.
 
 SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
@@ -30,7 +30,7 @@ The examples are not in the wheel. They ship in the source distribution (`pip do
 
 **Customer and user management uses an API key.** `Client(api_key=...)`, or `Client()` with the key in the `IC_API_KEY` environment variable, sends the key on every request: there is no sign-in, token or renewal. A key acts as the user it belongs to, with that user's permissions; the account layer needs a full-access key that belongs to a reseller admin. To get a key, email support@tresic.cloud.
 
-**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.4.1 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) are available with the user's own key: a frontline user (for example your integration user) creates their own API key on the web app's API Keys page, and that key acts exactly as they do, conversation data included (calls, transcripts, tasks, alerts, Insights). A frontline user's email and password still work for conversation reads until 31 March 2027 (deprecated); such a user's company needs MFA off for it (ask support@tresic.cloud).
+**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.5.0 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) are available with the user's own key: a frontline user (for example your integration user) creates their own API key on the web app's API Keys page, and that key acts exactly as they do, conversation data included (calls, transcripts, tasks, alerts, Insights). A frontline user's email and password still work for conversation reads until 31 March 2027 (deprecated); such a user's company needs MFA off for it (ask support@tresic.cloud).
 
 Use one client per credential:
 
@@ -251,13 +251,13 @@ Every API operation is a method named after its `operationId` in snake case, gro
 | `client.alerts` | `list_alerts` / `iter_alerts`, `get_alerts_dashboard` |
 | `client.tasks` | `list_tasks` / `iter_tasks` |
 | `client.insights` | `get_insights_dashboard`, `list_topic_calls` / `iter_topic_calls` |
-| `client.webhooks` | `get_after_call_webhook`, `save_after_call_webhook`, `test_after_call_webhook` |
-| `client.intelligence` | `whoami`, `require_frontline`, `search_calls` / `iter_calls`, `get_call`, `get_transcript`, `get_recording_url`, `search_alerts` / `iter_alerts`, `get_alert(alert_id, with_call=False)`, `get_alerts_dashboard`, `list_tasks` / `iter_tasks`, `get_insights_dashboard`, `list_topic_calls` / `iter_topic_calls`, `get_after_call_webhook`, `set_after_call_webhook`, `test_after_call_webhook`, `get_first_alert_webhook`, `set_first_alert_webhook`, `test_first_alert_webhook` |
+| `client.webhooks` | `list_location_webhooks`, `create_location_webhook`, `get_webhook`, `update_webhook`, `delete_webhook`, `list_webhook_signing_secrets`, `create_webhook_signing_secret`, `get_webhook_signing_secret`, `test_webhook`, `list_webhook_deliveries` / `iter_webhook_deliveries`, `get_webhook_delivery`, `resend_webhook_delivery`; deprecated: `get_after_call_webhook`, `save_after_call_webhook`, `test_after_call_webhook` |
+| `client.intelligence` | `whoami`, `require_frontline`, `search_calls` / `iter_calls`, `get_call`, `get_transcript`, `get_recording_url`, `search_alerts` / `iter_alerts`, `get_alert(alert_id, with_call=False)`, `get_alerts_dashboard`, `list_tasks` / `iter_tasks`, `get_insights_dashboard`, `list_topic_calls` / `iter_topic_calls`, `get_after_call_webhook`, `set_after_call_webhook`, `test_after_call_webhook` (these three deprecated), `get_first_alert_webhook`, `set_first_alert_webhook`, `test_first_alert_webhook` |
 | `client.accounts` | see "Account layer" |
 | `client.conversations` | see "Conversation layer" |
 | `client` | `login`, `logout`, `close` |
 
-Module level: `parse_after_call_event`, `parse_first_alert_event`, `UnknownEvent`, `MAX_EVENT_BYTES`, `mask_number`, `Deduplicator`, `FileTokenStore`, `unwrap`, `Page`, the error classes and the spec dataclasses.
+Module level: `verify_webhook`, `parse_after_call_event`, `parse_first_alert_event`, `UnknownEvent`, `MAX_EVENT_BYTES`, `mask_number`, `Deduplicator`, `FileTokenStore`, `unwrap`, `Page`, the error classes and the spec dataclasses.
 
 ### Rules the SDK applies for you
 
@@ -279,7 +279,7 @@ One policy, the same in every SDK:
 
 | Situation | What the client does |
 |---|---|
-| Network failure (no connection, timeout) or 5xx on a read, update, delete, or user create (which carries an idempotency key, reused on every try) | Retries up to `max_retries` (3) times with exponential backoff and jitter: about 0.5, 1 and 2 seconds plus up to half again |
+| Network failure (no connection, timeout) or 5xx on a read, update, delete, user create or signing-secret create (each carries an idempotency key, reused on every try) | Retries up to `max_retries` (3) times with exponential backoff and jitter: about 0.5, 1 and 2 seconds plus up to half again |
 | Sign-in | Retried after a failure that provably never left (no connection made, no free pooled connection, a request that could not be written), after a 5xx, and after a 429 within the wait limit. **Not** retried after a timeout or reset once the request was sent |
 | Token renewal | The refresh token is sent again **only** after a 429 (the server did not use it) or after a network failure that provably never left this machine (no connection made, no free connection in the pool, a request that could not be written). Any other outcome (a 5xx, a timeout after the request left, an unreadable answer) may have used it: it is never resent, and the client signs in instead. Sending a used refresh token ends every session of that login |
 | Network failure or 5xx on any other create | Not retried: the error is raised, so nothing is created twice |
@@ -325,8 +325,9 @@ IntelligenceCloudError
 │   └─ ConnectorTimeoutError (a new connector did not settle in time)
 ├─ ExtensionMappingError (numbers not mapped; .user_id, .cause)
 ├─ AccountError (an account helper stopped part-way; .step, .result, .cause, .find(type))
-└─ WebhookPayloadError (a webhook body is not JSON or is malformed: answer 400; also a ValueError)
-    └─ PayloadTooLargeError (over max_bytes, 256 KB: answer 413)
+├─ WebhookPayloadError (a webhook body is not JSON or is malformed: answer 400; also a ValueError)
+│   └─ PayloadTooLargeError (over max_bytes, 256 KB: answer 413)
+└─ WebhookSignatureError (verify_webhook refused the request: answer 401; .reason)
 ```
 
 All derive from `IntelligenceCloudError`.
@@ -337,21 +338,80 @@ Webhooks are how your integration hears about new calls and alerts: the After Ca
 
 ### Configure (admin)
 
+A webhook belongs to a location and names the events it carries (today `end_of_call_summary`, the After Call event). Every request it sends is signed with its **signing secret** (Standard Webhooks), and every delivery is logged and can be resent.
+
 ```python
-admin.intelligence.set_after_call_webhook(location_id, f"https://hooks.example.com/ic/after-call/{path_token}")
-admin.intelligence.test_after_call_webhook(location_id)      # WebhookTestResult(success, http_status)
+hook = unwrap(admin.webhooks.create_location_webhook(location_id, {
+    "url": "https://hooks.example.com/ic/after-call",
+    "events": ["end_of_call_summary"],
+    "receiver_drops_duplicates": True,          # only if your receiver drops a webhook-id it has already processed
+}))
+store_secret(hook["id"], hook["signing_secret"])  # whsec_...: returned in full only here; put it in your secret store
+
+admin.webhooks.update_webhook(hook["id"], {"enabled": False})       # pause; delete_webhook removes it
+unwrap(admin.webhooks.test_webhook(hook["id"]))                     # {"status": "delivered" | "failed", "http_status", "duration_ms", "error_class"}
+
+# A new secret: the old one keeps signing for 24 hours (two signatures per request), then stops.
+new = unwrap(admin.webhooks.create_webhook_signing_secret(hook["id"]))   # new["signing_secret"], new["previous"]["expires_at"]
+admin.webhooks.list_webhook_signing_secrets(hook["id"])             # last 4 characters only
+admin.webhooks.get_webhook_signing_secret(hook["id"], secret_id)    # view a value again (audited, limited per hour)
+
+# The delivery log, newest first, and resending a failed delivery (same webhook-id, same body).
+for d in admin.webhooks.iter_webhook_deliveries(hook["id"], status="failed"):
+    if not d["body_cleared"]:                                       # bodies are kept 30 days
+        admin.webhooks.resend_webhook_delivery(hook["id"], d["id"])
+admin.webhooks.get_webhook_delivery(hook["id"], delivery_id)        # the delivery and its attempts
 
 admin.intelligence.set_first_alert_webhook(location_id, f"https://hooks.example.com/ic/alerts/{alert_path_token}")
 admin.intelligence.test_first_alert_webhook(location_id)
 ```
 
-- The After Call webhook sends **every call at the location**. One URL per location. Pause it with `enabled=False`; there is no delete.
-- The First Alert location webhook is set in the location's First Alert configuration. `set_first_alert_webhook` keeps the monitored numbers.
+- One webhook per event at a location: a second `end_of_call_summary` webhook raises `ConflictError`. It receives **every call at the location**. URLs are HTTPS only; private and loopback addresses are refused (`ValidationError`). `first_alert_triggered` is refused (`ValidationError`, code `EVENT_NOT_SUPPORTED`) until First Alert moves onto these routes.
+- The key (or login) needs the `calls:write` scope: reseller admins, customer admins, and location admins for their own locations. Frontline and reseller support logins get 403, and a location or webhook outside your login's reach is `NotFoundError`.
+- Replies that carry a webhook address or a signing secret are dicts that print with both hidden (`https://hooks.example.com/***`, `***`): read them by key, never log them.
+- Limits per webhook: 5 new secrets and 20 secret views an hour, one test send every 10 seconds, 30 resends an hour (`RateLimitError`, with `retry_after` on resends). `test_webhook` raises `ApiError` 503 `SIGNING_UNAVAILABLE` when the webhook cannot be signed: nothing is sent unsigned.
+- `create_location_webhook`, `test_webhook` and `resend_webhook_delivery` are never repeated after a 5xx or a lost answer (reads, updates and deletes are, as described under "Retries"); read the webhook or the delivery log before you try again.
+- `create_webhook_signing_secret` sends an `Idempotency-Key` (pass `idempotency_key=` to choose it: non-blank ASCII without control characters, or `InvalidRequestError` before anything is sent) and is retried like user create. If an earlier try already made the secret and only its answer was lost, the API answers `409 SECRET_ALREADY_CREATED` with the secret's address; the SDK then reads that secret (an audited view) and returns it, without `previous`. Any other 409 is raised as `ConflictError`, whose `.location` holds the `Location` header when there is one.
+- Retries: a failed delivery is tried again on the Standard Webhooks schedule for at least 24 hours (8 to 10 attempts), honouring `Retry-After`. A 3xx (redirects are never followed) and 4xx answers other than 408, 425 and 429 are final. A request that was sent but got no answer is repeated only when `receiver_drops_duplicates` is on.
+- The routes answer `NotFoundError` until your platform has them on: until then keep using the After Call methods below.
+- The First Alert location webhook is still set in the location's First Alert configuration. `set_first_alert_webhook` keeps the monitored numbers.
+
+**Deprecated: the After Call automation methods.** `client.webhooks.get_after_call_webhook`, `save_after_call_webhook` and `test_after_call_webhook`, and `client.intelligence.get_after_call_webhook`, `set_after_call_webhook` and `test_after_call_webhook`, still work and read and write the same webhook as the new routes, but each call issues a `DeprecationWarning`. The platform removes their routes no sooner than **5 April 2027** (its replies carry `Deprecation` and `Sunset` headers); a major SDK version removes the methods then.
+
+| Deprecated | Use |
+|---|---|
+| `get_after_call_webhook(location_id)` | `list_location_webhooks(location_id)`, then `get_webhook(webhook_id)` |
+| `save_after_call_webhook(location_id, {"webhook_url", "enabled"})`, `set_after_call_webhook(location_id, url, enabled)` | `create_location_webhook(location_id, {"url", "events": ["end_of_call_summary"], "enabled"})`, or `update_webhook(webhook_id, {"url", "enabled"})` |
+| `test_after_call_webhook(location_id)` | `test_webhook(webhook_id)` (its reply is `status`, `http_status`, `duration_ms`, `error_class`) |
+
+`accounts.offboard_customer` still pauses the webhook through the old route, without a warning, so it works on every platform until the removal.
+
+### Verify the signature
+
+Every request carries `webhook-id`, `webhook-timestamp` (Unix seconds, of this attempt) and `webhook-signature` (`v1,<base64>`, two of them separated by a space for 24 hours after a new secret). Check them on the **raw body**, before parsing it:
+
+```python
+from intelligence_cloud import WebhookSignatureError, verify_webhook
+
+try:
+    webhook_id = verify_webhook(raw_body, request.headers, os.environ["IC_WEBHOOK_SECRET"])
+except WebhookSignatureError as err:
+    return 401                                   # log err.reason only, never the headers or body
+if already_processed(webhook_id):                # the same on every retry and resend of one event
+    return 204
+```
+
+- `verify_webhook(body, headers, secret, *, tolerance=300, now=None)` returns the `webhook-id`. `body` is bytes as received (a `str` is encoded as UTF-8; parsed JSON is refused). `headers` is any mapping (any case) or a list of `(name, value)` pairs, as `str` or `bytes` (an ASGI scope's raw headers). `secret` is the `whsec_...` secret (the prefix is optional) or a list of secrets, for example the old and the new one while you switch.
+- It accepts the request when any `v1` signature matches with any secret, compared in constant time. It refuses a timestamp more than `tolerance` seconds (default 300, at least 1) from your clock in either direction.
+- `WebhookSignatureError.reason` is `missing_headers`, `invalid_timestamp`, `timestamp_too_old`, `timestamp_too_new` or `no_matching_signature`: answer 401. A secret that is not `whsec_` + base64, an empty list, a parsed body or a tolerance under 1 second is your mistake: `InvalidRequestError`. No error text contains a secret, a signature or the body.
+- It is the public Standard Webhooks scheme: any Standard Webhooks library verifies the same requests.
+- In tests, `intelligence_cloud.testing.sign_webhook(body, secret, webhook_id=None, timestamp=None)` returns the three headers the platform would send.
+- Turn the check on once your provider has signing on: until then requests carry no signature and would fail with `missing_headers`. The body, `Content-Type` and `User-Agent` stay as they are.
 
 ### Receive
 
-- Use HTTPS and put a token of at least 32 random characters in the path, one per location, read from your secret store: `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Compare it in constant time (`hmac.compare_digest` on bytes). Requests are not signed: treat the URL as a secret and keep it out of proxy, load balancer and APM logs.
-- Answer 2xx within 2 seconds and do the work afterwards. Redirects count as failures. Delivery is tried 3 times, then dropped.
+- Check the signature first (above). Until signing is on for your platform, and as a second check afterwards, use HTTPS and put a token of at least 32 random characters in the path, one per location, read from your secret store: `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Compare it in constant time (`hmac.compare_digest` on bytes). Treat the URL as a secret and keep it out of proxy, load balancer and APM logs.
+- Answer 2xx within 2 seconds and do the work afterwards. Redirects count as failures. Delivery is retried for at least 24 hours once your platform has the delivery queue on (before that: 3 tries, then dropped); a delivery keeps its `webhook-id` on every retry and resend.
 - `parse_after_call_event` refuses bodies over 256 KB (`PayloadTooLargeError`: answer 413) and returns `UnknownEvent` for event types it doesn't handle: answer 2xx and ignore them. It refuses an event (`WebhookPayloadError`: answer 400) exactly when a field the published schema marks required is missing or has the wrong JSON type (`version`, `type`, `is_test`, `location_id`, `timestamp`, `call` with `id`, `call_type`, `duration_seconds`, `call_date`, and `location`); other fields may be absent and read as None when they have the wrong type; unknown fields are dropped; an integer is a whole-number JSON number. `call_date` and `timestamp` read as None when their text is not a date. Answer 404 for a wrong token.
 - Treat an event as a notification. Before you write anything from it into another system, read the call with `get_call(event.call.id)` using your frontline integration user; a `NotFoundError` means drop the event.
 - **Store by call id and upsert.** The same call can arrive again (retries, calls with several legs), and **a later delivery can carry newer data**: it replaces the earlier one. Store each delivery durably under `upsert_key(event)` (the call id) before acknowledging. Never drop a delivery because its call id was seen before.
@@ -522,9 +582,17 @@ def test_resumes_after_a_stop():
 | `requests`, `writes`, `writes_since(start)`, `count(method, path_regex)`, `reset_log()`, `auth_log` | The request log: **every** request the fake received, including those a knob answered, each with `answer` (the HTTP status, or `"network:connect"` and the like), so retries can be counted. Sign-in and renewal attempts are in `auth_log` ("login", "refresh", and "refresh_reused" when a used refresh token was sent again, which ends every session of that login, as on the platform) |
 | `products(uid, lid)`, `numbers(uid, connector_id=None)`, `fa_numbers(lid)`, `ih_numbers(lid)`, `group_members(lid, name)` | State to assert on |
 
+`sign_webhook(body, secret, *, webhook_id=None, timestamp=None)` (module level in `intelligence_cloud.testing`) returns signed Standard Webhooks headers for testing a receiver. The fake does not serve the webhook routes yet; test code that calls them with an `httpx.MockTransport`.
+
 That table is the whole supported surface; anything else on `FakeAPI` starts with an underscore and may change. `client(transport=...)` is refused. The request log masks secret-named values and shows URL fields (`url`, `webhook_url`, any `*_url`) with their path hidden (`https://hooks.example.com/***`), as the SDK does in its own printed forms and tracebacks.
 
 **Strict mode** (`strict=True`) answers with the API's error shape when a request is not what the published spec defines: an unknown path or method (404); an unknown query parameter, or a query value of the wrong type, outside its enum or range, or not in its format (400); a body missing a required top-level field, carrying a top-level field the spec does not define, or with a top-level value of the wrong JSON type, outside its enum or not in its format, including each item of a top-level list (422). Formats use explicit patterns, the same in every SDK: whole number `-?(0|[1-9][0-9]*)`; date `YYYY-MM-DD` on a real calendar day; date-time RFC 3339 with seconds, `T`, and `Z` or `±HH:MM`; uuid hyphenated, all lower or all upper case. Body enums and formats come from the bundled spec. It does **not** check nested objects, rules that join several fields, or how the platform searches and sorts, and it can only refuse what the spec states (for example the spec gives no list of user roles). Code that passes against it still needs one run against a test company before release.
+
+## Upgrading from 0.4
+
+- Nothing breaks. The After Call automation methods (`get_after_call_webhook`, `save_after_call_webhook` / `set_after_call_webhook`, `test_after_call_webhook`) now issue a `DeprecationWarning`; move to the webhook methods (table under "Configure") before 5 April 2027.
+- Add `verify_webhook` to your receiver once signing is on for your platform, and drop requests whose `webhook-id` you have already processed. New error `WebhookSignatureError`.
+- Conversation reads now work with a frontline user's own API key: replace `Client(email, password)` with `Client(api_key=...)` and that person's key (created on the web app's API Keys page) before password sign-in is retired on 31 March 2027. The examples read it from `IC_USER_API_KEY`.
 
 ## Upgrading from 0.3
 
@@ -622,8 +690,9 @@ The examples ship in the source distribution and the source repository, not in t
 | `examples/export_calls.py` | Export yesterday's calls to CSV (ids, dates, sentiment, duration) | user |
 | `examples/create_customer.py` | Create a customer, add a Base User and a Base Manager, switch the alerts on (dry run unless `--apply`; phrase lists from the files in `IC_THREAT_PHRASES_FILE` and `IC_UPSET_PHRASES_FILE`, optional) | admin |
 | `examples/my_day.py` | A person's day: today's call briefs, open tasks and alerts, with masked numbers and no content in logs | user |
-| `examples/webhook_receiver.py` | An After Call receiver: 256 KB cap, a persistent queue keyed on call id where newer data replaces older, exact re-deliveries skipped (`--self-test` to try it offline) | user (worker) |
+| `examples/webhook_receiver.py` | An After Call receiver: signature check with `verify_webhook` when `IC_WEBHOOK_SECRET` is set, 256 KB cap, a persistent queue keyed on call id where newer data replaces older, exact re-deliveries skipped (`--self-test` to try it offline) | user (worker) |
 | `examples/after-call-sample.json` | A sample After Call event for local tests | none |
+| `examples/signed_webhooks.py` | Create a location's webhook and keep its signing secret, switch secrets, send a test, list and resend failed deliveries (`--self-test` signs and verifies offline) | admin |
 | `examples/alert_webhook_receiver.py` | A First Alert receiver that fetches each alert and its call (`--self-test` to try it offline) | user |
 
 Administrator examples read `IC_API_KEY` (a full-access reseller admin key; `IC_ADMIN_EMAIL` and `IC_ADMIN_PASSWORD` still work, deprecated); the others read `IC_USER_API_KEY`, a frontline user's own key (`IC_USER_EMAIL` and `IC_USER_PASSWORD` still work, deprecated). `whoami.py` uses whichever is set.
