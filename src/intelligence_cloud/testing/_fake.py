@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import httpx
 
 from .. import _spec
-from .._apikey import is_api_key
+from .._apikey import checksum, is_api_key
 from ..client import _QUIET_PASSWORD_WARNING, Client
 from .._redact import redact
 from ..errors import InvalidRequestError
@@ -188,6 +188,9 @@ class FakeAPI:
         self._next_failures: List[Dict[str, Any]] = []
         self._down = False
         self._limited: Tuple[int, float] = (0, 0.0)
+        self._user_keys: Dict[str, Tuple[str, Optional[str]]] = {}
+        self._restricted_keys: set = set()
+        self._revoked_keys: set = set()
         self._ops = _op_table()
         self._routes: List[Tuple[str, re.Pattern, Callable]] = []
         self._register()
@@ -230,6 +233,25 @@ class FakeAPI:
             return Client(email, "fake-password", transport=httpx.MockTransport(self), **client_options)
         finally:
             _QUIET_PASSWORD_WARNING.reset(quiet)
+
+    def user_key(self, person: str, *, restricted: bool = False) -> str:
+        """A fictional API key that acts as a person ``seed_customer`` created (their user id or email), as a key
+        they created on the API Keys page would. ``restricted``: one with the call and alert permissions only,
+        which cannot list locations."""
+        user = next((u for u in self._users.values() if person in (u["id"], u["email"])), None)
+        if user is None:
+            raise InvalidRequestError("user_key: the user id or email of a person seed_customer created")
+        body = f"icl_live_{len(self._user_keys) + 1:012d}_{'1' * 43}"
+        key = f"{body}_{checksum(body)}"
+        self._user_keys[key] = ("frontline_user", user["email"])
+        self._logins[user["email"]] = "frontline_user"
+        if restricted:
+            self._restricted_keys.add(key)
+        return key
+
+    def revoke_key(self, key: str) -> None:
+        """From now on this key is refused with 401 API_KEY_INVALID."""
+        self._revoked_keys.add(key)
 
     @property
     def writes(self) -> List[Tuple[str, str]]:
@@ -462,7 +484,7 @@ class FakeAPI:
         presented = (request.headers.get("Authorization") or "")[len("Bearer "):]
         with_key = presented.startswith("icl_")
         if with_key:
-            if not is_api_key(presented) or presented == FAKE_REVOKED_API_KEY:
+            if not is_api_key(presented) or presented == FAKE_REVOKED_API_KEY or presented in self._revoked_keys:
                 return self._done(rec, httpx.Response(401, headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
                                                       json={"error": {"code": "API_KEY_INVALID",
                                                                       "message": "The API key cannot be used.",
@@ -498,7 +520,9 @@ class FakeAPI:
             return httpx.Response(204)
         token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
         if with_key:
-            self._request_role, self._request_email = "reseller_admin", None
+            self._request_role, self._request_email = self._user_keys.get(presented, ("reseller_admin", None))
+            if presented in self._restricted_keys and re.fullmatch(r"/locations(/.*)?", path):
+                return self._done(rec, _error(403, "FORBIDDEN", "This key does not hold the permission."))
         elif token not in self._access:
             return self._done(rec, _error(401, "UNAUTHORIZED", "The access token is not valid"))
         else:

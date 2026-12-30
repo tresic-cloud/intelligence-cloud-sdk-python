@@ -8,9 +8,9 @@ from intelligence_cloud.connector import policy
 from intelligence_cloud.connector.tools import registry
 from intelligence_cloud.connector.tools.registry import SCALAR, project, tools_for
 
-STRICT = ["find_calls", "call", "caller_history", "open_tasks", "alerts", "alert", "whoami", "topics", "open_in_app",
+STRICT = ["my_setup", "find_calls", "call", "caller_history", "open_tasks", "alerts", "alert", "whoami", "topics", "open_in_app",
           "trends", "call_facts"]
-OPEN = ["find_calls", "call", "caller_history", "open_tasks", "alerts", "alert", "transcript", "recording_link",
+OPEN = ["my_setup", "find_calls", "call", "caller_history", "open_tasks", "alerts", "alert", "transcript", "recording_link",
         "whoami", "topics", "open_in_app", "trends", "call_facts"]
 
 
@@ -32,7 +32,7 @@ def test_strict_and_open_tool_lists():
     assert [t.name for t in tools_for(False)] == OPEN
 
 
-def test_strict_is_the_default_and_comes_from_the_sign_in(world):
+def test_strict_is_the_default_and_is_chosen_when_connecting(world):
     assert world.connector().strict is True  # no session: strict
     assert world.login() == 0
     assert [t.name for t in world.connector().tools] == STRICT
@@ -147,14 +147,15 @@ def test_every_returned_field_is_declared(signed_in):
     c = signed_in.connector(strict=False)
     cid = signed_in.call_ids[0]
     aid = ok(c.call("alerts"))["alerts"][0]["id"]
-    calls = {"whoami": {}, "find_calls": {}, "call": {"call_id": cid}, "caller_history": {"number": "5555550100"},
+    calls = {"my_setup": {}, "whoami": {}, "find_calls": {}, "call": {"call_id": cid}, "caller_history": {"number": "5555550100"},
              "open_tasks": {}, "alerts": {}, "alert": {"alert_id": aid}, "transcript": {"call_id": cid},
              "recording_link": {"call_id": cid}, "topics": {}, "open_in_app": {"kind": "call", "id": cid},
              "trends": {"split": "sentiment", "by": "week", "compare": True}, "call_facts": {}}
     wrapper = {"untrusted_content", "notice", "budget_left_today"}
+    around = {"connected", "strict_mode", "key", "support"}  # what my_setup says about the connection itself
     for spec in tools_for(False):
         data = ok(c.call(spec.name, calls[spec.name]))
-        assert set(data) - wrapper <= set(spec.fields), spec.name
+        assert set(data) - wrapper - (around if spec.name == "my_setup" else set()) <= set(spec.fields), spec.name
 
 
 @pytest.mark.parametrize("name,args,code", [

@@ -94,7 +94,7 @@ class BudgetExhausted(ConnectorError):
     def __init__(self, kind: str, limit: int, now: datetime):
         what = WHAT[kind]
         super().__init__("budget_exhausted",
-                         f"Today's limit of {limit} {what} for this sign-in is used up. It resets at midnight, "
+                         f"Today's limit of {limit} {what} for this person is used up. It resets at midnight, "
                          f"local time ({_until_midnight(now)}).", 429)
 
 

@@ -210,26 +210,6 @@ def test_trends_say_the_time_zone(w):
     assert "local time zone" in TOOLS[0].description
 
 
-# ---------------------------------------------------------------------------------------------- 13. spent list
-
-@pytest.mark.parametrize("content", ["not json", "[]", '{"spent": "x"}', '{"spent": [1]}'])
-def test_an_unreadable_spent_list_refuses_renewal(signed_in, content):
-    (signed_in.folder / "spent.json").write_text(content)
-    sent = []
-    inner = signed_in.transport
-
-    class Tap(httpx.BaseTransport):
-        def handle_request(self, r):
-            if r.url.path.endswith("/auth/refresh"):
-                sent.append(1)
-            return inner.handle_request(r)
-    e = err(signed_in.connector(transport=Tap()).call("whoami"))
-    assert e["code"] == "session_unverifiable" and sent == []
-    assert signed_in.stored() is not None  # nothing was taken out: a new sign-in replaces it
-    assert signed_in.login() == 0
-    assert ok(signed_in.connector().call("whoami"))
-
-
 # ---------------------------------------------------------------------------------------------- 14. health names
 
 REFUSE = ["Telehealth", "eHealth", "Physiotherapy", "Psychotherapy", "Med Spa", "Medical Spa", "Orthopedics",

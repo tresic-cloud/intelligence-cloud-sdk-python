@@ -205,7 +205,7 @@ def test_a_failing_call_is_charged_the_reads_it_made(w):
     ok(c.call("whoami"))
     uid = c._me.user_id
     before = c.budget.usage(uid, "analysis").used
-    assert err(c.call("trends", {}))["code"] == "signed_out"
+    assert err(c.call("trends", {}))["code"] == "key_refused"
     assert c.budget.usage(uid, "analysis").used - before == 4  # three counts and the refused fourth
 
 

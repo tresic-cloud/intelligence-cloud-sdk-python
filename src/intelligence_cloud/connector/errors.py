@@ -57,10 +57,9 @@ def public_error(exc: BaseException) -> PublicError:
     if isinstance(exc, ConnectorError):
         return PublicError(exc.status, exc.code, exc.message)
     if isinstance(exc, WrongLoginError):
-        return PublicError(403, "wrong_login", "This is not a user login. Sign in with your own user login: "
-                                               "run `ic-connector login` in a terminal window.")
+        return PublicError(403, "wrong_login", policy.ADMIN_KEY)
     if isinstance(exc, AuthError):
-        return PublicError(401, "signed_out", policy.SIGNED_OUT)
+        return PublicError(401, "key_refused", policy.KEY_REFUSED)
     if isinstance(exc, NetworkError):
         return PublicError(0, "network", "Intelligence Cloud could not be reached. Check the network and try again.")
     if isinstance(exc, RateLimitError):
@@ -73,7 +72,7 @@ def public_error(exc: BaseException) -> PublicError:
                                                           "Check the dates, the team and the ids.")
     if isinstance(exc, ApiError):
         if exc.status == 403:
-            return PublicError(403, "forbidden", "This login cannot read that. Topics need Insights Hub access; "
+            return PublicError(403, "forbidden", "This key cannot read that. Topics need Insights Hub access; "
                                                  "ask your provider.")
         if exc.status >= 500:
             return PublicError(exc.status, "unavailable", "Intelligence Cloud had a problem answering. "

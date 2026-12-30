@@ -1,8 +1,8 @@
-"""A local, read-only connector that gives an AI assistant the signed-in person's own calls, alerts and tasks
+"""A local, read-only connector that gives an AI assistant a person's own calls, alerts and tasks
 over the Model Context Protocol (stdio). Install it with the ``connector`` extra::
 
     pip install "intelligence-cloud[connector]"
-    ic-connector login        # in a terminal window
+    ic-connector connect      # paste your own API key (or let the assistant open the window)
     ic-connector serve        # what an assistant starts
 
 Nothing here is imported by ``import intelligence_cloud``; this module imports only the standard library

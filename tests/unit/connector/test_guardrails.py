@@ -34,7 +34,7 @@ def err(result):
 def all_tool_calls(world, c):
     cid = world.call_ids[0]
     aid = ok(c.call("alerts"))["alerts"][0]["id"]
-    return {"whoami": {}, "find_calls": {"search": "service"}, "call": {"call_id": cid},
+    return {"my_setup": {}, "whoami": {}, "find_calls": {"search": "service"}, "call": {"call_id": cid},
             "caller_history": {"number": "5555550100"}, "open_tasks": {}, "alerts": {}, "alert": {"alert_id": aid},
             "transcript": {"call_id": cid}, "recording_link": {"call_id": cid}, "topics": {},
             "open_in_app": {"kind": "alert", "id": aid}, "trends": {"split": "alert", "compare": True},
@@ -47,12 +47,10 @@ def test_every_tool_sends_only_reads(signed_in):
     calls = all_tool_calls(signed_in, c)
     for t in tools_for(False):
         ok(c.call(t.name, calls[t.name]))
-    signed_in.api.expire_access_tokens()  # a renewal is the one POST allowed besides sign-in
-    ok(c.call("whoami"))
     methods = {r.method for r in signed_in.api.requests}
     assert methods == {"GET"}
     assert signed_in.api.writes == []
-    assert {kind for kind, _ in signed_in.api.auth_log} <= {"login", "refresh"}
+    assert signed_in.api.auth_log == []  # a key needs no sign-in
 
 
 def test_a_write_attempted_inside_every_tool_is_stopped_by_the_guard(signed_in, monkeypatch):
@@ -92,9 +90,7 @@ def test_transport_guard(method, path):
     inner = httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(200, json={}))
     guard = ReadOnlyTransport(BASE, inner)
     with httpx.Client(transport=guard) as http:
-        allowed = method == "GET" or path in ("/auth/login", "/auth/refresh")
-        assert policy.AUTH_POSTS == ("/auth/login", "/auth/refresh")
-        if allowed:
+        if method == "GET":
             http.request(method, BASE + path)
             assert len(sent) == 1
         else:
@@ -143,7 +139,7 @@ def test_a_write_through_the_connector_client_never_leaves(signed_in):
 def test_read_wrapper_exposes_reads_only(signed_in):
     reads = signed_in.connector()._signed_in()
     public = {n for n in dir(reads) if not n.startswith("_")}
-    assert public == set(READS) | {"visible_locations", "masked", "call_page", "alert_page", "call_count",
+    assert public == set(READS) | {"visible_locations", "profile", "masked", "call_page", "alert_page", "call_count",
                                    "alert_count"}
     with pytest.raises(AttributeError):
         reads.accounts = object()
@@ -525,4 +521,4 @@ def test_login_refuses_and_stores_nothing_for_healthcare_or_unknown(world, verti
     world.set_industry(vertical)
     assert world.login() == 1
     assert world.keyring.items == {}
-    assert "Nothing was stored" in world.output()
+    assert "Connected as" not in world.output()

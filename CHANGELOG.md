@@ -5,15 +5,18 @@
 ### New: a local read-only connector for AI assistants
 
 - **`ic-connector`**, in the optional extra `connector` (`pip install "intelligence-cloud[connector]"`, which adds `mcp>=2.3,<3` and `keyring>=24,<26`). A Model Context Protocol server over stdio that runs on a person's own computer and gives an assistant read-only tools over that person's own calls, alerts and tasks. Guide: `docs/connector.md`.
-- Commands: `login` (terminal only: email and hidden password; an administrator login is refused; an account that signs in with an emailed code is refused with nothing stored, so people whose company requires the emailed code cannot use the connector until key-based sign-in is available), `logout` (forgets the session on this computer only), `status`, `settings --strict | --no-strict`, `serve`.
-- Tools: `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off (the default is on) also `transcript` and `recording_link`. In strict mode those two are not registered at all.
-- Guardrails, each tested: a read-only wrapper and a transport that refuses anything but GET (sign-in and renewal excepted); 50 items per request; a daily budget of 300 call items per person (a transcript or recording link = 10) and 200 requests for tools without call text, in a local counter that holds no content; no cache, no export, library request logging silenced; errors reduced to a status, a stable code and a plain sentence; masked numbers; a disk-encryption check (FileVault, BitLocker; other systems refused) and a healthcare check on the teams' industry, both failing closed, before any content; single-use refresh tokens renewed under a lock with the new token in the OS keychain before the lock is released; every result projected onto the tool's published fields and call text marked `untrusted_content`.
+- **Connects with the person's own API key.** The `connect` tool opens the API Keys page and a masked window on the person's computer; the assistant never sees the key and cannot pass one in. In a terminal: `ic-connector connect`. There is no password sign-in. An administrator's key and a restricted key are refused with the reason.
+- `my_setup`: whether the connector is connected, and the person's company, products, teams (with industry) and the alerts in use.
+- Updates: with an `updates_url`, `my_setup` says when a newer version is out, what is new and where to get it; below a published minimum version no call data is read.
+- `--brand <file>`: a provider's own name, links and support address.
+- Commands: `connect`, `disconnect`, `status`, `settings --strict`, `serve`.
+- Tools: `connect`, `my_setup`, `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off (the default is on) also `transcript` and `recording_link`. In strict mode those two are not registered at all.
+- Guardrails, each tested: a read-only wrapper and a transport that refuses anything but GET; 50 items per request; a daily budget of 300 call items per person (a transcript or recording link = 10) and 200 requests for tools without call text, in a local counter that holds no content; no cache, no export, library request logging silenced; errors reduced to a status, a stable code and a plain sentence; masked numbers; a disk-encryption check (FileVault, BitLocker; other systems refused) and a healthcare check on the teams' industry, both failing closed, before any content; every result projected onto the tool's published fields and call text marked `untrusted_content`.
 - The base package does not import the connector and still depends only on httpx.
-- Strict mode is chosen at sign-in (`ic-connector login --no-strict`) and stored in the keychain with the session; `ic-connector settings --strict` turns it back on. There is no settings file and no folder override: the counter and lock files live in one fixed folder per user.
+- Strict mode is stored in the keychain with the key; only `ic-connector connect --no-strict` in a terminal turns it off, and `ic-connector settings --strict` turns it back on. There is no settings file and no folder override: the counter and lock files live in one fixed folder per user.
 - Budgets are reserved atomically before each request and the unused part refunded, so parallel requests cannot overspend; a counter file that cannot be read or is dated in the future closes the budget for the day.
-- Renewal takes the refresh token out of the keychain before sending it and stores the new one before releasing the lock: a crash never leads to a used token being sent again. A renewal that provably never left keeps the session.
 - The health check decides on the team's industry id against a table of the service's industries (read 2026-11-30; unknown ids are refused), re-checked every 12 hours by either the wall clock or the running time.
-- Renewal reads the keychain back after taking the token out, records a one-way hash of each refresh token before sending it (a token on that list is never sent again), and uses a fresh connection. The folder is derived from the user account, not from environment variables; the lock waits at most 30 seconds.
+- The folder is derived from the user account, not from environment variables; the lock waits at most 30 seconds.
 - Every request, reads included, goes only to the API host.
 - A connector folder (or a file in it) removed while a server runs is recreated on the next request; a folder that cannot be written gives a plain error, and `ic-connector status` still prints the budget lines it can read.
 
@@ -29,6 +32,7 @@
 
 ### Testing module
 
+- `FakeAPI.user_key(person, restricted=False)` gives a fictional key that acts as a seeded person; `revoke_key(key)` makes the fake refuse it. (Python only so far.)
 - A location listed to a user login (`GET /locations`) now carries `vertical_id` and `vertical_name`, as the published spec defines, for locations created with a vertical.
 - `FakeAPI(filter_dates=True)`: calls and alerts honour `date_from` / `date_to` and are listed newest first (the page total is the full match count, as on the service), and the Insights Hub dashboard (when no fixed one was seeded) counts topics from the calls in its window. Off by default, so existing tests see no change. The call list now also honours its `status` and `sentiment` filters; the sentiment filter's eight bands are matched against a call's `sentiment_label`, or its three-way `sentiment` when the label is not one of them.
 

@@ -1,7 +1,6 @@
-"""The connector's local folder: the daily counter, a random sign-in marker, a list of hashes of refresh tokens
-already sent, and the lock files. Nothing else.
+"""The connector's local folder: the daily counter and the lock files. Nothing else.
 
-No call content, no token and no email address is ever written here. The folder is fixed per user and does
+No call content, no key and no email address is ever written here. The folder is fixed per user and does
 not follow any environment variable: it is derived from the user account itself (POSIX: the home directory
 in the password database, ``pwd.getpwuid(os.getuid()).pw_dir``; Windows: the Local AppData known folder from
 the shell's known-folder API). macOS: ``<home>/Library/Application Support/ic-connector``; Windows:

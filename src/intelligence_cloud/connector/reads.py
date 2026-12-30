@@ -18,7 +18,7 @@ class ReadOnlyConversations:
     """``me``, ``teams``, ``calls``, ``brief``, ``transcript``, ``recording_link``, ``caller_history``,
     ``open_tasks``, ``alerts``, ``alert``, ``topics``, ``reference`` and ``visible_locations``."""
 
-    __slots__ = tuple("_" + n for n in READS) + ("_visible", "_mask", "_call_page", "_alert_page", "_call_count",
+    __slots__ = tuple("_" + n for n in READS) + ("_visible", "_profile", "_mask", "_call_page", "_alert_page", "_call_count",
                                                                    "_alert_count")
 
     def __init__(self, client: Any):
@@ -32,6 +32,10 @@ class ReadOnlyConversations:
             conv._require_user()  # an administrator login is refused here too
             return [dict(loc) for loc in client.account.iter_visible_locations()]
         object.__setattr__(self, "_visible", visible)
+
+        def profile() -> Dict[str, Any]:
+            return {"enabled_products": list(conv._require_user().get("enabled_products") or [])}
+        object.__setattr__(self, "_profile", profile)
 
         # One page of the call or alert list, for the analysis tools: the rows stay inside the tool, which keeps
         # only the fields it is allowed to return.
@@ -78,6 +82,8 @@ class ReadOnlyConversations:
     def topics(self, **kw): return self._topics(**kw)
     def reference(self, item: Any): return self._reference(item)
     def visible_locations(self) -> List[Dict[str, Any]]: return self._visible()
+    def profile(self) -> Dict[str, Any]: return self._profile()
+
     def call_page(self, since, until, team_id, cursor, limit):
         return self._call_page(since, until, team_id, cursor, limit)
 

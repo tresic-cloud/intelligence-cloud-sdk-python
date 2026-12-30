@@ -314,4 +314,4 @@ def test_fake_surface_is_small_and_transport_is_refused():
                       "settle_connector",
                       "network_down", "rate_limit", "expire_access_tokens", "requests", "writes", "writes_since",
                       "count", "reset_log", "auth_log", "products", "numbers", "fa_numbers", "ih_numbers",
-                      "group_members", "filter_dates"}
+                      "group_members", "filter_dates", "user_key", "revoke_key"}

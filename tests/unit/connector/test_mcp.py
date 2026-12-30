@@ -38,8 +38,9 @@ async def _calls(server, mode, calls):
 def test_tools_listed_through_the_protocol(signed_in, mode, strict):
     listed = run(_list, build_server(signed_in.connector(strict=strict)), mode)
     names = [t.name for t in listed.tools]
-    assert names == (STRICT if strict else OPEN)
-    for t in listed.tools:
+    assert names == ["connect"] + (STRICT if strict else OPEN)
+    assert listed.tools[0].input_schema["properties"] == {}  # there is no way to hand it a key
+    for t in listed.tools[1:]:
         assert t.annotations.read_only_hint is True and t.annotations.destructive_hint is False
         assert t.input_schema["additionalProperties"] is False
 
@@ -87,10 +88,10 @@ def test_serve_over_stdio_in_a_child_process(tmp_path):
                 "raise SystemExit(main(['serve']))\n")
     params = StdioServerParameters(command=sys.executable, args=["-c", launcher], env=env)
     names, unknown = run(_stdio, params)
-    assert names == STRICT
+    assert names == ["connect"] + STRICT
     assert unknown.is_error and unknown.structured_content["error"]["code"] == "unknown_tool"
     made = sorted(p.name for p in tmp_path.rglob("*") if p.is_file())
-    assert made == ["session.lock"]  # only the empty lock file: no budget, no session, no setting
+    assert made == []  # nothing is written before a key is connected
 
 
 async def _parallel(server, n, args):

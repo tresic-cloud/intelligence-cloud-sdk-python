@@ -15,6 +15,7 @@ pytest.importorskip("keyring")
 from intelligence_cloud.connector import checks  # noqa: E402
 from intelligence_cloud.connector.cli import Deps, run  # noqa: E402
 from intelligence_cloud.connector.core import Connector  # noqa: E402
+from intelligence_cloud.connector.window import Cancelled  # noqa: E402
 from intelligence_cloud.testing import FakeAPI  # noqa: E402
 from intelligence_cloud.testing._fake import VERTICAL  # noqa: E402
 from intelligence_cloud.connector import config as _config  # noqa: E402
@@ -23,7 +24,6 @@ REAL_PASSWD_HOME = _config.passwd_home  # the shipped function, kept before any 
                                         # with a folder: it only returns the account's home path)
 
 BASE = "https://app.intelligence.cloud/api/v1"
-PASSWORD = "correct horse battery staple"
 DEVICE_ON = checks.CheckResult(True, "on", "FileVault is on.")
 HEALTH_VERTICAL = "00000000-0000-4000-8000-0000000000cc"  # a fictional healthcare industry id
 TABLE = {VERTICAL: False, HEALTH_VERTICAL: True}  # the fake's "Service providers" is known, not healthcare
@@ -57,45 +57,6 @@ class MemoryKeyring:
         del self.items[(service, account)]
 
 
-class FakeTerminal:
-    def __init__(self, answers: Optional[List[str]] = None, secrets: Optional[List[Optional[str]]] = None,
-                 interactive: bool = True):
-        self.answers = list(answers or [])
-        self.secrets = list(secrets or [])
-        self._interactive = interactive
-        self.said: List[str] = []
-        self.secret_prompts: List[str] = []
-
-    def interactive(self) -> bool:
-        return self._interactive
-
-    def ask(self, prompt: str) -> Optional[str]:
-        return self.answers.pop(0) if self.answers else None
-
-    def secret(self, prompt: str) -> Optional[str]:
-        self.secret_prompts.append(prompt)
-        return self.secrets.pop(0) if self.secrets else None
-
-    def say(self, text: str) -> None:
-        self.said.append(text)
-
-
-class CodeRequired(httpx.BaseTransport):
-    """The sign-in answers that an emailed code is required (the shape the service sends); every request is
-    recorded. Anything else goes to the fake."""
-
-    def __init__(self, api: FakeAPI):
-        self.inner = httpx.MockTransport(api)
-        self.calls: List[str] = []
-
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        self.calls.append(f"{request.method} {request.url.path}")
-        if request.url.path.endswith("/auth/login"):
-            return httpx.Response(200, json={"status": "mfa_required", "mfa_token": "token-1", "code_length": 6,
-                                             "masked_email": "b***@example.com"})
-        return self.inner.handle_request(request)
-
-
 class World:
     """A seeded fake customer and the parts a connector needs, all in memory or in a temp folder."""
 
@@ -112,22 +73,33 @@ class World:
         self.out = io.StringIO()
         self.manager = "dana.cho@example.com"
         self.user = next(iter(self.seeded.base_users))
-        for email in (self.manager, *self.seeded.base_users):
-            self.api.client(role="user", as_user=email)  # lets the fake sign this email in as that person
-        self.admin_email = self.api.client(role="admin")._email
+        self.asked: List[str] = []
+        self.opened: List[str] = []
+        self.cleared: List[str] = []
+        self.key: Optional[str] = None
 
-    def deps(self, term: Any = None) -> Deps:
-        return Deps(term=term, keyring=self.keyring, transport=self.transport, base_url=BASE, folder=self.folder,
-                    device_check=lambda: self.device, industry_table=TABLE, out=self.out)
+    def deps(self, key: Optional[str] = None, terminal: bool = True, **kw: Any) -> Deps:
+        def ask(*text: str) -> str:
+            self.asked.append(" ".join(text))
+            if key is None:
+                raise Cancelled()
+            return key
+        return Deps(keyring=self.keyring, transport=self.transport, base_url=BASE, folder=self.folder,
+                    device_check=lambda: self.device, industry_table=TABLE, out=self.out,
+                    terminal=lambda: terminal, ask_terminal=ask, ask_window=ask, open_page=self.opened.append,
+                    clear_clipboard=self.cleared.append, **kw)
 
-    def login(self, email: Optional[str] = None, password: str = PASSWORD, strict: bool = True) -> int:
-        term = FakeTerminal([email or self.manager], [password])
-        self.term = term
-        return run(["login"] + ([] if strict else ["--no-strict"]), self.deps(term))
+    def login(self, email: Optional[str] = None, strict: bool = True) -> int:
+        """Connect with a new key of this person, as ``ic-connector connect`` in a terminal does."""
+        self.key = self.api.user_key(email or self.manager)
+        return run(["connect"] + ([] if strict else ["--no-strict"]), self.deps(self.key))
 
     def connector(self, strict: Optional[bool] = None, **kw: Any) -> Connector:
+        def no_window(*a: Any) -> str:
+            raise AssertionError("a window was opened")
         opts = dict(folder=self.folder, keyring=self.keyring, transport=self.transport, base_url=BASE,
-                    strict=strict, device_check=lambda: self.device, industry_table=TABLE)
+                    strict=strict, device_check=lambda: self.device, industry_table=TABLE, ask=no_window,
+                    open_page=self.opened.append, clear_clipboard=self.cleared.append)
         opts.update(kw)
         return Connector(**opts)
 

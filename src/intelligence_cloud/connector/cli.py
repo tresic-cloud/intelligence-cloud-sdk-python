@@ -1,8 +1,9 @@
-"""``ic-connector``: login, logout, status, settings and serve.
+"""``ic-connector``: connect, disconnect, status, settings and serve.
 
-``login`` works only in a real terminal and needs the password; strict mode can be turned off only there
-(``login --no-strict``). ``settings --strict`` turns it back on and needs nothing. ``serve`` never prompts; it
-is what an assistant starts, and it is also what runs with no arguments and no terminal.
+Most people never type any of these: the assistant's ``connect`` tool opens the same key window. ``connect`` here
+asks at a hidden prompt in a terminal, or in the window with no terminal. Strict mode can be turned off only by
+``connect --no-strict`` in a terminal, with the key; ``settings --strict`` turns it back on and needs nothing.
+``serve`` never prompts by itself; it is what an assistant starts.
 """
 from __future__ import annotations
 
@@ -15,22 +16,25 @@ from typing import Any, Callable, List, Mapping, Optional, TextIO
 import httpx
 
 from ..client import DEFAULT_BASE_URL
-from ..errors import WrongLoginError
-from . import checks, industries as known, policy
+from . import checks, policy, window
+from .brand import Brand, BrandError, load
 from .config import home
-from .errors import ConnectorError, public_error
-from .guard import ReadOnlyTransport, quiet_logging
-from .session import NO_TERMINAL, KeychainSession, Terminal, check_user_login, default_keyring, sign_in
+from .errors import public_error
+from .guard import quiet_logging
+from .session import default_keyring
 
-ADMIN_REFUSED = ("This is an administrator login. The connector works only with your own user login (the one "
-                 "you use to see your calls in the app). Nothing was stored.")
+KEY_ON_LINE = ("Refused: a key is never taken on the command line. Treat the one you typed as exposed (it may be in your "
+               "shell history): revoke it at {page} and create a new one, then run: ic-connector connect")
+
+
+def has_terminal() -> bool:
+    return sys.stdin is not None and sys.stdin.isatty()
 
 
 @dataclass
 class Deps:
-    """What the commands use; tests replace each part (no real terminal, keychain, network or machine)."""
+    """What the commands use; tests replace each part (no real terminal, window, keychain, network or machine)."""
 
-    term: Any = None
     keyring: Any = None
     transport: Optional[httpx.BaseTransport] = None
     base_url: str = DEFAULT_BASE_URL
@@ -38,98 +42,68 @@ class Deps:
     device_check: Callable[[], checks.CheckResult] = checks.disk_encryption
     industries: Callable[[Any], List[checks.Industry]] = checks.visible_industries
     industry_table: Optional[Mapping[str, bool]] = None
+    terminal: Callable[[], bool] = has_terminal
+    ask_terminal: Callable[[str], str] = window.ask_in_terminal
+    ask_window: Callable[[str, str], str] = window.ask_in_window
+    open_page: Callable[[str], None] = window.open_page
+    clear_clipboard: Callable[[str], None] = window.clear_clipboard
+    updates: Any = None
+    brand: Brand = field(default_factory=Brand)
     out: TextIO = field(default_factory=lambda: sys.stdout)
 
     def say(self, text: str) -> None:
         print(text, file=self.out)
 
-    def connector(self, strict: Optional[bool] = None):
+    def connector(self):
         from .core import Connector
-        return Connector(folder=self.folder, keyring=self._keyring(), transport=self.transport,
-                         base_url=self.base_url, strict=strict, device_check=self.device_check,
-                         industries=self.industries, industry_table=self.industry_table)
-
-    def table(self) -> Mapping[str, bool]:
-        return known.KNOWN_INDUSTRIES if self.industry_table is None else self.industry_table
-
-    def keychain(self, transport: Optional[ReadOnlyTransport] = None) -> KeychainSession:
-        return KeychainSession(self._keyring(), self._folder() / "session.lock",
-                               transport or ReadOnlyTransport(self.base_url, self.transport), self.base_url)
-
-    def _keyring(self) -> Any:
-        if self.keyring is None:
-            self.keyring = default_keyring()
-        return self.keyring
-
-    def _folder(self) -> Path:
         if self.folder is None:
             self.folder = home()
-        return self.folder
+        if self.keyring is None:
+            self.keyring = default_keyring()
+        return Connector(folder=self.folder, keyring=self.keyring, transport=self.transport, base_url=self.base_url,
+                         device_check=self.device_check, industries=self.industries,
+                         industry_table=self.industry_table, brand=self.brand, updates=self.updates,
+                         ask=self.ask_window, open_page=self.open_page, clear_clipboard=self.clear_clipboard)
 
-    def _term(self) -> Any:
-        if self.term is None:
-            self.term = Terminal()
-        return self.term
 
-
-def cmd_login(d: Deps, strict: bool = True) -> int:
-    term = d._term()
-    if not term.interactive():
-        d.say(NO_TERMINAL)
+def cmd_connect(d: Deps, strict: bool = True) -> int:
+    from .connect import steps
+    terminal = d.terminal()
+    if not strict and not terminal:
+        d.say("Turning strict mode off needs a terminal window: ic-connector connect --no-strict")
         return 2
-    from .core import Session
-    transport = ReadOnlyTransport(d.base_url, d.transport)
+    c = d.connector()
+    device = c.device()
+    if not device.ok:
+        d.say(device.message)
+        return 1
     try:
-        signed = sign_in(term, transport, d.base_url)
-        reads, me, mem = check_user_login(signed.tokens, transport, d.base_url)
-    except WrongLoginError:
-        d.say(ADMIN_REFUSED)
-        return 1
-    except ConnectorError as exc:
-        d.say(exc.message)
-        return 1
+        d.open_page(d.brand.keys_page)
+        if terminal:
+            d.say(f"Create a key at {d.brand.keys_page} (Full access, 90 days).")
+            key = d.ask_terminal("Paste the key (hidden): ")
+        else:
+            key = d.ask_window(f"Connect {d.brand.name}", steps(d.brand))
+        me = c.connecting.connect(key, strict=strict)
     except Exception as exc:  # noqa: BLE001
         d.say(public_error(exc).message)
         return 1
-    device = d.device_check()
-    try:
-        health = checks.health(d.industries(reads), d.table())
-    except Exception:  # noqa: BLE001 - fails closed
-        health = checks.CheckResult(False, "unknown", policy.INDUSTRY_UNKNOWN)
-    if not health.ok:
-        d.say(health.message)
-        d.say("Nothing was stored: you are not signed in.")
-        return 1
-    folder = d._folder()
-    # The marker changes before the new entry is saved, and again after: a running connector drops the previous
-    # person's identity, health result and budget owner whichever moment it looks.
-    Session(folder).new()
-    try:
-        d.keychain(transport).save(mem.get(), strict=strict)
-    except Exception as exc:  # noqa: BLE001
-        d.say(public_error(exc).message)
-        return 1
-    Session(folder).new()
-    d.say(f"Signed in as {me.name or 'you'}{f' ({me.email})' if me.email else ''}.")
+    d.say(f"Connected as {me.name or 'you'}{f' ({me.email})' if me.email else ''}.")
     d.say(f"Teams: {', '.join(t.name for t in me.teams) or 'none'}.")
-    d.say(f"Health check: {health.message}")
-    d.say(f"Device check: {device.message}" if device.ok else f"Device check: not passed. {device.message}")
     d.say("Strict mode is on: no transcripts or recordings." if strict
-          else "Strict mode is off for this sign-in: transcripts (one call per request) and recording links are "
+          else "Strict mode is off for this key: transcripts (one call per request) and recording links are "
                f"available, each costing {policy.TRANSCRIPT_COST} call items. Restart your assistant to apply. "
                "`ic-connector settings --strict` turns it back on.")
     return 0
 
 
-def cmd_logout(d: Deps) -> int:
-    from .core import Session
-    folder = d._folder()
-    Session(folder).clear()  # first, so a running connector drops what it holds for this sign-in
-    if not d.keychain().forget():
-        d.say("The OS keychain did not let the connector delete the session. Delete the "
+def cmd_disconnect(d: Deps) -> int:
+    c = d.connector()
+    if not c.keychain.forget():
+        d.say("The keychain did not let the connector delete the key. Delete the "
               f"'{policy.KEYRING_SERVICE}' entry in your keychain by hand.")
         return 1
-    d.say("Signed out on this computer. Your other sessions, such as the web app, are not affected.")
+    d.say(f"Disconnected: the key was deleted from this computer. It still works until you revoke it: {d.brand.keys_page}")
     return 0
 
 
@@ -137,11 +111,12 @@ def cmd_status(d: Deps) -> int:
     s = d.connector().status()
     d.say(f"Strict mode: {'on' if s['strict'] else 'off'}")
     if s.get("signed_in"):
-        who = s.get("name") or "you"
-        email = s.get("email")
-        d.say(f"Signed in as: {who}" + (f" ({email})" if email else ""))
+        who, email = s.get("name") or "you", s.get("email")
+        d.say(f"Connected as: {who}" + (f" ({email})" if email else ""))
+        if s.get("key_until"):
+            d.say(f"Key lasts until: {s['key_until']} at the latest")
     else:
-        d.say(f"Signed in: no. {s.get('problem') or policy.SIGNED_OUT}")
+        d.say(f"Connected: no. {s.get('problem') or policy.SIGNED_OUT}")
     for key, label in (("content", "Call items today"), ("aggregate", "Summary requests today"),
                        ("analysis", "Analysis reads today"), ("scanned", "Rows read for analysis today"),
                        ("facts", "Call fact rows today")):
@@ -156,20 +131,23 @@ def cmd_status(d: Deps) -> int:
     if h:
         d.say(f"Health check: {'passed. ' if h['ok'] else 'not passed. '}{h['message']}")
     elif s.get("signed_in") is False:
-        d.say("Health check: runs once you are signed in.")
+        d.say("Health check: runs once you are connected.")
     return 0
 
 
 def cmd_settings(d: Deps, strict: Optional[bool]) -> int:
-    keychain = d.keychain()
+    keychain = d.connector().keychain
     if strict:
-        if keychain.tighten():
-            d.say("Strict mode on: transcripts and recording links are not available from the next request.")
-        else:
-            d.say("Strict mode is on (you are not signed in).")
+        try:
+            tightened = keychain.tighten()
+        except Exception as exc:  # noqa: BLE001
+            d.say(public_error(exc).message)
+            return 1
+        d.say("Strict mode on: transcripts and recording links are not available from the next request." if tightened
+              else "Strict mode is on (you are not connected).")
         return 0
-    d.say(f"Strict mode: {'on' if keychain.strict() else 'off'}. Turning it off needs a new sign-in in a terminal "
-          "window: `ic-connector login --no-strict`.")
+    d.say(f"Strict mode: {'on' if keychain.strict() else 'off'}. Turning it off needs your key again, in a terminal "
+          "window: `ic-connector connect --no-strict`.")
     return 0
 
 
@@ -184,33 +162,44 @@ def cmd_serve(d: Deps) -> int:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ic-connector", description=(
-        "A read-only connector that gives an AI assistant your own Intelligence Cloud calls, alerts and tasks."))
+        "A read-only connector that gives an AI assistant your own calls, alerts and tasks."))
+    p.add_argument("--brand", help="a brand file: the name and links your provider uses")
     sub = p.add_subparsers(dest="command")
-    lg = sub.add_parser("login", help="sign in (in a terminal window)")
-    lg.add_argument("--no-strict", dest="no_strict", action="store_true",
-                    help="allow transcripts and recording links for this sign-in")
-    sub.add_parser("logout", help="forget the session on this computer")
-    sub.add_parser("status", help="who is signed in, strict mode, today's budget, device and health checks")
+    c = sub.add_parser("connect", help="connect with your own API key (pasted at a hidden prompt); again to replace it")
+    c.add_argument("--no-strict", dest="no_strict", action="store_true",
+                   help="allow transcripts and recording links with this key")
+    sub.add_parser("disconnect", help="delete the key from this computer")
+    sub.add_parser("status", help="who is connected, strict mode, today's budget, device and health checks")
     s = sub.add_parser("settings", help="show strict mode, or turn it back on")
     s.add_argument("--strict", dest="strict", action="store_true", default=None,
                    help="no transcripts or recordings (the default)")
-    sub.add_parser("serve", help="run the assistant connector over stdio (what an assistant starts)")
+    sub.add_parser("serve", help="run the connector over stdio (what an assistant starts)")
     return p
 
 
 def run(argv: Optional[List[str]] = None, deps: Optional[Deps] = None) -> int:
     d = deps or Deps()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if any("icl_" in a for a in argv):  # before argparse, whose own error would print it back
+        d.say(KEY_ON_LINE.format(page=d.brand.keys_page))
+        return 2
     args = parser().parse_args(argv)
+    if args.brand:
+        try:
+            d.brand = load(args.brand)
+        except BrandError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
     command = args.command
     if command is None:
-        if sys.stdin is not None and sys.stdin.isatty():
+        if d.terminal():
             parser().print_help(d.out)
             return 0
         command = "serve"
-    if command == "login":
-        return cmd_login(d, strict=not args.no_strict)
-    if command == "logout":
-        return cmd_logout(d)
+    if command == "connect":
+        return cmd_connect(d, strict=not args.no_strict)
+    if command == "disconnect":
+        return cmd_disconnect(d)
     if command == "status":
         return cmd_status(d)
     if command == "settings":

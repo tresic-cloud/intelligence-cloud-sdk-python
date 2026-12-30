@@ -1,19 +1,21 @@
 """The connector without the protocol: one :meth:`Connector.call` that applies every guardrail to every tool.
 
 Order for each call: the tool must be registered and allowed in the current strict mode; its arguments are
-checked; the device check; a stored session; who is signed in (a user login); the health check; the daily
+checked; the device check; a stored key; whose key it is (a user's); the version is still allowed to read; the health check; the daily
 budget is *reserved* (the most the call could cost, atomically, before it runs); the tool runs against the
 read-only wrapper; the unused part of the reservation is refunded (all of it on failure); the result is
 projected onto the tool's field list and, when it carries call text, marked untrusted. Any exception becomes
 a status, a stable code and a plain sentence.
 
-Strict mode comes from the keychain entry written at sign-in. The tools registered at start follow it; if
-the person tightens it while the server runs (``ic-connector settings --strict``), the transcript tools are
-refused from the next call on. Relaxing it needs a new sign-in and a restart.
+Two things work without a key: ``connect``, which opens a window for one, and ``my_setup``, which says what is
+missing. Neither returns call data without passing the checks above.
+
+Strict mode comes from the keychain entry written when the key was connected. The tools registered at start follow
+it; if the person tightens it while the server runs (``ic-connector settings --strict``), the transcript tools are
+refused from the next call on. Relaxing it needs the key again, in a terminal, and a restart.
 """
 from __future__ import annotations
 
-import secrets
 import threading
 import time
 from datetime import datetime
@@ -26,35 +28,25 @@ from ..client import DEFAULT_BASE_URL
 from ..errors import AuthError
 from . import budget as budgets
 from . import checks, industries as known, policy
-from .config import home, read_json, write_json
+from . import updates as releases, window
+from .brand import Brand
+from .config import home
+from .connect import Connecting
 from .errors import ConnectorError, SignedOut, public_error
 from .guard import ReadOnlyTransport, quiet_logging
 from .reads import ReadOnlyConversations
-from .session import KeychainSession, default_keyring, session_client
+from .session import KeychainKey, default_keyring, key_client
 from .tools.common import check_args
 from .tools.registry import ANALYSIS, CONTENT, Allowance, ToolSpec, by_name, project, tools_for
 
-SESSION_FILE = "session.json"  # a random marker of the current sign-in; no token, no email
+
+def check_no_args(arguments: Any) -> None:
+    if arguments:
+        raise ConnectorError("invalid_argument", "This tool takes no arguments. A key is never passed to it.", 400)
 
 
-class Session:
-    """The marker file: changes on every sign-in and sign-out, so a running server notices a new login."""
-
-    def __init__(self, folder: Path):
-        self.path = folder / SESSION_FILE
-
-    def marker(self) -> Optional[str]:
-        value = read_json(self.path).get("session")
-        return value if isinstance(value, str) else None
-
-    def new(self) -> None:
-        write_json(self.path, {"session": secrets.token_hex(8)})
-
-    def clear(self) -> None:
-        try:
-            self.path.unlink()
-        except FileNotFoundError:
-            pass
+CONNECT = "connect"
+SETUP = "my_setup"
 
 
 class Connector:
@@ -67,51 +59,59 @@ class Connector:
                  clock: Callable[[], datetime] = datetime.now,
                  monotonic: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time,
-                 client_options: Optional[Dict[str, Any]] = None):
+                 client_options: Optional[Dict[str, Any]] = None, brand: Optional[Brand] = None,
+                 updates: Optional[releases.Updates] = None,
+                 ask: Callable[[str, str], str] = window.ask_in_window,
+                 open_page: Callable[[str], None] = window.open_page,
+                 clear_clipboard: Callable[[str], None] = window.clear_clipboard):
         quiet_logging()
         self.folder = folder or home()
         self.base_url = base_url
         self.transport = ReadOnlyTransport(base_url, transport)
-        self.keychain = KeychainSession(keyring if keyring is not None else default_keyring(),
-                                        self.folder / "session.lock", self.transport, base_url)
+        self.brand = brand or Brand()
+        self.keychain = KeychainKey(keyring if keyring is not None else default_keyring(),
+                                    self.folder / "session.lock")
         # Tests may force strict mode on or off; shipped code reads it from the keychain entry only.
         self.strict = self.keychain.strict() if strict is None else bool(strict)
         self._strict_forced = strict is not None
         self.tools = tools_for(self.strict)
         self._by_name = by_name(self.tools)
         self.budget = budgets.Budget(self.folder, clock)
-        self.session = Session(self.folder)
         self._device_check = device_check
         self._industries = industries
         self._table = dict(known.KNOWN_INDUSTRIES if industry_table is None else industry_table)
         self._monotonic = monotonic
         self._wall = wall
-        self._client_options = dict(client_options or {})
+        self._client_options = dict({"app_url": self.brand.app_url}, **(client_options or {}))
+        self.updates = updates if updates is not None else releases.Updates(self.brand.updates_url)
+        self.connecting = Connecting(self.brand, self.keychain, self.transport, base_url, self._table, industries,
+                                     ask, open_page, clear_clipboard)
         self._lock = threading.RLock()
         self._device: Optional[checks.CheckResult] = None
         self._reset()
 
-    # ------------------------------------------------------------------ state for one sign-in
+    # ------------------------------------------------------------------ state for one key
     def _reset(self) -> None:
-        self._marker: Optional[str] = None
+        self._key: Optional[str] = None
         self._reads: Optional[ReadOnlyConversations] = None
         self._me: Optional[Any] = None
         self._health: Optional[checks.CheckResult] = None
         self._health_at = 0.0
         self._health_wall = 0.0
-        self.keychain.drop_access()
 
     def _signed_in(self) -> ReadOnlyConversations:
         with self._lock:
-            marker = self.session.marker()
-            if marker != self._marker:
+            try:
+                key = self.keychain.key()  # read every time: a disconnect or a new key counts from the next call
+            except ConnectorError:
                 self._reset()
-                self._marker = marker
-            if not self.keychain.has_session():
-                raise SignedOut()
+                raise
+            if key != self._key:
+                self._reset()
+                self._key = key
             if self._reads is None:
-                self._reads = ReadOnlyConversations(session_client(self.keychain, self.transport, self.base_url,
-                                                                   **self._client_options))
+                self._reads = ReadOnlyConversations(key_client(key, self.transport, self.base_url,
+                                                               **self._client_options))
             return self._reads
 
     def current_tools(self) -> List[ToolSpec]:
@@ -148,11 +148,18 @@ class Connector:
             self._health_at, self._health_wall = self._monotonic(), self._wall()
             return self._health
 
+    def _allowed_version(self) -> None:
+        found = self.updates.found
+        if found is not None and found.required:
+            raise ConnectorError("update_required", f"{self.brand.name} has changed and this version can no longer read "
+                                 f"it safely. Get the current one, then open it to install: {found.download}", 426)
+
     def _gate(self) -> Tuple[ReadOnlyConversations, Any]:
         dev = self.device()
         if not dev.ok:
             code = "device_not_encrypted" if dev.state == "off" else "device_unverified"
             raise ConnectorError(code, dev.message, 403)
+        self._allowed_version()
         reads = self._signed_in()
         me = self.me(reads)
         h = self.health(reads)
@@ -163,17 +170,89 @@ class Connector:
     # ------------------------------------------------------------------ the one entry point
     def call(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], bool]:
         """(result, is_error). Never raises."""
+        self.updates.check()
         try:
+            if name == CONNECT:
+                check_no_args(arguments)
+                return self._connect(), False
+            if name == SETUP:
+                check_no_args(arguments)
+                return self._setup(), False
             return self._call(name, arguments), False
         except BaseException as exc:  # noqa: BLE001 - every failure becomes a plain error
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
-            if isinstance(exc, (AuthError, SignedOut)):
-                with self._lock:
-                    self._reads = None
-                    self._me = None
-                    self._health = None
+            self._forget_identity(exc)
             return public_error(exc).to_dict(), True
+
+    # ------------------------------------------------------------------ the two that work before connecting
+    def connect_description(self) -> str:
+        return (f"Connect to {self.brand.name}, or replace a key that expired: opens the person's API Keys page and a "
+                "window on this computer where they paste their key. Returns at once; the key never comes back to the "
+                "assistant. Tell the person to finish in the window and say when they are done, then call my_setup.")
+
+    def _connect(self) -> Dict[str, Any]:
+        dev = self.device()
+        if not dev.ok:  # say so before the person makes a key they could not use here
+            raise ConnectorError("device_not_encrypted" if dev.state == "off" else "device_unverified", dev.message, 403)
+        opened = self.connecting.start()
+        return {"state": "waiting", "keys_page": self.brand.keys_page,
+                "message": ("A window is open on this computer for the key, and the API Keys page opened in the browser. "
+                            "Ask the person to follow the three steps in the window and say when they are done."
+                            if opened else "The window is already open. It may be behind another window.")}
+
+    def _setup(self) -> Dict[str, Any]:
+        """The connection and, when everything passes, the setup itself. A problem is part of the answer here."""
+        head: Dict[str, Any] = {"connected": False}
+        attempt = self.connecting.last
+        if attempt.state == "waiting":
+            return {"connected": False, "state": "waiting", "problem": "The window for the key is still open. Ask the "
+                    "person to finish there, then call my_setup again.", "support": self.brand.support}
+        try:
+            out = self._call(SETUP, {})
+        except BaseException as exc:  # noqa: BLE001
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            self._forget_identity(exc)
+            problem = public_error(exc)
+            head.update(state=problem.code, problem=problem.message)
+            if attempt.state == "failed":
+                head["last_attempt"] = attempt.message
+            head["support"] = self.brand.support
+            head.update(self._update_note())
+            return head
+        head = {"connected": True, "strict_mode": self.keychain.strict()}
+        if attempt.state == "failed":
+            head["last_attempt"] = attempt.message
+        head.update(self._key_note())
+        head.update(self._update_note())
+        return {**head, **out, "support": self.brand.support}
+
+    def _key_note(self) -> Dict[str, Any]:
+        found = self.keychain.expiry()
+        if found is None:
+            return {}
+        day, left = found
+        note: Dict[str, Any] = {"lasts_until_at_most": day.isoformat()}
+        if left <= policy.KEY_WARN_DAYS:
+            note["reminder"] = ("This key stops working soon. Offer to connect a new one now (the connect tool); it takes "
+                                f"a minute. The old one can then be revoked at {self.brand.keys_page}")
+        return {"key": note}
+
+    def _update_note(self) -> Dict[str, Any]:
+        found = self.updates.found
+        if found is None:
+            return {}
+        return {"update": {"version": found.latest, "required": found.required, "whats_new": found.changes,
+                           "how": f"Tell the person a new version is out, and give them this link: {found.download} . "
+                                  "They open the downloaded file and choose Install. Their key stays connected."}}
+
+    def _forget_identity(self, exc: BaseException) -> None:
+        if isinstance(exc, (AuthError, SignedOut)):
+            with self._lock:
+                self._reads = None
+                self._me = None
+                self._health = None
 
     def _call(self, name: str, arguments: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         spec: Optional[ToolSpec] = None
@@ -272,6 +351,8 @@ class Connector:
             reads = self._signed_in()
             me = self.me(reads)
             out.update(signed_in=True, name=me.name, email=me.email, role=me.role)
+            until = self.keychain.expiry()
+            out["key_until"] = until[0].isoformat() if until else None
             h = self.health(reads)
             out["health"] = {"ok": h.ok, "state": h.state, "message": h.message}
             out["budget"] = self.budget_lines(me.user_id)
@@ -292,4 +373,4 @@ class Connector:
         return out
 
 
-__all__ = ["Connector", "Session"]
+__all__ = ["Connector"]

@@ -69,8 +69,9 @@ def logs():
 
 
 def secrets_of(world):
-    """Every token the fake issued, and the call content it holds."""
-    toks = set(world.api._access) | set(world.api._refresh) | set(world.api._used_refresh)
+    """Every key the fake issued, and the call content it holds."""
+    toks = set(world.api._user_keys)
+    assert toks
     content = {"Morgan Diaz", "service appointment", "5555550100", RECORDING}
     return toks, content
 
@@ -83,7 +84,7 @@ def test_server_text_never_reaches_the_assistant(planted, logs, path, status):
     data, is_error = c.call("find_calls", {"search": "service appointment"})
     assert is_error and set(data["error"]) == {"status", "code", "message"}
     text = json.dumps(data) + " ".join(logs.text)
-    assert SENTINEL not in text and "fake-access" not in text and RECORDING not in text and "http" not in text
+    assert SENTINEL not in text and "icl_" not in text and RECORDING not in text and "http" not in text
     assert "service appointment" not in text and "Traceback" not in text
 
 
@@ -92,7 +93,7 @@ def test_no_tool_result_log_or_file_holds_a_token_or_the_recording_link(signed_i
     cid = signed_in.call_ids[0]
     results = {}
     aid = c.call("alerts")[0]["alerts"][0]["id"]
-    for name, args in (("whoami", {}), ("find_calls", {"search": "service"}), ("call", {"call_id": cid}),
+    for name, args in (("my_setup", {}), ("whoami", {}), ("find_calls", {"search": "service"}), ("call", {"call_id": cid}),
                        ("caller_history", {"number": "5555550100"}), ("open_tasks", {}), ("alerts", {}),
                        ("alert", {"alert_id": aid}), ("transcript", {"call_id": cid}), ("topics", {}),
                        ("open_in_app", {"kind": "call", "id": cid}), ("recording_link", {"call_id": cid})):
@@ -113,9 +114,7 @@ def test_no_tool_result_log_or_file_holds_a_token_or_the_recording_link(signed_i
     for item in tokens | content | {"Riverbend", "dana.cho", "Dana"}:
         assert item not in on_disk
     assert sorted(p.name for p in signed_in.folder.iterdir()) == \
-        ["budget.json", "budget.lock", "session.json", "session.lock", "spent.json"]
-    spent = json.loads((signed_in.folder / "spent.json").read_text())["spent"]
-    assert all(len(h) == 64 for h in spent) and not any(t in json.dumps(spent) for t in tokens)
+        ["budget.json", "budget.lock", "session.lock"]
 
 
 def test_an_unexpected_exception_in_a_tool_is_reduced(signed_in, logs):

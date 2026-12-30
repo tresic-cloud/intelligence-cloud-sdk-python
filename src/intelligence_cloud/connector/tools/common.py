@@ -77,7 +77,7 @@ def iso(value: Optional[datetime]) -> Optional[str]:
 DAY = {"type": "string", "description": "A day, YYYY-MM-DD (midnight to midnight, this computer's time zone)."}
 SINCE = {"type": "string", "description": "Start, RFC 3339 with a time zone (2026-12-01T08:00:00-05:00)."}
 UNTIL = {"type": "string", "description": "End, RFC 3339 with a time zone. Default: now. At most 31 days after since."}
-TEAM = {"type": "string", "description": "A team's name or id, from whoami. Default: every team you can see."}
+TEAM = {"type": "string", "description": "A team's name or id, from my_setup. Default: every team you can see."}
 CALL_ID = {"type": "string", "description": "A call id, from find_calls, alerts or caller_history."}
 
 

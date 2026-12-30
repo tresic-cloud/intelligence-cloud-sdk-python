@@ -24,7 +24,7 @@ AGGREGATE = "aggregate"
 ANALYSIS = "analysis"
 
 SCALAR = "scalar"
-TOOL_MODULES = ("content", "aggregate", "analysis")  # in listing order
+TOOL_MODULES = ("setup", "content", "aggregate", "analysis")  # in listing order
 
 
 @dataclass(frozen=True)
