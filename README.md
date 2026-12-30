@@ -5,7 +5,7 @@ Python client for the Intelligence Cloud partner API. It covers both jobs:
 - **Customers** with an administrator login: the account layer (`client.accounts`) creates and maintains a customer on Base User and Base Manager licenses, beside one method per API operation (companies, locations, users, products, connectors, First Alert, Insights Hub).
 - **Conversations** with a user login: the conversation layer (`client.conversations`) gives a signed-in person their own calls, tasks and alerts; `client.intelligence` reads calls, transcripts, recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.5.0. Python 3.10 or later. One dependency: `httpx` (0.27 or later). Changes: `CHANGELOG.md`.
+Version 0.5.1. Python 3.10 or later. One dependency: `httpx` (0.27 or later). Changes: `CHANGELOG.md`.
 
 SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 
@@ -28,9 +28,9 @@ The examples are not in the wheel. They ship in the source distribution (`pip do
 
 ## Credentials
 
-**Customer and user management uses an API key.** `Client(api_key=...)`, or `Client()` with the key in the `IC_API_KEY` environment variable, sends the key on every request: there is no sign-in, token or renewal. A key acts as the user it belongs to, with that user's permissions; the account layer needs a full-access key that belongs to a reseller admin. To get a key, email support@tresic.cloud.
+**Customer and user management uses an API key.** `Client(api_key=...)`, or `Client()` with the key in the `IC_API_KEY` environment variable, sends the key on every request: there is no sign-in, token or renewal. A key acts as the user it belongs to, with that user's permissions; the account layer needs a full-access key that belongs to a reseller admin. Create the key on the web app's API Keys page, signed in as that admin.
 
-**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works in 0.5.0 and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) are available with the user's own key: a frontline user (for example your integration user) creates their own API key on the web app's API Keys page, and that key acts exactly as they do, conversation data included (calls, transcripts, tasks, alerts, Insights). A frontline user's email and password still work for conversation reads until 31 March 2027 (deprecated); such a user's company needs MFA off for it (ask support@tresic.cloud).
+**Signing in with an email and password is deprecated** and will be retired on 31 March 2027. It still works and the client issues a `DeprecationWarning` once. Conversation reads (`client.conversations`, `client.intelligence`) are available with the user's own key: a frontline user (for example your integration user) creates their own API key on the web app's API Keys page, and that key acts exactly as they do, conversation data included (calls, transcripts, tasks, alerts, Insights). A frontline user's email and password still work for conversation reads until 31 March 2027 (deprecated); such a user's company needs MFA off for it (ask support@tresic.cloud).
 
 Use one client per credential:
 
@@ -46,7 +46,7 @@ Use one client per credential:
 - A request no key may make raises `ApiKeyNotAllowedError`; `.operation` names it (`"PATCH /companies/{companyId}"`). The client raises it before sending for the ones it knows: sign-in and the MFA settings (`mfa_enforced` on `update_company`, `get_companies_mfa_summary`). Other refusals (today `list_products` and `list_connector_types`) come from the platform's answer. `login()` and `logout()` raise `InvalidRequestError`.
 - The key is checked for shape and checksum when the client is built (`InvalidRequestError`, which never shows the key). Nothing is trimmed: a copied newline fails the check.
 - The key never appears in `repr(client)` or any error: `icl_` keys are shown as `icl_live_<id>_[REDACTED]`. `client.auth_method` is `"api_key"` or `"password"`.
-- Keep the key in a secrets manager, one key per system. Never put it in source code, a repository, a ticket, chat or email. If it may have been exposed, email support@tresic.cloud to have it revoked at once.
+- Keep the key in a secrets manager, one key per system. Never put it in source code, a repository, a ticket, chat or email. If it may have been exposed, revoke it on the API Keys page at once and create a new one.
 
 Admin logins and admin keys get empty lists from the conversation-data endpoints by design: read conversation data with a frontline user's own key. `client.intelligence` checks the role once and raises `FrontlineRequiredError` instead of returning empty data. `client.conversations` raises `WrongLoginError` for an administrator login, and `client.accounts` raises it for a user login.
 
@@ -81,7 +81,7 @@ A customer is one company with one or more **teams** (each a location in the API
 
 - Each team has a connector to the phone system, five groups (Customer Threats, Upset Customers, Low Sentiment Calls, Insights Hub Access, Insights Hub Weekly Reports) and three alerts, each routed to its group: Customer Threat (priority high, sentiment below -20 and its phrases), Upset Customer (medium, below -20 and its phrases) and Low Sentiment (low, below -40).
 - Management has its own connector, which captures the managers' own lines, and the Insights Hub Weekly Reports group for the company-wide reports. It has no alerts.
-- A **Base User** has After Call on their own line at one team. A **Base Manager** has all three products, their own line at Management, every Base User line of the teams they run, and those teams' groups.
+- A **Base User** has After Call on their own line at one team, and First Alert for the alerts assigned to them: they are in no alert group, so they see no others. A **Base Manager** has all three products, their own line at Management, every Base User line of the teams they run, and those teams' groups.
 
 ```python
 from intelligence_cloud import (AlertSetting, AlertSettings, Client, ConnectorSpec, CustomerSpec,
@@ -126,7 +126,7 @@ admin.accounts.activate_alerts(customer)    # every team; a team with no manager
 | `add_team(customer, team, connector, *, alerts=None)` | A further team with its connector, groups, alerts (copying the first team's phrases and levels unless `alerts` sets them) and Insights Hub | `Team` |
 | `set_alerts(customer, alerts, *, team=None)` | Phrases and sentiment levels on one team or all; `None` keeps what is there; alerts keep their on or off state | rule ids changed |
 | `set_connector(customer, connector, *, team=None)` | Attaches a phone system to the named team, or the first team and Management; refuses where an active one exists | `list[Team]` |
-| `add_base_user(customer, person, *, team, line, invite=True)` | After Call, their line on the team's connector, First Alert and Insights Hub lists and the team's managers | `Member` |
+| `add_base_user(customer, person, *, team, line, invite=True)` | After Call, First Alert for the alerts assigned to them, their line on the team's connector, First Alert and Insights Hub lists and the team's managers | `Member` |
 | `add_base_manager(customer, person, *, teams, line=None, company_reports=False, invite=True)` | All three products on each team and Management, own line at Management, the teams' lines and groups; `company_reports=True` adds the company-wide reports group | `Member` |
 | `add_integration_user(customer, person)` | A data-reading user across every team: password sign-in, tagged `department: "integration"`, every line. The user then creates its own API key on the web app's API Keys page; your integration reads conversation data with that key | `Member` |
 | `change_license(customer, user_id, to, *, teams=None, line=None)` | `"base_manager"` or `"base_user"`, moving their own line between the team and Management | `Member` |
@@ -178,7 +178,7 @@ board = me.conversations.team_view(my_team)          # for a manager: counts, al
 | `recording_link(call_id)` | A `RecordingLink` that expires; the SDK never downloads the audio | |
 | `caller_history(number, *, limit=10)` | Recent briefs for one caller (last 31 days) | `limit` at most 50 |
 | `open_tasks(*, due=None, team=None)` | Open tasks with the id of the call each came from | up to 200 |
-| `alerts(*, since=None, until=None, team=None, limit=50)` | `list[AlertBrief]` on this person's teams. `status=` raises `InvalidRequestError` and `holder` is `None`: the API has no alert status or holder yet | as `calls` |
+| `alerts(*, since=None, until=None, team=None, limit=50)` | `list[AlertBrief]` on this person's teams. `status=` raises `InvalidRequestError` and `holder` is `None`: filter by status or assignee with `client.alerts.list_alerts(status=..., assignee=...)` | as `calls` |
 | `alert(alert_id)` | One alert with its call brief | |
 | `team_view(team, *, day=None, since=None, until=None)` | Counts, alerts, open tasks and briefs for one team | as `calls` |
 | `topics(*, since=None, until=None, team=None)` | Topic volumes and rising topics (default last 7 days) | needs Insights Hub access |
@@ -213,7 +213,7 @@ for alert in data.intelligence.iter_alerts(alert_name="Upset Customer", date_fro
 - Without `date_from`, calls and alerts start at 00:00 UTC seven days ago.
 - Dates accept time-zone-aware `datetime` objects or full RFC 3339 strings and are sent in UTC. A date alone (`2026-11-01`) and a `datetime` without a time zone are refused: use `2026-11-01T00:00:00Z` or `datetime.now(timezone.utc)`.
 - `alert_name` is the exact, case-sensitive rule name.
-- Calls and alerts as they happen arrive on the After Call and First Alert [webhooks](#webhooks). Don't poll the API for new data: read it when a person asks for something or when a webhook tells you to fetch details, and run scheduled jobs (exports, digests) at most once a day over a bounded date window.
+- Calls arrive on the After Call [webhook](#webhooks) as they are processed. Don't poll the API for new data: read it when a person asks for something or when a webhook tells you to fetch details, and run scheduled jobs (exports, digests) at most once a day over a bounded date window.
 
 ### Recordings
 
@@ -235,10 +235,10 @@ Every API operation is a method named after its `operationId` in snake case, gro
 
 | Namespace | Methods |
 |---|---|
-| `client.resellers` | `get_reseller_branding`, `update_reseller_branding`, `get_reseller_smtp_settings`, `save_reseller_smtp_settings`, `delete_reseller_smtp_settings` |
+| `client.resellers` | `get_reseller`, `get_reseller_branding`, `update_reseller_branding`, `get_reseller_smtp_settings`, `save_reseller_smtp_settings`, `delete_reseller_smtp_settings` |
 | `client.companies` | `list_companies` / `iter_companies`, `create_company`, `get_companies_mfa_summary`, `get_company`, `update_company`, `deactivate_company`, `reactivate_company`, `get_company_branding`, `update_company_branding`; helpers `add_products`, `remove_products`, `find_company`, `find_companies` |
 | `client.sso` | `list_company_domains`, `claim_company_domain`, `remove_company_domain`, `list_domain_verifications`, `verify_domain`, `get_identity_provider`, `connect_identity_provider`, `disconnect_identity_provider`, `test_identity_provider` |
-| `client.products` | `list_products`, `list_company_products`, `list_user_products`, `enable_user_product`, `disable_user_product` |
+| `client.products` | `list_products`, `list_company_products`, `list_user_products`, `enable_user_product`, `disable_user_product`, `enable_company_user_product`, `disable_company_user_product` |
 | `client.locations` | `list_verticals`, `list_company_locations` / `iter_company_locations`, `create_location`, `get_location`, `update_location`, `deactivate_location`, `reactivate_location`; helpers `add_products`, `remove_products`, `find_location` |
 | `client.groups` | `list_user_groups` / `iter_user_groups`, `create_user_group`, `get_user_group`, `update_user_group`, `delete_user_group`, `get_user_group_membership`, `set_user_group_membership`; helpers `add_members`, `remove_members`, `add_user_to_groups`, `remove_user_from_groups`, `user_group_ids`, `find_group` |
 | `client.connectors` | `list_connector_types`, `test_connector`, `list_location_connectors` / `iter_location_connectors`, `create_connector`, `get_connector`, `update_connector`, `deactivate_connector`, `reactivate_connector`, `list_company_connectors` / `iter_company_connectors`; helpers `wait_for_status`, `find_connector` |
@@ -248,7 +248,7 @@ Every API operation is a method named after its `operationId` in snake case, gro
 | `client.after_call_settings` | `get_user_after_call_settings`, `update_user_after_call_settings` |
 | `client.account` | `get_me`, `list_visible_locations` / `iter_visible_locations` |
 | `client.calls` | `list_calls` / `iter_calls`, `get_call`, `get_call_transcript` |
-| `client.alerts` | `list_alerts` / `iter_alerts`, `get_alerts_dashboard` |
+| `client.alerts` | `list_alerts` / `iter_alerts`, `get_alerts_dashboard`, `list_alert_holders`, `assign_alert`, `list_alert_assignees` / `iter_alert_assignees`, `change_alert_status`, `list_alert_status_changes` / `iter_alert_status_changes`, `get_alert_status_change`, `list_alert_activity` / `iter_alert_activity` |
 | `client.tasks` | `list_tasks` / `iter_tasks` |
 | `client.insights` | `get_insights_dashboard`, `list_topic_calls` / `iter_topic_calls` |
 | `client.webhooks` | `list_location_webhooks`, `create_location_webhook`, `get_webhook`, `update_webhook`, `delete_webhook`, `list_webhook_signing_secrets`, `create_webhook_signing_secret`, `get_webhook_signing_secret`, `test_webhook`, `list_webhook_deliveries` / `iter_webhook_deliveries`, `get_webhook_delivery`, `resend_webhook_delivery`; deprecated: `get_after_call_webhook`, `save_after_call_webhook`, `test_after_call_webhook` |
@@ -334,7 +334,7 @@ All derive from `IntelligenceCloudError`.
 
 ## Webhooks
 
-Webhooks are how your integration hears about new calls and alerts: the After Call webhook for every call, the First Alert webhook for each alert as it fires. Subscribe to them; don't poll the API for new data.
+The After Call webhook is how your integration hears about new calls: it sends one event for every call. Subscribe to it; don't poll the API for new data. **The First Alert webhook receives test requests only.** The alerts that fire are not sent to it, so do not build paging or escalation on it: people learn of an alert in the app and by email.
 
 ### Configure (admin)
 
@@ -366,15 +366,14 @@ admin.intelligence.set_first_alert_webhook(location_id, f"https://hooks.example.
 admin.intelligence.test_first_alert_webhook(location_id)
 ```
 
-- One webhook per event at a location: a second `end_of_call_summary` webhook raises `ConflictError`. It receives **every call at the location**. URLs are HTTPS only; private and loopback addresses are refused (`ValidationError`). `first_alert_triggered` is refused (`ValidationError`, code `EVENT_NOT_SUPPORTED`) until First Alert moves onto these routes.
+- One webhook per event at a location: a second `end_of_call_summary` webhook raises `ConflictError`. It receives **every call at the location**. URLs are HTTPS only; private and loopback addresses are refused (`ValidationError`). `first_alert_triggered` is refused (`ValidationError`, code `EVENT_NOT_SUPPORTED`) on these routes.
 - The key (or login) needs the `calls:write` scope: reseller admins, customer admins, and location admins for their own locations. Frontline and reseller support logins get 403, and a location or webhook outside your login's reach is `NotFoundError`.
 - Replies that carry a webhook address or a signing secret are dicts that print with both hidden (`https://hooks.example.com/***`, `***`): read them by key, never log them.
 - Limits per webhook: 5 new secrets and 20 secret views an hour, one test send every 10 seconds, 30 resends an hour (`RateLimitError`, with `retry_after` on resends). `test_webhook` raises `ApiError` 503 `SIGNING_UNAVAILABLE` when the webhook cannot be signed: nothing is sent unsigned.
 - `create_location_webhook`, `test_webhook` and `resend_webhook_delivery` are never repeated after a 5xx or a lost answer (reads, updates and deletes are, as described under "Retries"); read the webhook or the delivery log before you try again.
 - `create_webhook_signing_secret` sends an `Idempotency-Key` (pass `idempotency_key=` to choose it: non-blank ASCII without control characters, or `InvalidRequestError` before anything is sent) and is retried like user create. If an earlier try already made the secret and only its answer was lost, the API answers `409 SECRET_ALREADY_CREATED` with the secret's address; the SDK then reads that secret (an audited view) and returns it, without `previous`. Any other 409 is raised as `ConflictError`, whose `.location` holds the `Location` header when there is one.
 - Retries: a failed delivery is tried again on the Standard Webhooks schedule for at least 24 hours (8 to 10 attempts), honouring `Retry-After`. A 3xx (redirects are never followed) and 4xx answers other than 408, 425 and 429 are final. A request that was sent but got no answer is repeated only when `receiver_drops_duplicates` is on.
-- The routes answer `NotFoundError` until your platform has them on: until then keep using the After Call methods below.
-- The First Alert location webhook is still set in the location's First Alert configuration. `set_first_alert_webhook` keeps the monitored numbers.
+- The First Alert location webhook is set in the location's First Alert configuration and receives test requests only, which are not signed. `set_first_alert_webhook` keeps the monitored numbers.
 
 **Deprecated: the After Call automation methods.** `client.webhooks.get_after_call_webhook`, `save_after_call_webhook` and `test_after_call_webhook`, and `client.intelligence.get_after_call_webhook`, `set_after_call_webhook` and `test_after_call_webhook`, still work and read and write the same webhook as the new routes, but each call issues a `DeprecationWarning`. The platform removes their routes no sooner than **5 April 2027** (its replies carry `Deprecation` and `Sunset` headers); a major SDK version removes the methods then.
 
@@ -384,11 +383,11 @@ admin.intelligence.test_first_alert_webhook(location_id)
 | `save_after_call_webhook(location_id, {"webhook_url", "enabled"})`, `set_after_call_webhook(location_id, url, enabled)` | `create_location_webhook(location_id, {"url", "events": ["end_of_call_summary"], "enabled"})`, or `update_webhook(webhook_id, {"url", "enabled"})` |
 | `test_after_call_webhook(location_id)` | `test_webhook(webhook_id)` (its reply is `status`, `http_status`, `duration_ms`, `error_class`) |
 
-`accounts.offboard_customer` still pauses the webhook through the old route, without a warning, so it works on every platform until the removal.
+`accounts.offboard_customer` still pauses the webhook through the old route, without a warning.
 
 ### Verify the signature
 
-Every request carries `webhook-id`, `webhook-timestamp` (Unix seconds, of this attempt) and `webhook-signature` (`v1,<base64>`, two of them separated by a space for 24 hours after a new secret). Check them on the **raw body**, before parsing it:
+Every After Call request, test sends included, carries `webhook-id`, `webhook-timestamp` (Unix seconds, of this attempt) and `webhook-signature` (`v1,<base64>`, two of them separated by a space for 24 hours after a new secret). Check them on the **raw body**, before parsing it:
 
 ```python
 from intelligence_cloud import WebhookSignatureError, verify_webhook
@@ -406,12 +405,11 @@ if already_processed(webhook_id):                # the same on every retry and r
 - `WebhookSignatureError.reason` is `missing_headers`, `invalid_timestamp`, `timestamp_too_old`, `timestamp_too_new` or `no_matching_signature`: answer 401. A secret that is not `whsec_` + base64, an empty list, a parsed body or a tolerance under 1 second is your mistake: `InvalidRequestError`. No error text contains a secret, a signature or the body.
 - It is the public Standard Webhooks scheme: any Standard Webhooks library verifies the same requests.
 - In tests, `intelligence_cloud.testing.sign_webhook(body, secret, webhook_id=None, timestamp=None)` returns the three headers the platform would send.
-- Turn the check on once your provider has signing on: until then requests carry no signature and would fail with `missing_headers`. The body, `Content-Type` and `User-Agent` stay as they are.
 
 ### Receive
 
-- Check the signature first (above). Until signing is on for your platform, and as a second check afterwards, use HTTPS and put a token of at least 32 random characters in the path, one per location, read from your secret store: `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Compare it in constant time (`hmac.compare_digest` on bytes). Treat the URL as a secret and keep it out of proxy, load balancer and APM logs.
-- Answer 2xx within 2 seconds and do the work afterwards. Redirects count as failures. Delivery is retried for at least 24 hours once your platform has the delivery queue on (before that: 3 tries, then dropped); a delivery keeps its `webhook-id` on every retry and resend.
+- Check the signature first (above). As a second check, use HTTPS and put a token of at least 32 random characters in the path, one per location, read from your secret store: `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Compare it in constant time (`hmac.compare_digest` on bytes). Treat the URL as a secret and keep it out of proxy, load balancer and APM logs.
+- Answer 2xx within 2 seconds and do the work afterwards. Redirects count as failures. A failed delivery is retried for at least 24 hours; it keeps its `webhook-id` on every retry and resend.
 - `parse_after_call_event` refuses bodies over 256 KB (`PayloadTooLargeError`: answer 413) and returns `UnknownEvent` for event types it doesn't handle: answer 2xx and ignore them. It refuses an event (`WebhookPayloadError`: answer 400) exactly when a field the published schema marks required is missing or has the wrong JSON type (`version`, `type`, `is_test`, `location_id`, `timestamp`, `call` with `id`, `call_type`, `duration_seconds`, `call_date`, and `location`); other fields may be absent and read as None when they have the wrong type; unknown fields are dropped; an integer is a whole-number JSON number. `call_date` and `timestamp` read as None when their text is not a date. Answer 404 for a wrong token.
 - Treat an event as a notification. Before you write anything from it into another system, read the call with `get_call(event.call.id)` using your frontline integration user; a `NotFoundError` means drop the event.
 - **Store by call id and upsert.** The same call can arrive again (retries, calls with several legs), and **a later delivery can carry newer data**: it replaces the earlier one. Store each delivery durably under `upsert_key(event)` (the call id) before acknowledging. Never drop a delivery because its call id was seen before.
@@ -490,7 +488,7 @@ def after_call(token):
 
 ### Receive First Alert
 
-The First Alert webhook posts the alert that fired: the alert id, the rule, the location, the call and the time. **The First Alert payload is not final yet.** `parse_first_alert_event` returns a `FirstAlertEvent`: `alert_id` (letters, digits, `-` and `_`, at most 128 characters, under `alert_id`, else `alert.id`, else `id`; the first present decides, and anything else is refused), and `rule`, `location_id`, `call_id` and `timestamp` when the delivery carries them in the shapes known today; `raw` holds the whole payload. Take the alert id, answer 2xx at once, then fetch the alert and its call with a login in every alert group:
+**The First Alert webhook receives test requests only.** The alerts that fire are not sent to it, so do not build paging or escalation on it: people learn of an alert in the app and by email. The SDK has a parser for the event, and its payload is not yet fixed: rely on the alert id only. `parse_first_alert_event` returns a `FirstAlertEvent`: `alert_id` (letters, digits, `-` and `_`, at most 128 characters, under `alert_id`, else `alert.id`, else `id`; the first present decides, and anything else is refused), and `rule`, `location_id`, `call_id` and `timestamp` when the delivery carries them in the shapes known today; `raw` holds the whole payload. Take the alert id, answer 2xx at once, then fetch the alert and its call with a login in every alert group:
 
 ```python
 @app.post("/ic/alerts/{token}")
@@ -515,16 +513,16 @@ def handle_alert(alert_id: str):
         page_on_call_manager(alert["id"], alert["call_id"])          # ids only; never log the summary
 ```
 
-If your receiver was unavailable, read the window you missed once and skip alerts you have already handled:
+To read the alerts of a period, skipping the ones you have already handled:
 
 ```python
-for alert in data.intelligence.iter_alerts(date_from=went_down - timedelta(minutes=30), date_to=came_back):
+for alert in data.intelligence.iter_alerts(date_from=start - timedelta(minutes=30), date_to=end):
     if alert["id"] not in handled:                     # your own store of handled alert ids
         handle_alert(alert["id"])
         handled.add(alert["id"])
 ```
 
-Alerts are dated by their call, so start the window 30 minutes before the receiver went down.
+Alerts are dated by their call, so start the window 30 minutes early.
 
 ## Testing your code
 
@@ -588,10 +586,15 @@ That table is the whole supported surface; anything else on `FakeAPI` starts wit
 
 **Strict mode** (`strict=True`) answers with the API's error shape when a request is not what the published spec defines: an unknown path or method (404); an unknown query parameter, or a query value of the wrong type, outside its enum or range, or not in its format (400); a body missing a required top-level field, carrying a top-level field the spec does not define, or with a top-level value of the wrong JSON type, outside its enum or not in its format, including each item of a top-level list (422). Formats use explicit patterns, the same in every SDK: whole number `-?(0|[1-9][0-9]*)`; date `YYYY-MM-DD` on a real calendar day; date-time RFC 3339 with seconds, `T`, and `Z` or `±HH:MM`; uuid hyphenated, all lower or all upper case. Body enums and formats come from the bundled spec. It does **not** check nested objects, rules that join several fields, or how the platform searches and sorts, and it can only refuse what the spec states (for example the spec gives no list of user roles). Code that passes against it still needs one run against a test company before release.
 
+## Upgrading from 0.5.0
+
+- `add_base_user`, `move_user` and `change_license` to `"base_user"` also turn on First Alert, so the person sees the alerts assigned to them. They join no alert group. Base Users set up earlier stay as they are and still count as Base Users; to turn First Alert on for one of them, call `client.products.enable_user_product(location_id, user_id, "first-alert-copilot")`.
+- Someone with After Call and First Alert on, in no alert group, now reads back as `base_user`. 0.5.0 listed them as `other`.
+
 ## Upgrading from 0.4
 
 - Nothing breaks. The After Call automation methods (`get_after_call_webhook`, `save_after_call_webhook` / `set_after_call_webhook`, `test_after_call_webhook`) now issue a `DeprecationWarning`; move to the webhook methods (table under "Configure") before 5 April 2027.
-- Add `verify_webhook` to your receiver once signing is on for your platform, and drop requests whose `webhook-id` you have already processed. New error `WebhookSignatureError`.
+- Add `verify_webhook` to your receiver, and drop requests whose `webhook-id` you have already processed. New error `WebhookSignatureError`.
 - Conversation reads now work with a frontline user's own API key: replace `Client(email, password)` with `Client(api_key=...)` and that person's key (created on the web app's API Keys page) before password sign-in is retired on 31 March 2027. The examples read it from `IC_USER_API_KEY`.
 
 ## Upgrading from 0.3
@@ -667,7 +670,7 @@ Measured against `intelligence_cloud.testing` with a fresh client (one `GET /me`
 | `create_customer` (first run, one team) | 34 | 34 |
 | `add_team` (the 2nd team; the 10th team) | n/a | 23; 23 (241 for all ten teams) |
 | `create_customer`, re-run | 18 | 18 |
-| `add_base_user` (customer passed as a company id) | 36 | 90 |
+| `add_base_user` (customer passed as a company id) | 37 | 91 |
 | `add_base_manager` (on every team, Customer object) | 32 | 158 |
 | `activate_alerts` (Customer object; company id), rules off before the call | 15; 21 | 105; 120 |
 | `set_alerts` (both phrase alerts, Customer object) | 8 | 62 |
@@ -676,7 +679,7 @@ Measured against `intelligence_cloud.testing` with a fresh client (one `GET /me`
 | `calls` (one page) | 2 | 2 |
 | `brief` | 3 | 3 |
 
-A helper given a company id reads the whole layout first (for a 1-team customer 9 requests: the company, its locations, and each location's groups, rules and connectors, plus the domains); given a `Customer` object it reads only the location list it checks the object against (1 request), plus the groups and rules of each team whose ids it uses (2 per team), so passing the object saves 8 requests on a 1-team customer and 35 on a 10-team one for `sync_lines` and `license_report`. **Worked total:** setting up a ten-team customer end to end with a `Customer` object (create, nine `add_team`, both phrase alerts, one manager per team, three Base Users per team, activate) takes **2,497 requests**, about **8.3 minutes** at 5 requests a second (a test pins it).
+A helper given a company id reads the whole layout first (for a 1-team customer 9 requests: the company, its locations, and each location's groups, rules and connectors, plus the domains); given a `Customer` object it reads only the location list it checks the object against (1 request), plus the groups and rules of each team whose ids it uses (2 per team), so passing the object saves 8 requests on a 1-team customer and 35 on a 10-team one for `sync_lines` and `license_report`. **Worked total:** setting up a ten-team customer end to end with a `Customer` object (create, nine `add_team`, both phrase alerts, one manager per team, three Base Users per team, activate) takes **2,527 requests**, about **8.4 minutes** at 5 requests a second (a test pins it).
 
 The counts assume a freshly seeded customer with two Base Users per team and one manager, alert rules off before `activate_alerts`, a connector that settles at its first check, and the customer passed as an object to `add_team`. **Each further 10 seconds a new connector takes to settle adds one request per connector** (one status check). At 5 a second a 10-team `add_base_manager` takes about 30 seconds; the client's retries absorb short 429 bursts.
 

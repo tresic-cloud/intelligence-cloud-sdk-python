@@ -623,7 +623,8 @@ class FakeAPI:
         lines = [n for u in self._users.values() if lid in u["_locations"]
                  for m in self._mappings.get(u["id"], []) for n in m["monitored_numbers"]
                  if self._connectors.get(m["connector_id"], {}).get("location_id") == lid
-                 and self._users[u["id"]]["_products"].get(lid) == {"after-call-copilot"}] or ["2101"]
+                 and "after-call-copilot" in (at := self._users[u["id"]]["_products"].get(lid, set()))
+                 and "insights-hub" not in at] or ["2101"]  # Base Users' lines
         expires = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
         ids: List[str] = []
         new_calls: List[Dict[str, Any]] = []

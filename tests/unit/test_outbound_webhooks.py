@@ -1,4 +1,4 @@
-"""The outbound webhook routes (IDB-3484; platform IDB-3481 PR #1578 and the delivery queue PR 3b) and the
+"""The outbound webhook routes and the
 deprecation of the After Call automation methods."""
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ ATTEMPT = {"id": "a1", "attempted_at": "2026-12-18T09:00:01Z", "http_status": 50
 
 
 def api(log, overrides=None):
-    """A stand-in for the platform, answering as PR #1578 and PR 3b do (plus one undocumented field each)."""
+    """A stand-in for the platform, answering as the published spec says (plus one undocumented field each)."""
     overrides = overrides or {}
 
     def h(r: httpx.Request) -> httpx.Response:
@@ -481,7 +481,7 @@ def test_posts_are_never_retried_after_a_5xx(log):
     assert sum(1 for m, p, _, _ in log if (m, p) == ("GET", f"/webhooks/{WID}")) == 4
 
 
-# The published spec's summary for each webhook route (docs IDB-3483). The routes allow reseller admins,
+# The published spec's summary for each webhook route (the docs site's openapi.yaml). The routes allow reseller admins,
 # customer admins and location admins for their own locations; the summaries name what each route does.
 PUBLISHED_SUMMARIES = {
     "listLocationWebhooks": "List a location's webhooks",

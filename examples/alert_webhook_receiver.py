@@ -7,6 +7,7 @@ Make a token with: python -c "import secrets; print(secrets.token_urlsafe(32))"
 
 Register https://<your host>/ic/alerts/<token> as the location's First Alert webhook (behind TLS),
 for example with admin.intelligence.set_first_alert_webhook(location_id, url).
+It receives test requests only: the alerts that fire are not sent to it.
 The receiver checks the path token in constant time, reads only the alert id from the request,
 answers 204 at once and drops repeat deliveries of the same alert. A worker thread then fetches the
 alert and its call with the frontline integration user's own API key (that user is a

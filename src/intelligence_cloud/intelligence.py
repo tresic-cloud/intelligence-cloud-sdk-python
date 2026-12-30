@@ -307,7 +307,8 @@ class Intelligence(Namespace):
         return (unwrap(self._c.first_alert.get_first_alert_config(location_id)) or {}).get("webhook_url")
 
     def set_first_alert_webhook(self, location_id: str, url: Optional[str]) -> Dict[str, Any]:
-        """Set (or clear with None) the First Alert location webhook. Monitored numbers are kept."""
+        """Set (or clear with None) the First Alert location webhook. Monitored numbers are kept.
+        It receives test requests only: the alerts that fire are not sent to it."""
         _spec.check_path_value(location_id, "location_id")
         if url is not None:
             _https(url)

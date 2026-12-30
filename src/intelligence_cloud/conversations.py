@@ -153,7 +153,7 @@ class AlertBrief:
     sentiment: Optional[str] = None
     sentiment_score: Optional[int] = None
     topics: List[str] = field(default_factory=list)
-    holder: Optional[str] = None  # who holds the alert; the API does not publish it yet
+    holder: Optional[str] = None  # not filled in by this helper: always None
     call: Optional[CallBrief] = None  # set by alert()
     link: Optional[str] = None  # the alert's page in the app (an id-only address)
 
@@ -470,9 +470,9 @@ class Conversations(Namespace):
                team: Optional[Union[str, TeamRef]] = None, status: Optional[str] = None,
                limit: int = 50) -> List[AlertBrief]:
         """Alerts on this person's teams, newest first. Default: today; at most 31 days and 200 alerts.
-        ``status`` is refused: the API has no alert status filter yet."""
+        ``status`` is refused: filter by status or assignee with ``client.alerts.list_alerts``."""
         if status is not None:
-            raise InvalidRequestError("status: the API has no alert status filter yet")
+            raise InvalidRequestError("status: not a filter of this helper; use client.alerts.list_alerts(status=...)")
         limit = self._limit(limit, MAX_LIMIT)
         start, end = self._window(None, since, until)
         _check_team(team)

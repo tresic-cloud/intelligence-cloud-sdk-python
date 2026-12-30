@@ -131,8 +131,7 @@ def main(argv) -> None:
         else:
             sys.exit(__doc__)
     except NotFoundError:
-        sys.exit("Not found, or outside what this key can see. If the location is yours, the webhook routes "
-                 "may not be on for your platform yet: keep using the After Call webhook until they are.")
+        sys.exit("Not found, or outside what this key can see.")
     except ApiError as e:  # status, code and request id only: never the server's text
         sys.exit(f"Intelligence Cloud error {e.status} {e.code} request_id={e.request_id}")
 

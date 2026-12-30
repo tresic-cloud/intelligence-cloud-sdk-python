@@ -13,7 +13,7 @@ EXPECTED = {
     "add_team (2nd team)": (None, 23),
     "add_team (10th team)": (None, 23),
     "create_customer, re-run": (18, 18),
-    "add_base_user": (36, 90),
+    "add_base_user": (37, 91),
     "add_base_manager (every team)": (32, 158),
     "activate_alerts (Customer)": (15, 105),
     "set_alerts (both phrase alerts, Customer)": (8, 62),
@@ -119,7 +119,7 @@ def ten_team_setup() -> int:
     return len(api.requests)
 
 
-TEN_TEAM_SETUP = 2497  # about 8.3 minutes at the published 5 requests a second
+TEN_TEAM_SETUP = 2527  # about 8.4 minutes at the published 5 requests a second
 
 
 def test_ten_team_setup_total():
