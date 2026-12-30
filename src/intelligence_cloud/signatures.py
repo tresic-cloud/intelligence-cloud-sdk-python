@@ -34,7 +34,7 @@ DEFAULT_TOLERANCE = 300  # seconds, in either direction
 SIGNATURE_VERSION = "v1"
 
 _INT64_MIN, _INT64_MAX = -(2 ** 63), 2 ** 63 - 1
-# Digits only, as the platform's whsign.Verify reads them: a leading "+" or "-" is invalid_timestamp.
+# Digits only, as the platform reads them: a leading "+" or "-" is invalid_timestamp.
 _TIMESTAMP = re.compile(r"[0-9]+")
 _B64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 

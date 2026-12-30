@@ -1,5 +1,58 @@
 {
  "operations": {
+  "assignAlert": {
+   "body": {
+    "required": true,
+    "schema": {
+     "$ref": "#/components/schemas/AlertAssignment"
+    }
+   },
+   "headers": [],
+   "method": "PATCH",
+   "namespace": "alerts",
+   "paged": false,
+   "path": "/alerts/{alertId}",
+   "path_params": [
+    "alertId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "properties": {
+      "data": {
+       "$ref": "#/components/schemas/Alert"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "role": "frontline_user",
+   "summary": "Assign an alert"
+  },
+  "changeAlertStatus": {
+   "body": {
+    "required": true,
+    "schema": {
+     "$ref": "#/components/schemas/AlertStatusChangeInput"
+    }
+   },
+   "headers": [],
+   "method": "POST",
+   "namespace": "alerts",
+   "paged": false,
+   "path": "/alerts/{alertId}/status-changes",
+   "path_params": [
+    "alertId"
+   ],
+   "query": {},
+   "responses": {
+    "201": {
+     "$ref": "#/components/schemas/AlertStatusChangeCreated"
+    }
+   },
+   "role": "frontline_user",
+   "summary": "Change an alert's status"
+  },
   "claimCompanyDomain": {
    "body": {
     "required": true,
@@ -52,6 +105,9 @@
    ],
    "query": {},
    "responses": {
+    "200": {
+     "$ref": "#/components/schemas/IdentityProviderResponse"
+    },
     "201": {
      "$ref": "#/components/schemas/IdentityProviderResponse"
     }
@@ -287,7 +343,9 @@
   },
   "createWebhookSigningSecret": {
    "body": null,
-   "headers": [],
+   "headers": [
+    "Idempotency-Key"
+   ],
    "method": "POST",
    "namespace": "webhooks",
    "paged": false,
@@ -458,6 +516,27 @@
    "role": "reseller_admin",
    "summary": "Delete a webhook"
   },
+  "disableCompanyUserProduct": {
+   "body": null,
+   "headers": [],
+   "method": "POST",
+   "namespace": "products",
+   "paged": false,
+   "path": "/companies/{companyId}/users/{userId}/products/{productKey}/disable",
+   "path_params": [
+    "companyId",
+    "userId",
+    "productKey"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/ProductStateResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Turn a product off for a user, by company"
+  },
   "disableUserProduct": {
    "body": null,
    "headers": [],
@@ -515,6 +594,27 @@
    },
    "role": "reseller_admin",
    "summary": "Copy an alert rule"
+  },
+  "enableCompanyUserProduct": {
+   "body": null,
+   "headers": [],
+   "method": "POST",
+   "namespace": "products",
+   "paged": false,
+   "path": "/companies/{companyId}/users/{userId}/products/{productKey}/enable",
+   "path_params": [
+    "companyId",
+    "userId",
+    "productKey"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/ProductStateResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Turn a product on for a user, by company"
   },
   "enableUserProduct": {
    "body": null,
@@ -595,6 +695,31 @@
    },
    "role": "reseller_admin",
    "summary": "Read an alert rule"
+  },
+  "getAlertStatusChange": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "alerts",
+   "paged": false,
+   "path": "/alerts/{alertId}/status-changes/{changeId}",
+   "path_params": [
+    "alertId",
+    "changeId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "properties": {
+      "data": {
+       "$ref": "#/components/schemas/AlertActivityEvent"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "role": "frontline_user",
+   "summary": "Read a status change"
   },
   "getAlertsDashboard": {
    "body": null,
@@ -992,6 +1117,25 @@
    "role": "frontline_user",
    "summary": "Who is signed in"
   },
+  "getReseller": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "resellers",
+   "paged": false,
+   "path": "/resellers/{resellerId}",
+   "path_params": [
+    "resellerId"
+   ],
+   "query": {},
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/ResellerResponse"
+    }
+   },
+   "role": "reseller_admin",
+   "summary": "Read your reseller account"
+  },
   "getResellerBranding": {
    "body": null,
    "headers": [],
@@ -1221,6 +1365,105 @@
    "role": "reseller_admin",
    "summary": "Read a signing secret"
   },
+  "listAlertActivity": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "alerts",
+   "paged": true,
+   "path": "/alerts/{alertId}/activity",
+   "path_params": [
+    "alertId"
+   ],
+   "query": {
+    "cursor": {
+     "required": false,
+     "type": "string"
+    },
+    "limit": {
+     "maximum": 50,
+     "minimum": 1,
+     "required": false,
+     "type": "integer"
+    }
+   },
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/AlertActivityList"
+    }
+   },
+   "role": "frontline_user",
+   "summary": "Read an alert's activity"
+  },
+  "listAlertAssignees": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "alerts",
+   "paged": true,
+   "path": "/alerts/{alertId}/assignees",
+   "path_params": [
+    "alertId"
+   ],
+   "query": {
+    "cursor": {
+     "required": false,
+     "type": "string"
+    },
+    "limit": {
+     "maximum": 100,
+     "minimum": 1,
+     "required": false,
+     "type": "integer"
+    },
+    "search": {
+     "required": false,
+     "type": "string"
+    }
+   },
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/AlertAssigneeCandidateList"
+    }
+   },
+   "role": "frontline_user",
+   "summary": "List who an alert can be assigned to"
+  },
+  "listAlertHolders": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "alerts",
+   "paged": false,
+   "path": "/alerts/assignees",
+   "path_params": [],
+   "query": {
+    "location_id": {
+     "items": {
+      "format": "uuid",
+      "type": "string"
+     },
+     "maxItems": 100,
+     "required": false,
+     "type": "array"
+    }
+   },
+   "responses": {
+    "200": {
+     "properties": {
+      "data": {
+       "items": {
+        "$ref": "#/components/schemas/AlertAssignee"
+       },
+       "type": "array"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "role": "frontline_user",
+   "summary": "List who holds alerts"
+  },
   "listAlertRules": {
    "body": null,
    "headers": [],
@@ -1251,6 +1494,36 @@
    "role": "reseller_admin",
    "summary": "List a location's alert rules"
   },
+  "listAlertStatusChanges": {
+   "body": null,
+   "headers": [],
+   "method": "GET",
+   "namespace": "alerts",
+   "paged": true,
+   "path": "/alerts/{alertId}/status-changes",
+   "path_params": [
+    "alertId"
+   ],
+   "query": {
+    "cursor": {
+     "required": false,
+     "type": "string"
+    },
+    "limit": {
+     "maximum": 50,
+     "minimum": 1,
+     "required": false,
+     "type": "integer"
+    }
+   },
+   "responses": {
+    "200": {
+     "$ref": "#/components/schemas/AlertActivityList"
+    }
+   },
+   "role": "frontline_user",
+   "summary": "List an alert's status changes"
+  },
   "listAlerts": {
    "body": null,
    "headers": [],
@@ -1260,6 +1533,10 @@
    "path": "/alerts",
    "path_params": [],
    "query": {
+    "assignee": {
+     "required": false,
+     "type": "string"
+    },
     "company_id": {
      "format": "uuid",
      "required": false,
@@ -1324,6 +1601,13 @@
      ],
      "required": false,
      "type": "string"
+    },
+    "status": {
+     "items": {
+      "type": "string"
+     },
+     "required": false,
+     "type": "array"
     },
     "topic": {
      "required": false,
@@ -2972,9 +3256,21 @@
             "type": "string"
            },
            "name": {
+            "enum": [
+             "configuration_readable",
+             "issuer_matches",
+             "endpoints_present",
+             "key_set_readable",
+             "credential_held"
+            ],
             "type": "string"
            },
            "outcome": {
+            "enum": [
+             "passed",
+             "failed",
+             "skipped"
+            ],
             "type": "string"
            }
           },
@@ -3670,6 +3966,16 @@
   },
   "Alert": {
    "properties": {
+    "assignee_user": {
+     "oneOf": [
+      {
+       "$ref": "#/components/schemas/AlertAssignee"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "call_date": {
      "format": "date-time",
      "type": "string"
@@ -3703,6 +4009,12 @@
      },
      "type": "array"
     },
+    "location_name": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
     "sentiment": {
      "type": "string"
     },
@@ -3712,6 +4024,22 @@
     "sentiment_score": {
      "type": [
       "integer",
+      "null"
+     ]
+    },
+    "status": {
+     "$ref": "#/components/schemas/AlertStatus"
+    },
+    "status_changed_at": {
+     "format": "date-time",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "status_reason": {
+     "type": [
+      "string",
       "null"
      ]
     },
@@ -3725,6 +4053,204 @@
      "type": "array"
     }
    },
+   "type": "object"
+  },
+  "AlertActivityEvent": {
+   "properties": {
+    "actor": {
+     "oneOf": [
+      {
+       "$ref": "#/components/schemas/AlertAssignee"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "assignee_user": {
+     "oneOf": [
+      {
+       "$ref": "#/components/schemas/AlertAssignee"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "note": {
+     "type": "string"
+    },
+    "occurred_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "origin": {
+     "type": "string"
+    },
+    "previous_assignee_user": {
+     "oneOf": [
+      {
+       "$ref": "#/components/schemas/AlertAssignee"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "previous_status": {
+     "$ref": "#/components/schemas/AlertStatus"
+    },
+    "reason": {
+     "enum": [
+      "false_positive",
+      "duplicate_alert",
+      "not_relevant",
+      "other"
+     ],
+     "type": "string"
+    },
+    "status": {
+     "$ref": "#/components/schemas/AlertStatus"
+    },
+    "type": {
+     "enum": [
+      "triggered",
+      "assigned",
+      "unassigned",
+      "status_changed"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "type",
+    "assignee_user",
+    "previous_assignee_user",
+    "actor",
+    "occurred_at"
+   ],
+   "type": "object"
+  },
+  "AlertActivityList": {
+   "properties": {
+    "data": {
+     "items": {
+      "$ref": "#/components/schemas/AlertActivityEvent"
+     },
+     "type": "array"
+    },
+    "meta": {
+     "properties": {
+      "has_more": {
+       "type": "boolean"
+      },
+      "limit": {
+       "type": "integer"
+      },
+      "next_cursor": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "AlertAssignee": {
+   "properties": {
+    "display_name": {
+     "type": "string"
+    },
+    "id": {
+     "format": "uuid",
+     "type": "string"
+    }
+   },
+   "type": "object"
+  },
+  "AlertAssigneeCandidateList": {
+   "properties": {
+    "data": {
+     "items": {
+      "properties": {
+       "display_name": {
+        "type": "string"
+       },
+       "email": {
+        "format": "email",
+        "type": "string"
+       },
+       "id": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "role": {
+        "$ref": "#/components/schemas/Role"
+       }
+      },
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "meta": {
+     "properties": {
+      "has_more": {
+       "type": "boolean"
+      },
+      "limit": {
+       "type": "integer"
+      },
+      "may_assign": {
+       "type": "boolean"
+      },
+      "may_change_status": {
+       "type": "boolean"
+      },
+      "may_reopen": {
+       "type": "boolean"
+      },
+      "next_cursor": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "AlertAssignment": {
+   "additionalProperties": false,
+   "properties": {
+    "assignee_user_id": {
+     "format": "uuid",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "expected_assignee_user_id": {
+     "format": "uuid",
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "assignee_user_id",
+    "expected_assignee_user_id"
+   ],
    "type": "object"
   },
   "AlertDigest": {
@@ -4037,6 +4563,73 @@
    },
    "type": "object"
   },
+  "AlertStatus": {
+   "enum": [
+    "new",
+    "in_progress",
+    "escalated",
+    "resolved",
+    "dismissed"
+   ],
+   "type": "string"
+  },
+  "AlertStatusChangeCreated": {
+   "properties": {
+    "data": {
+     "properties": {
+      "alert": {
+       "$ref": "#/components/schemas/Alert"
+      },
+      "id": {
+       "format": "uuid",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "AlertStatusChangeInput": {
+   "additionalProperties": false,
+   "properties": {
+    "assignee_user_id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "expected_assignee_user_id": {
+     "format": "uuid",
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "expected_status": {
+     "$ref": "#/components/schemas/AlertStatus"
+    },
+    "note": {
+     "type": "string"
+    },
+    "reason": {
+     "enum": [
+      "false_positive",
+      "duplicate_alert",
+      "not_relevant",
+      "other"
+     ],
+     "type": "string"
+    },
+    "status": {
+     "$ref": "#/components/schemas/AlertStatus"
+    }
+   },
+   "required": [
+    "status",
+    "expected_status",
+    "expected_assignee_user_id"
+   ],
+   "type": "object"
+  },
   "AlertsDashboardResponse": {
    "properties": {
     "data": {
@@ -4074,6 +4667,38 @@
         "type": "object"
        },
        "type": "array"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "AssigneeConflict": {
+   "properties": {
+    "error": {
+     "properties": {
+      "code": {
+       "enum": [
+        "assignee_changed"
+       ],
+       "type": "string"
+      },
+      "current_assignee_user": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/AlertAssignee"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "message": {
+       "type": "string"
+      },
+      "request_id": {
+       "type": "string"
       }
      },
      "type": "object"
@@ -4790,6 +5415,12 @@
      ]
     },
     "status": {
+     "enum": [
+      "pending",
+      "verified",
+      "failed",
+      "expired"
+     ],
      "type": "string"
     },
     "verification": {
@@ -5473,6 +6104,11 @@
      ]
     },
     "status": {
+     "enum": [
+      "verified",
+      "pending",
+      "failed"
+     ],
      "type": "string"
     }
    },
@@ -5660,6 +6296,9 @@
       "client_id": {
        "type": "string"
       },
+      "conversion_available": {
+       "type": "boolean"
+      },
       "created_at": {
        "format": "date-time",
        "type": "string"
@@ -5673,7 +6312,21 @@
       },
       "instructions": {
        "items": {
-        "type": "string"
+        "properties": {
+         "code": {
+          "enum": [
+           "release_address",
+           "register_return_address",
+           "revoke_by_removing_registration",
+           "rotate_credential"
+          ],
+          "type": "string"
+         },
+         "text": {
+          "type": "string"
+         }
+        },
+        "type": "object"
        },
        "type": "array"
       },
@@ -5687,7 +6340,10 @@
        "type": "string"
       },
       "secret_held": {
-       "type": "boolean"
+       "type": [
+        "boolean",
+        "null"
+       ]
       },
       "supported_client_auth_methods": {
        "items": {
@@ -6214,6 +6870,15 @@
    "properties": {
     "data": {
      "properties": {
+      "alert_assignment_enabled": {
+       "type": "boolean"
+      },
+      "alert_reopen_enabled": {
+       "type": "boolean"
+      },
+      "alert_status_enabled": {
+       "type": "boolean"
+      },
       "company_id": {
        "format": "uuid",
        "type": [
@@ -6563,6 +7228,69 @@
    ],
    "type": "object"
   },
+  "Reseller": {
+   "properties": {
+    "city": {
+     "type": "string"
+    },
+    "company_count": {
+     "type": "integer"
+    },
+    "company_website": {
+     "type": "string"
+    },
+    "country": {
+     "type": "string"
+    },
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "enabled_products": {
+     "items": {
+      "$ref": "#/components/schemas/ProductKey"
+     },
+     "type": "array"
+    },
+    "id": {
+     "format": "uuid",
+     "type": "string"
+    },
+    "is_active": {
+     "type": "boolean"
+    },
+    "primary_contact_email": {
+     "format": "email",
+     "type": "string"
+    },
+    "primary_contact_name": {
+     "type": "string"
+    },
+    "primary_contact_phone": {
+     "type": "string"
+    },
+    "reseller_name": {
+     "type": "string"
+    },
+    "state": {
+     "type": "string"
+    },
+    "street": {
+     "type": "string"
+    },
+    "updated_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "user_count": {
+     "type": "integer"
+    },
+    "zipcode": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  },
   "ResellerBrandingResponse": {
    "properties": {
     "data": {
@@ -6694,6 +7422,22 @@
     "terms_of_service_url": {
      "format": "uri",
      "type": "string"
+    }
+   },
+   "type": "object"
+  },
+  "ResellerResponse": {
+   "properties": {
+    "data": {
+     "properties": {
+      "attributes": {
+       "$ref": "#/components/schemas/Reseller"
+      },
+      "type": {
+       "type": "string"
+      }
+     },
+     "type": "object"
     }
    },
    "type": "object"
@@ -6864,6 +7608,41 @@
     "sender_name",
     "sender_email"
    ],
+   "type": "object"
+  },
+  "StatusConflict": {
+   "properties": {
+    "error": {
+     "properties": {
+      "code": {
+       "enum": [
+        "status_changed"
+       ],
+       "type": "string"
+      },
+      "current_assignee_user": {
+       "oneOf": [
+        {
+         "$ref": "#/components/schemas/AlertAssignee"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "current_status": {
+       "$ref": "#/components/schemas/AlertStatus"
+      },
+      "message": {
+       "type": "string"
+      },
+      "request_id": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
    "type": "object"
   },
   "Task": {
@@ -7450,6 +8229,34 @@
      "items": {
       "format": "uuid",
       "type": "string"
+     },
+     "type": "array"
+    },
+    "open_task_handoffs": {
+     "items": {
+      "properties": {
+       "action": {
+        "enum": [
+         "reassign",
+         "keep",
+         "unassign"
+        ],
+        "type": "string"
+       },
+       "assignee_user_id": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "location_id": {
+        "format": "uuid",
+        "type": "string"
+       }
+      },
+      "required": [
+       "location_id",
+       "action"
+      ],
+      "type": "object"
      },
      "type": "array"
     },

@@ -1,8 +1,8 @@
 """Receive the After Call and First Alert webhooks: parse the event and spot exact re-deliveries.
 
-The webhook sends every call at the location. Once signing is on for your platform, check each request
-with :func:`intelligence_cloud.verify_webhook` on the raw body before parsing it; until then rely on an
-unguessable HTTPS URL. Answer 2xx
+The After Call webhook sends every call at the location. Check each request with
+:func:`intelligence_cloud.verify_webhook` on the raw body before parsing it. The First Alert webhook
+receives test requests only, which are not signed: rely on an unguessable HTTPS URL. Answer 2xx
 within 2 seconds and do the work afterwards. Treat an event as a notification: read the call with
 ``client.intelligence.get_call(event.call.id)`` before you write it anywhere. The same call can arrive
 again, and a later delivery can carry newer data: store by call id (``upsert_key``) and upsert, so the
@@ -197,7 +197,7 @@ class FirstAlertEvent:
     """A First Alert delivery. Take the alert id, answer 2xx, then read the alert with
     ``client.conversations.alert(event.alert_id)``. Printing it shows only the alert id and time.
 
-    **The First Alert payload is not final.** The published schema is an open object (alert id, rule,
+    **The First Alert webhook receives test requests only, and its payload is not final.** The published schema is an open object (alert id, rule,
     location, call, time). The parser needs only an alert id: letters, digits, "-" and "_" (at most
     128) under ``alert_id``, else ``alert.id``, else ``id``; the first of these present decides. Rule, location, call and time are read from the shapes seen today
     (``rule_name``/``rule.name``/``rule``/``alert_name``, ``location_id``/``location.id``,

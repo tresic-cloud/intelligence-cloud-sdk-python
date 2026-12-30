@@ -1,7 +1,7 @@
 """Standard Webhooks signature verification (verify_webhook) and the testing module's sign_webhook.
 
 The shared vectors (fixtures/webhook_signature_vectors.json, the same in every SDK) hold the Standard
-Webhooks specification example and the cases of the platform's signing library (whsign, IDB-3481).
+Webhooks specification example and the cases of the platform's signing library.
 """
 from __future__ import annotations
 
@@ -89,7 +89,7 @@ def test_invalid_secret_is_a_configuration_error_that_never_shows_the_secret(bad
 
 
 def test_cases_beyond_the_shared_vectors():
-    with pytest.raises(ic.WebhookSignatureError) as e:          # whsign parses into int64: wider is not a time
+    with pytest.raises(ic.WebhookSignatureError) as e:          # parsed into int64: wider is not a time
         ic.verify_webhook(BODY, headers(ts="99999999999999999999"), SECRET, now=TS)
     assert e.value.reason == "invalid_timestamp"
     with pytest.raises(ic.WebhookSignatureError) as e:          # re-serialised JSON is a different body
@@ -100,7 +100,7 @@ def test_cases_beyond_the_shared_vectors():
     assert e.value.reason == "no_matching_signature"
 
 
-# ---------------------------------------------------------------------- the cases named in IDB-3484
+# ---------------------------------------------------------------------- the named cases
 
 
 def test_published_example_returns_the_webhook_id():
@@ -200,7 +200,7 @@ def test_raw_asgi_headers_with_bytes_names():
 
 @pytest.mark.parametrize("ts", ["+" + str(TS), " +" + str(TS), "+0", "-" + str(TS), "-0", "-9223372036854775808"])
 def test_a_signed_timestamp_is_invalid_as_on_the_platform(ts):
-    """The platform's whsign.Verify takes digits only: a leading '+' or '-' is invalid_timestamp."""
+    """The platform takes digits only: a leading '+' or '-' is invalid_timestamp."""
     with pytest.raises(ic.WebhookSignatureError) as e:
         ic.verify_webhook(BODY, headers(ts=ts), SECRET, now=TS)
     assert e.value.reason == "invalid_timestamp"

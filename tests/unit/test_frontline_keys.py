@@ -1,4 +1,4 @@
-"""A frontline user's own API key (IDB-3186): the key acts exactly as that person, conversation data
+"""A frontline user's own API key: the key acts exactly as that person, conversation data
 included, in the SDK's conversation and intelligence layers and in the testing fake. An admin key still
 gets no conversation data, as before."""
 from __future__ import annotations

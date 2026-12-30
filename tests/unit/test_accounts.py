@@ -385,7 +385,7 @@ def test_add_base_user(api, client, customer):
     assert writes[0][1].endswith("/users") and writes[-1][1].endswith(f"/{bu.user_id}/resend-invitation")
     create = next(b for m, p, b in api._bodies if m == "POST" and p.endswith("/users") and b["email"] == "user1@example.com")
     assert create["send_invitation"] is False and create["location_ids"] == [team.location_id]
-    assert api.products(bu.user_id, team.location_id) == {"after-call-copilot"}
+    assert api.products(bu.user_id, team.location_id) == {"after-call-copilot", "first-alert-copilot"}
     assert api._mappings[bu.user_id] == [{"connector_id": team.connector_id, "monitored_numbers": ["2101"]}]
     assert api.fa_numbers(team.location_id) == ["2101"] and api.ih_numbers(team.location_id) == ["2101"]
     assert api.numbers(mgr.user_id, team.connector_id) == ["2101"]
@@ -595,7 +595,7 @@ def test_acceptance_scenario(api, client):
     down = acc.change_license(cust, ben.user_id, "base_user", teams=[main])
     assert down.license == "base_user" and down.lines == ["2103"]
     assert api._mappings[ben.user_id] == [{"connector_id": main.connector_id, "monitored_numbers": ["2103"]}]
-    assert api.products(ben.user_id, main.location_id) == {"after-call-copilot"}
+    assert api.products(ben.user_id, main.location_id) == {"after-call-copilot", "first-alert-copilot"}
     assert mgmt.location_id not in api._users[ben.user_id]["_locations"]
     assert all(ben.user_id not in g["members"] for g in api._groups.values())
     assert sorted(api.fa_numbers(main.location_id)) == ["2101", "2103"]
