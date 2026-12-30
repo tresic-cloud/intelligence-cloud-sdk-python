@@ -1,10 +1,10 @@
 """Test your integration with no account: a fake Intelligence Cloud API.
 
-    from intelligence_cloud.testing import FakeAPI
+    from intelligence_cloud.testing import FAKE_API_KEY, FakeAPI
 
     api = FakeAPI()
     seeded = api.seed_customer()                    # "Riverbend Auto Group", fictional
-    admin = api.client(role="admin")
+    admin = api.client(api_key=FAKE_API_KEY)        # or api.client(role="admin"): email and password
     admin.accounts.add_base_user(seeded.customer, PersonSpec("sam.ortiz@example.com", "Sam", "Ortiz"),
                                  team=seeded.customer.teams[0], line="2109")
     assert ("POST", f"/companies/{seeded.company_id}/users") in api.writes
@@ -16,6 +16,8 @@
 fake keeps its state in memory, refuses requests the published spec does not define, and has knobs for
 the failures your code must handle. It is supported: its names follow the SDK's version.
 """
-from ._fake import CONNECTOR_OUTCOMES, FakeAPI, FakeRequest, SeededCustomer, SeededPerson, new_id
+from ._fake import (CONNECTOR_OUTCOMES, FAKE_API_KEY, FAKE_REVOKED_API_KEY, FakeAPI, FakeRequest, SeededCustomer,
+                    SeededPerson, new_id)
 
-__all__ = ["FakeAPI", "FakeRequest", "SeededCustomer", "SeededPerson", "CONNECTOR_OUTCOMES", "new_id"]
+__all__ = ["FakeAPI", "FakeRequest", "SeededCustomer", "SeededPerson", "CONNECTOR_OUTCOMES", "new_id",
+           "FAKE_API_KEY", "FAKE_REVOKED_API_KEY"]

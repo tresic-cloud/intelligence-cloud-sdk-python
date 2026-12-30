@@ -24,7 +24,7 @@ def test_base_package_imports_without_the_extra():
               "assert not any(m.startswith('intelligence_cloud.connector') for m in sys.modules)\n"
               "print(intelligence_cloud.__version__)")
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "0.4.0"
+    assert done.stdout.strip() == "0.5.0"
 
 
 def test_connector_without_the_extra_says_what_to_install():
@@ -36,7 +36,7 @@ def test_connector_without_the_extra_says_what_to_install():
 
 def test_version_matches_pyproject():
     text = (ROOT / "pyproject.toml").read_text()
-    assert re.search(r'^version = "(.+)"', text, re.M).group(1) == intelligence_cloud.__version__ == "0.4.0"
+    assert re.search(r'^version = "(.+)"', text, re.M).group(1) == intelligence_cloud.__version__ == "0.5.0"
     assert 'ic-connector = "intelligence_cloud.connector:main"' in text
     assert re.search(r'^connector = \["mcp>=2\.3,<3", "keyring>=24,<26"\]', text, re.M)
 

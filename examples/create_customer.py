@@ -34,7 +34,6 @@ spec = CustomerSpec(
                                        os.environ.get("IC_PBX_API_KEY", "")),
     alerts=AlertSettings(customer_threat=AlertSetting(phrases=threat) if threat else None,
                          upset_customer=AlertSetting(phrases=upset) if upset else None),
-    mfa_off=True,
 )
 user = PersonSpec("sam.ortiz@example.com", "Sam", "Ortiz")
 manager = PersonSpec("dana.cho@example.com", "Dana", "Cho")

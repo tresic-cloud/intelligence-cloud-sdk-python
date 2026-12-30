@@ -167,7 +167,7 @@ def test_mfa_required():
     c, _, _ = make(lambda r: httpx.Response(200, json={"status": "mfa_required"}))
     with pytest.raises(ic.MfaRequiredError) as e:
         c.account.get_me()
-    assert "API keys arrive in December 2026" in str(e.value)
+    assert "Use an API key instead" in str(e.value)
 
 
 def test_login_rate_limit_waits_60s_once():
