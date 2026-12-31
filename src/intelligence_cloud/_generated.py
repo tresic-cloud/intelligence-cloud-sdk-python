@@ -27,6 +27,10 @@ class AuthAPI(Namespace):
 class ResellersAPI(Namespace):
     """Resellers operations."""
 
+    def get_reseller(self, reseller_id: str) -> Any:
+        """Read your reseller account. `GET /resellers/{resellerId}` (reseller_admin)."""
+        return self._c._call('getReseller', path={'resellerId': reseller_id}, query={}, body=None)
+
     def get_reseller_branding(self, reseller_id: str) -> Any:
         """Read reseller branding. `GET /resellers/{resellerId}/branding` (reseller_admin)."""
         return self._c._call('getResellerBranding', path={'resellerId': reseller_id}, query={}, body=None)
@@ -150,6 +154,14 @@ class ProductsAPI(Namespace):
     def list_user_products(self, company_id: str, user_id: str) -> Any:
         """A user's products. `GET /companies/{companyId}/users/{userId}/products` (reseller_admin)."""
         return self._c._call('listUserProducts', path={'companyId': company_id, 'userId': user_id}, query={}, body=None)
+
+    def enable_company_user_product(self, company_id: str, user_id: str, product_key: str) -> Any:
+        """Turn a product on for a user, by company. `POST /companies/{companyId}/users/{userId}/products/{productKey}/enable` (reseller_admin)."""
+        return self._c._call('enableCompanyUserProduct', path={'companyId': company_id, 'userId': user_id, 'productKey': product_key}, query={}, body=None)
+
+    def disable_company_user_product(self, company_id: str, user_id: str, product_key: str) -> Any:
+        """Turn a product off for a user, by company. `POST /companies/{companyId}/users/{userId}/products/{productKey}/disable` (reseller_admin)."""
+        return self._c._call('disableCompanyUserProduct', path={'companyId': company_id, 'userId': user_id, 'productKey': product_key}, query={}, body=None)
 
     def enable_user_product(self, location_id: str, user_id: str, product_key: str) -> Any:
         """Turn a product on for a user. `POST /locations/{locationId}/users/{userId}/products/{productKey}/enable` (reseller_admin)."""
@@ -475,17 +487,57 @@ class CallsAPI(Namespace):
 class AlertsAPI(Namespace):
     """Alerts operations."""
 
-    def list_alerts(self, *, date_from: Optional[Union[str, datetime]] = None, date_to: Optional[Union[str, datetime]] = None, keyword: Optional[str] = None, topic: Optional[str] = None, numbers: Optional[Union[str, Sequence[str]]] = None, sentiment: Optional[str] = None, search: Optional[str] = None, location_id: Optional[Union[str, Sequence[str]]] = None, company_id: Optional[str] = None, cursor: Optional[str] = None, limit: Optional[int] = None) -> Page:
+    def list_alerts(self, *, date_from: Optional[Union[str, datetime]] = None, date_to: Optional[Union[str, datetime]] = None, keyword: Optional[str] = None, topic: Optional[str] = None, numbers: Optional[Union[str, Sequence[str]]] = None, sentiment: Optional[str] = None, search: Optional[str] = None, status: Optional[Union[str, Sequence[str]]] = None, assignee: Optional[str] = None, location_id: Optional[Union[str, Sequence[str]]] = None, company_id: Optional[str] = None, cursor: Optional[str] = None, limit: Optional[int] = None) -> Page:
         """List alerts. `GET /alerts` (frontline_user)."""
-        return self._c._page('listAlerts', path={}, query={'date_from': date_from, 'date_to': date_to, 'keyword': keyword, 'topic': topic, 'numbers': numbers, 'sentiment': sentiment, 'search': search, 'location_id': location_id, 'company_id': company_id, 'cursor': cursor, 'limit': limit}, body=None)
+        return self._c._page('listAlerts', path={}, query={'date_from': date_from, 'date_to': date_to, 'keyword': keyword, 'topic': topic, 'numbers': numbers, 'sentiment': sentiment, 'search': search, 'status': status, 'assignee': assignee, 'location_id': location_id, 'company_id': company_id, 'cursor': cursor, 'limit': limit}, body=None)
 
-    def iter_alerts(self, *, date_from: Optional[Union[str, datetime]] = None, date_to: Optional[Union[str, datetime]] = None, keyword: Optional[str] = None, topic: Optional[str] = None, numbers: Optional[Union[str, Sequence[str]]] = None, sentiment: Optional[str] = None, search: Optional[str] = None, location_id: Optional[Union[str, Sequence[str]]] = None, company_id: Optional[str] = None) -> Iterator[Any]:
+    def iter_alerts(self, *, date_from: Optional[Union[str, datetime]] = None, date_to: Optional[Union[str, datetime]] = None, keyword: Optional[str] = None, topic: Optional[str] = None, numbers: Optional[Union[str, Sequence[str]]] = None, sentiment: Optional[str] = None, search: Optional[str] = None, status: Optional[Union[str, Sequence[str]]] = None, assignee: Optional[str] = None, location_id: Optional[Union[str, Sequence[str]]] = None, company_id: Optional[str] = None) -> Iterator[Any]:
         """Every item of `list_alerts`, following cursors 100 at a time."""
-        return self._c._iter('listAlerts', path={}, query={'date_from': date_from, 'date_to': date_to, 'keyword': keyword, 'topic': topic, 'numbers': numbers, 'sentiment': sentiment, 'search': search, 'location_id': location_id, 'company_id': company_id})
+        return self._c._iter('listAlerts', path={}, query={'date_from': date_from, 'date_to': date_to, 'keyword': keyword, 'topic': topic, 'numbers': numbers, 'sentiment': sentiment, 'search': search, 'status': status, 'assignee': assignee, 'location_id': location_id, 'company_id': company_id})
 
     def get_alerts_dashboard(self, *, date_from: Optional[Union[str, datetime]] = None, date_to: Optional[Union[str, datetime]] = None, location_id: Optional[Union[str, Sequence[str]]] = None, company_id: Optional[str] = None) -> Any:
         """Alert totals. `GET /alerts/dashboard` (frontline_user)."""
         return self._c._call('getAlertsDashboard', path={}, query={'date_from': date_from, 'date_to': date_to, 'location_id': location_id, 'company_id': company_id}, body=None)
+
+    def list_alert_holders(self, *, location_id: Optional[Union[str, Sequence[str]]] = None) -> Any:
+        """List who holds alerts. `GET /alerts/assignees` (frontline_user)."""
+        return self._c._call('listAlertHolders', path={}, query={'location_id': location_id}, body=None)
+
+    def assign_alert(self, alert_id: str, body: Mapping[str, Any]) -> Any:
+        """Assign an alert. `PATCH /alerts/{alertId}` (frontline_user)."""
+        return self._c._call('assignAlert', path={'alertId': alert_id}, query={}, body=body)
+
+    def list_alert_assignees(self, alert_id: str, *, search: Optional[str] = None, cursor: Optional[str] = None, limit: Optional[int] = None) -> Page:
+        """List who an alert can be assigned to. `GET /alerts/{alertId}/assignees` (frontline_user)."""
+        return self._c._page('listAlertAssignees', path={'alertId': alert_id}, query={'search': search, 'cursor': cursor, 'limit': limit}, body=None)
+
+    def iter_alert_assignees(self, alert_id: str, *, search: Optional[str] = None) -> Iterator[Any]:
+        """Every item of `list_alert_assignees`, following cursors 100 at a time."""
+        return self._c._iter('listAlertAssignees', path={'alertId': alert_id}, query={'search': search})
+
+    def change_alert_status(self, alert_id: str, body: Mapping[str, Any]) -> Any:
+        """Change an alert's status. `POST /alerts/{alertId}/status-changes` (frontline_user)."""
+        return self._c._call('changeAlertStatus', path={'alertId': alert_id}, query={}, body=body)
+
+    def list_alert_status_changes(self, alert_id: str, *, cursor: Optional[str] = None, limit: Optional[int] = None) -> Page:
+        """List an alert's status changes. `GET /alerts/{alertId}/status-changes` (frontline_user)."""
+        return self._c._page('listAlertStatusChanges', path={'alertId': alert_id}, query={'cursor': cursor, 'limit': limit}, body=None)
+
+    def iter_alert_status_changes(self, alert_id: str) -> Iterator[Any]:
+        """Every item of `list_alert_status_changes`, following cursors 100 at a time."""
+        return self._c._iter('listAlertStatusChanges', path={'alertId': alert_id}, query={})
+
+    def get_alert_status_change(self, alert_id: str, change_id: str) -> Any:
+        """Read a status change. `GET /alerts/{alertId}/status-changes/{changeId}` (frontline_user)."""
+        return self._c._call('getAlertStatusChange', path={'alertId': alert_id, 'changeId': change_id}, query={}, body=None)
+
+    def list_alert_activity(self, alert_id: str, *, cursor: Optional[str] = None, limit: Optional[int] = None) -> Page:
+        """Read an alert's activity. `GET /alerts/{alertId}/activity` (frontline_user)."""
+        return self._c._page('listAlertActivity', path={'alertId': alert_id}, query={'cursor': cursor, 'limit': limit}, body=None)
+
+    def iter_alert_activity(self, alert_id: str) -> Iterator[Any]:
+        """Every item of `list_alert_activity`, following cursors 100 at a time."""
+        return self._c._iter('listAlertActivity', path={'alertId': alert_id}, query={})
 
 
 class TasksAPI(Namespace):
@@ -530,4 +582,56 @@ class WebhooksAPI(Namespace):
     def test_after_call_webhook(self, location_id: str) -> Any:
         """Send a test After Call event. `POST /locations/{locationId}/after-call/automation/test` (reseller_admin)."""
         return self._c._call('testAfterCallWebhook', path={'locationId': location_id}, query={}, body=None)
+
+    def list_location_webhooks(self, location_id: str) -> Any:
+        """List a location's webhooks. `GET /locations/{locationId}/webhooks` (reseller_admin)."""
+        return self._c._call('listLocationWebhooks', path={'locationId': location_id}, query={}, body=None)
+
+    def create_location_webhook(self, location_id: str, body: Mapping[str, Any]) -> Any:
+        """Create a location webhook. `POST /locations/{locationId}/webhooks` (reseller_admin)."""
+        return self._c._call('createLocationWebhook', path={'locationId': location_id}, query={}, body=body)
+
+    def get_webhook(self, webhook_id: str) -> Any:
+        """Read a webhook. `GET /webhooks/{webhookId}` (reseller_admin)."""
+        return self._c._call('getWebhook', path={'webhookId': webhook_id}, query={}, body=None)
+
+    def update_webhook(self, webhook_id: str, body: Mapping[str, Any]) -> Any:
+        """Change a webhook. `PATCH /webhooks/{webhookId}` (reseller_admin)."""
+        return self._c._call('updateWebhook', path={'webhookId': webhook_id}, query={}, body=body)
+
+    def delete_webhook(self, webhook_id: str) -> Any:
+        """Delete a webhook. `DELETE /webhooks/{webhookId}` (reseller_admin)."""
+        return self._c._call('deleteWebhook', path={'webhookId': webhook_id}, query={}, body=None)
+
+    def list_webhook_signing_secrets(self, webhook_id: str) -> Any:
+        """List a webhook's signing secrets. `GET /webhooks/{webhookId}/signing-secrets` (reseller_admin)."""
+        return self._c._call('listWebhookSigningSecrets', path={'webhookId': webhook_id}, query={}, body=None)
+
+    def create_webhook_signing_secret(self, webhook_id: str) -> Any:
+        """Create a new signing secret. `POST /webhooks/{webhookId}/signing-secrets` (reseller_admin)."""
+        return self._c._call('createWebhookSigningSecret', path={'webhookId': webhook_id}, query={}, body=None)
+
+    def get_webhook_signing_secret(self, webhook_id: str, secret_id: str) -> Any:
+        """Read a signing secret. `GET /webhooks/{webhookId}/signing-secrets/{secretId}` (reseller_admin)."""
+        return self._c._call('getWebhookSigningSecret', path={'webhookId': webhook_id, 'secretId': secret_id}, query={}, body=None)
+
+    def test_webhook(self, webhook_id: str) -> Any:
+        """Send a test event. `POST /webhooks/{webhookId}/test-deliveries` (reseller_admin)."""
+        return self._c._call('testWebhook', path={'webhookId': webhook_id}, query={}, body=None)
+
+    def list_webhook_deliveries(self, webhook_id: str, *, status: Optional[str] = None, cursor: Optional[str] = None, limit: Optional[int] = None) -> Page:
+        """List a webhook's deliveries. `GET /webhooks/{webhookId}/deliveries` (reseller_admin)."""
+        return self._c._page('listWebhookDeliveries', path={'webhookId': webhook_id}, query={'status': status, 'cursor': cursor, 'limit': limit}, body=None)
+
+    def iter_webhook_deliveries(self, webhook_id: str, *, status: Optional[str] = None) -> Iterator[Any]:
+        """Every item of `list_webhook_deliveries`, following cursors 100 at a time."""
+        return self._c._iter('listWebhookDeliveries', path={'webhookId': webhook_id}, query={'status': status})
+
+    def get_webhook_delivery(self, webhook_id: str, delivery_id: str) -> Any:
+        """Read a delivery and its attempts. `GET /webhooks/{webhookId}/deliveries/{deliveryId}` (reseller_admin)."""
+        return self._c._call('getWebhookDelivery', path={'webhookId': webhook_id, 'deliveryId': delivery_id}, query={}, body=None)
+
+    def resend_webhook_delivery(self, webhook_id: str, delivery_id: str) -> Any:
+        """Resend a delivery. `POST /webhooks/{webhookId}/deliveries/{deliveryId}/attempts` (reseller_admin)."""
+        return self._c._call('resendWebhookDelivery', path={'webhookId': webhook_id, 'deliveryId': delivery_id}, query={}, body=None)
 

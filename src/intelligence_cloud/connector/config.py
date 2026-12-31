@@ -1,4 +1,5 @@
-"""The connector's local folder: the daily counter and the lock files. Nothing else.
+"""The connector's local folder: the daily counter, the lock files, and that the notice about
+keeping a key was accepted (its version and the day). Nothing else.
 
 No call content, no key and no email address is ever written here. The folder is fixed per user and does
 not follow any environment variable: it is derived from the user account itself (POSIX: the home directory

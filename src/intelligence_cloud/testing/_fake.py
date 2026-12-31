@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import uuid
 import warnings
 from dataclasses import dataclass, field
@@ -13,7 +14,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import httpx
 
 from .. import _spec
-from .._apikey import checksum, is_api_key
+from .._apikey import ALPHABET, checksum, is_api_key
 from ..client import _QUIET_PASSWORD_WARNING, Client
 from .._redact import redact
 from ..errors import InvalidRequestError
@@ -26,7 +27,9 @@ SECRET_WORDS = ("key", "secret", "token", "password")
 ROLES = {"admin": "reseller_admin", "user": "frontline_user"}
 CONNECTOR_OUTCOMES = ("active", "connected", "error", "stuck")
 # Fictional keys (the first two valid vectors of api_key_vectors.json). The fake accepts any key that
-# passes the client's check and treats it as the reseller admin's; FAKE_REVOKED_API_KEY is answered 401.
+# passes the client's check. A key given to FakeAPI.client() belongs to the login that client acts as
+# (the reseller admin, or a frontline user with role="user"); any other key acts as the reseller admin.
+# FAKE_REVOKED_API_KEY is answered 401.
 FAKE_API_KEY = "icl_live_HJI6vuAifyVe_Ydfo058NlTElsVwqOIb6WRZnVRgHsLJa65oxgZnklfB_0s3z7Z"
 FAKE_REVOKED_API_KEY = "icl_live_000000000000_0000000000000000000000000000000000000000000_3x6H6V"
 # What the platform refuses to any key with 403 API_KEY_NOT_ALLOWED, among the published paths.
@@ -41,6 +44,13 @@ KEY_REFUSED = [
 
 def new_id() -> str:
     return str(uuid.uuid4())
+
+
+def _fake_key() -> str:
+    """A new fictional key that passes the client's shape and checksum check."""
+    body = "icl_live_" + "".join(secrets.choice(ALPHABET) for _ in range(12)) + "_" + \
+        "".join(secrets.choice(ALPHABET) for _ in range(43))
+    return f"{body}_{checksum(body)}"
 
 
 def res(type_: str, attrs: Dict[str, Any]) -> Dict[str, Any]:
@@ -132,7 +142,8 @@ class FakeAPI:
     and sorts; its data is simpler than the platform's. Run once against a test company before release.
 
     **Supported surface** (everything else is internal and may change): the constructor, :meth:`client`,
-    :meth:`seed_customer`, :meth:`seed_calls`, ``connector_outcome``, ``filter_dates``, :meth:`settle_connector`,
+    :meth:`new_api_key`, :meth:`seed_customer`, :meth:`seed_calls`, ``connector_outcome``, ``filter_dates``,
+    :meth:`user_key`, :meth:`revoke_key`, :meth:`settle_connector`,
     :meth:`fail_next`, :meth:`fail_write`, :meth:`network_down`, :meth:`rate_limit`, :meth:`expire_access_tokens`, the
     request log (:attr:`requests`, :attr:`writes`, :meth:`writes_since`, :meth:`count`,
     :meth:`reset_log`, :attr:`auth_log`) and the readers :meth:`products`, :meth:`numbers`,
@@ -181,6 +192,8 @@ class FakeAPI:
         self._refresh: Dict[str, Tuple[str, str]] = {}  # unused refresh token -> (role, email)
         self._used_refresh: Dict[str, str] = {}  # used refresh token -> email
         self._logins: Dict[str, str] = {}  # email -> role
+        self._keys: Dict[str, Tuple[str, Optional[str]]] = {}  # API key -> (role, email or None) of its owner
+        self._revoked_keys: set = set()  # keys revoked when their person or company was deactivated
         self._token_n = 0
         self._request_role = self._role
         self._request_email: Optional[str] = None
@@ -188,9 +201,7 @@ class FakeAPI:
         self._next_failures: List[Dict[str, Any]] = []
         self._down = False
         self._limited: Tuple[int, float] = (0, 0.0)
-        self._user_keys: Dict[str, Tuple[str, Optional[str]]] = {}
         self._restricted_keys: set = set()
-        self._revoked_keys: set = set()
         self._ops = _op_table()
         self._routes: List[Tuple[str, re.Pattern, Callable]] = []
         self._register()
@@ -204,27 +215,42 @@ class FakeAPI:
         or email of a person ``seed_customer`` created; the client signs in as them, so the calls, alerts,
         tasks and Insights Hub it sees follow their license and teams. Clients for the same person share
         that login's sessions. ``api_key``: a client that sends this key instead of signing in (for example
-        :data:`FAKE_API_KEY`); it acts as the reseller admin, and the fake refuses what the platform refuses
-        to a key. Other options go to Client, for example ``mask_numbers=False``. Waits
-        (retries, connector checks) do not sleep unless you pass ``sleep``."""
+        :data:`FAKE_API_KEY`, or :meth:`new_api_key`). The key acts as its login, exactly as that person's
+        password login would: the reseller admin by default, or, with ``role="user"`` (and ``as_user``), that
+        frontline user, conversation data included. A key client needs ``role="user"`` given here for
+        ``as_user``, even when it is the fake's default role. One key belongs to one login (a person may own
+        several keys): giving the same key for another login raises InvalidRequestError, so use
+        :meth:`new_api_key` for a second one. The fake refuses what the platform refuses to any key.
+        Deactivating the key's person or their company revokes the key for good (401), as on the platform;
+        reactivating does not bring it back. Other options go to Client, for example
+        ``mask_numbers=False``. Waits (retries, connector checks) do not sleep unless you pass ``sleep``."""
         if "transport" in client_options:
             raise InvalidRequestError("FakeAPI.client() wires the fake as the transport: do not pass transport=")
         if role is not None and role not in ROLES and role not in ROLES.values():
             raise InvalidRequestError('role: "admin" or "user"')
         r = ROLES.get(role, role) if role else self._role
-        if api_key is not None:
-            if as_user is not None or (role is not None and r != "reseller_admin"):
-                raise InvalidRequestError('api_key: a key client acts as the reseller admin (no role="user" or as_user)')
-            client_options.setdefault("sleep", lambda s: None)
-            return Client(api_key=api_key, transport=httpx.MockTransport(self), **client_options)
+        email: Optional[str] = None
         if as_user is not None:
-            if r != "frontline_user":
-                raise InvalidRequestError('as_user needs role="user"')
+            # A key client must say role="user" itself: the fake's default role does not make a key frontline.
+            if r != "frontline_user" or (api_key is not None and role is None):
+                raise InvalidRequestError("as_user needs role='user'")
             user = next((u for u in self._users.values() if as_user in (u["id"], u["email"])), None)
             if user is None:
                 raise InvalidRequestError("as_user: the user id or email of a person seed_customer created")
             email = user["email"]
-        else:
+        if api_key is not None:
+            # Without an explicit role="user" a key client is the reseller admin, whatever the fake's
+            # default role, as before frontline keys existed.
+            frontline = role is not None and r == "frontline_user"
+            owner = ("frontline_user", email) if frontline else ("reseller_admin", None)
+            if self._keys.get(api_key, owner) != owner:
+                raise InvalidRequestError("This API key already belongs to another login in this fake; "
+                                          "use api.new_api_key() for a second one.")
+            client_options.setdefault("sleep", lambda s: None)
+            key_client = Client(api_key=api_key, transport=httpx.MockTransport(self), **client_options)
+            self._keys[api_key] = owner  # only once the client has accepted the key
+            return key_client
+        if email is None:
             email = f"{'admin' if r == 'reseller_admin' else 'user'}.{len(self._logins) + 1}@example.com"
         self._logins[email] = r
         client_options.setdefault("sleep", lambda s: None)
@@ -234,16 +260,21 @@ class FakeAPI:
         finally:
             _QUIET_PASSWORD_WARNING.reset(quiet)
 
+    def new_api_key(self) -> str:
+        """A new fictional API key that passes the client's check, different every time. Give it to
+        :meth:`client` (``api_key=``) to say whose key it is. One key belongs to one login, as on the
+        platform; a person may own several keys."""
+        return _fake_key()
+
     def user_key(self, person: str, *, restricted: bool = False) -> str:
-        """A fictional API key that acts as a person ``seed_customer`` created (their user id or email), as a key
+        """A new fictional API key that acts as a person ``seed_customer`` created (their user id or email), as a key
         they created on the API Keys page would. ``restricted``: one with the call and alert permissions only,
         which cannot list locations."""
         user = next((u for u in self._users.values() if person in (u["id"], u["email"])), None)
         if user is None:
             raise InvalidRequestError("user_key: the user id or email of a person seed_customer created")
-        body = f"icl_live_{len(self._user_keys) + 1:012d}_{'1' * 43}"
-        key = f"{body}_{checksum(body)}"
-        self._user_keys[key] = ("frontline_user", user["email"])
+        key = self.new_api_key()
+        self._keys[key] = ("frontline_user", user["email"])
         self._logins[user["email"]] = "frontline_user"
         if restricted:
             self._restricted_keys.add(key)
@@ -519,8 +550,8 @@ class FakeAPI:
         if path == "/auth/logout":
             return httpx.Response(204)
         token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
-        if with_key:
-            self._request_role, self._request_email = self._user_keys.get(presented, ("reseller_admin", None))
+        if with_key:  # the key acts as its owner; a key no client() was given acts as the reseller admin
+            self._request_role, self._request_email = self._keys.get(presented, ("reseller_admin", None))
             if presented in self._restricted_keys and re.fullmatch(r"/locations(/.*)?", path):
                 return self._done(rec, _error(403, "FORBIDDEN", "This key does not hold the permission."))
         elif token not in self._access:
@@ -619,7 +650,8 @@ class FakeAPI:
         lines = [n for u in self._users.values() if lid in u["_locations"]
                  for m in self._mappings.get(u["id"], []) for n in m["monitored_numbers"]
                  if self._connectors.get(m["connector_id"], {}).get("location_id") == lid
-                 and self._users[u["id"]]["_products"].get(lid) == {"after-call-copilot"}] or ["2101"]
+                 and "after-call-copilot" in (at := self._users[u["id"]]["_products"].get(lid, set()))
+                 and "insights-hub" not in at] or ["2101"]  # Base Users' lines
         expires = (datetime.now(timezone.utc) + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
         ids: List[str] = []
         new_calls: List[Dict[str, Any]] = []
@@ -765,6 +797,7 @@ class FakeAPI:
             if not api._companies[cid]["is_active"]:
                 return 409, {"error": {"code": "CONFLICT", "message": "Company is already inactive"}}
             api._companies[cid]["is_active"] = False
+            api._revoke_keys({u["email"] for u in api._users.values() if u["company_id"] == cid})
             return 200, res("company", api._companies[cid])
 
         @self._route("GET", r"/locations/([^/]+)/after-call/automation")
@@ -1008,6 +1041,7 @@ class FakeAPI:
             if api._users[uid]["status"] == "deactivated":
                 return 409, {"error": {"code": "CONFLICT", "message": "User is already deactivated"}}
             api._users[uid]["status"] = "deactivated"
+            api._revoke_keys({api._users[uid]["email"]})
             return get_user(req, None, cid, uid)
 
         @self._route("POST", r"/companies/([^/]+)/users/([^/]+)/resend-invitation")
@@ -1164,6 +1198,12 @@ class FakeAPI:
                 "topic_call_volumes": [{"name": k, "slug": k.lower().replace(" ", "-"), "call_count": v}
                                        for k, v in sorted(counts.items())],
                 "trending_topics": []}
+
+    def _revoke_keys(self, emails: set) -> None:
+        """Revoke, for good, every key that belongs to one of these people, as the platform does when a
+        person (owner_deactivated) or their company (company_deactivated) is deactivated. Reactivating
+        does not bring the keys back."""
+        self._revoked_keys.update(k for k, (_, email) in self._keys.items() if email is not None and email in emails)
 
     def _viewer(self) -> Optional[Dict[str, Any]]:
         """The seeded person this request signed in as (client(as_user=...)), or None for a generic login."""

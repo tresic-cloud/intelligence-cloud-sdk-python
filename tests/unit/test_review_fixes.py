@@ -169,7 +169,7 @@ def test_change_license_to_base_user_resumes_after_any_step():
         assert x["error"].result.lines == ["201", "900"] or sorted(x["error"].result.lines) == ["201", "900"]
         assert api._mappings[m.user_id] == [{"connector_id": t.connector_id, "monitored_numbers": ["900"]}]
         assert sorted(api.fa_numbers(t.location_id)) == ["201", "900"]
-        assert api.products(m.user_id, t.location_id) == {"after-call-copilot"}
+        assert api.products(m.user_id, t.location_id) == {"after-call-copilot", "first-alert-copilot"}
         assert api._users[m.user_id]["_locations"] == [t.location_id]
         assert all(m.user_id not in g["members"] for g in api._groups.values())
         assert api.numbers(x["u"].user_id) == ["201"]
@@ -344,7 +344,7 @@ def test_sync_lines_never_strips_a_line_whose_owner_reads_as_other():
     t = cust.teams[0]
     u = c.accounts.add_base_user(cust, person(1), team=t, line="201", invite=False)
     m = c.accounts.add_base_manager(cust, person(9), teams=[t], line="900", invite=False)
-    api.products(u.user_id, t.location_id).add("first-alert-copilot")  # switched on in the app
+    api._groups[t.groups.customer_threats]["members"].append(u.user_id)  # put in an alert group in the app
     assert [x.license for x in c.accounts.list_members(cust) if x.user_id == u.user_id] == ["other"]
     plan = c.accounts.sync_lines(cust, dry_run=True)["teams"][t.location_id]
     assert plan["other"] == [u.user_id] and plan["first_alert"] == {"add": [], "remove": []} and plan["holders"] == {}

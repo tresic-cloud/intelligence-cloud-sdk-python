@@ -5,6 +5,7 @@ List methods return a :class:`Page`; ``iter_*`` methods follow cursors for you.
 """
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
@@ -13,7 +14,10 @@ import httpx
 
 from . import _generated as g
 from ._base import unwrap
+from ._spec import is_uuid
+from ._deprecation import deprecated_after_call
 from .errors import (
+    ConflictError,
     NetworkError,
     ConnectorError,
     ConnectorTimeoutError,
@@ -30,7 +34,6 @@ CallsAPI = g.CallsAPI
 AlertsAPI = g.AlertsAPI
 TasksAPI = g.TasksAPI
 InsightsAPI = g.InsightsAPI
-WebhooksAPI = g.WebhooksAPI
 
 PRODUCT_KEYS = ("after-call-copilot", "first-alert-copilot", "insights-hub")
 
@@ -366,3 +369,77 @@ class UsersAPI(g.UsersAPI):
         others = [m for m in current if m.get("connector_id") != connector_id]
         return self.set_user_number_mappings(
             company_id, user_id, {"mappings": merge_mappings(others, connector_id, add=numbers)})
+
+
+_NOT_HEADER_TEXT = re.compile(r"[^\x20-\x7e]")  # control characters, and anything past ASCII
+
+
+def _secret_id_from_location(location: Optional[str], webhook_id: str) -> Optional[str]:
+    """The secret id of ``.../webhooks/{webhook_id}/signing-secrets/{secretId}``, or None for anything
+    else: no Location, another webhook (compared in any case), or a secret id that is not a UUID."""
+    if not location:
+        return None
+    parts = location.split("?", 1)[0].split("#", 1)[0].rstrip("/").split("/")
+    if (len(parts) < 4 or parts[-2] != "signing-secrets" or parts[-4] != "webhooks"
+            or parts[-3].lower() != str(webhook_id).lower()
+            or len(parts[-1]) != 36 or not is_uuid(parts[-1])):  # the hyphenated form only
+        return None
+    return parts[-1]
+
+
+class WebhooksAPI(g.WebhooksAPI):
+    """Outbound webhooks: one webhook model for every event the platform sends (``list_location_webhooks``,
+    ``create_location_webhook``, ``get_webhook``, ``update_webhook``, ``delete_webhook``), their Standard
+    Webhooks signing secrets (``list_webhook_signing_secrets``, ``create_webhook_signing_secret``,
+    ``get_webhook_signing_secret``), test sends (``test_webhook``) and the delivery log
+    (``list_webhook_deliveries`` / ``iter_webhook_deliveries``, ``get_webhook_delivery``,
+    ``resend_webhook_delivery``).
+
+    Replies that carry a webhook address or a signing secret print with both hidden; read the values by
+    key as usual. The three After Call automation methods are deprecated (removed no sooner than
+    5 April 2027)."""
+
+    def create_webhook_signing_secret(self, webhook_id: str, *, idempotency_key: Optional[str] = None) -> Any:
+        """Create a new signing secret. Sends an ``Idempotency-Key`` (reused on retries), so a lost reply
+        is retried without making a second secret. A key you pass must be non-blank ASCII, without control
+        characters (``InvalidRequestError`` otherwise, nothing sent); left out, a new UUID is sent.
+
+        If the API answers that this key already made a secret (409 ``SECRET_ALREADY_CREATED``, the first
+        try's reply was lost), the SDK reads that secret at the address the API names and returns it.
+        That reply has no ``previous``. Reading a secret is audited and rate-limited like any view.
+        """
+        if idempotency_key is not None and (not isinstance(idempotency_key, str) or not idempotency_key.strip()
+                                            or _NOT_HEADER_TEXT.search(idempotency_key)):
+            # A blank header is no key to the API, yet this POST is retried: a lost reply could then make a
+            # second secret. Control characters and non-ASCII text cannot go in a header.
+            raise InvalidRequestError("create_webhook_signing_secret: idempotency_key must be non-blank ASCII "
+                                      "text without control characters (a UUID is best), or left out for a new one.")
+        key = idempotency_key if idempotency_key is not None else str(uuid.uuid4())
+        try:
+            return self._c._call("createWebhookSigningSecret", path={"webhookId": webhook_id}, query={}, body=None,
+                                 headers={"Idempotency-Key": key})
+        except ConflictError as exc:
+            secret_id = (_secret_id_from_location(exc.location, webhook_id)
+                         if exc.code == "SECRET_ALREADY_CREATED" else None)
+            if secret_id is None:
+                raise
+            return self.get_webhook_signing_secret(webhook_id, secret_id)
+
+    def get_after_call_webhook(self, location_id: str) -> Any:
+        """Deprecated: use ``list_location_webhooks(location_id)``, then ``get_webhook(webhook_id)``."""
+        deprecated_after_call("client.webhooks.get_after_call_webhook",
+                              "client.webhooks.list_location_webhooks(location_id)")
+        return super().get_after_call_webhook(location_id)
+
+    def save_after_call_webhook(self, location_id: str, body: Mapping[str, Any]) -> Any:
+        """Deprecated: use ``create_location_webhook(location_id, ...)`` or ``update_webhook(webhook_id, ...)``."""
+        deprecated_after_call("client.webhooks.save_after_call_webhook",
+                              "client.webhooks.create_location_webhook(location_id, body) or "
+                              "client.webhooks.update_webhook(webhook_id, body)")
+        return super().save_after_call_webhook(location_id, body)
+
+    def test_after_call_webhook(self, location_id: str) -> Any:
+        """Deprecated: use ``test_webhook(webhook_id)``."""
+        deprecated_after_call("client.webhooks.test_after_call_webhook",
+                              "client.webhooks.test_webhook(webhook_id)")
+        return super().test_after_call_webhook(location_id)

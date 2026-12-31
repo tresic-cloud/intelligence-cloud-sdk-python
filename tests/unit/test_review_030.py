@@ -310,7 +310,7 @@ def test_fake_surface_is_small_and_transport_is_refused():
     with pytest.raises(ic.InvalidRequestError):
         api.client(role="superuser")
     public = {n for n in dir(api) if not n.startswith("_")}
-    assert public == {"client", "seed_customer", "seed_calls", "connector_outcome", "fail_next", "fail_write",
+    assert public == {"client", "new_api_key", "seed_customer", "seed_calls", "connector_outcome", "fail_next", "fail_write",
                       "settle_connector",
                       "network_down", "rate_limit", "expire_access_tokens", "requests", "writes", "writes_since",
                       "count", "reset_log", "auth_log", "products", "numbers", "fa_numbers", "ih_numbers",

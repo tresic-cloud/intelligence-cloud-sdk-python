@@ -16,7 +16,7 @@ from intelligence_cloud.connector.errors import ConnectorError
 from intelligence_cloud.connector.session import KeychainKey, key_client
 from intelligence_cloud.testing import FAKE_API_KEY, FAKE_REVOKED_API_KEY
 
-from .conftest import BASE, HEALTH_VERTICAL, KEY
+from .conftest import answer, BASE, HEALTH_VERTICAL, KEY
 
 
 def ok(result):
@@ -92,15 +92,55 @@ def test_an_unencrypted_disk_is_said_before_a_key_is_made(world):
     assert err(world.connector().call("connect"))["code"] == "device_not_encrypted"
 
 
+def says(world, **typed):
+    """Someone who types these at the notice, the key and the account check."""
+    def ask(title, text, secret):
+        what = "key" if secret else "accept" if "Type accept" in text else "yes"
+        world.asked.append(what)
+        return typed.get(what, what)
+    return ask
+
+
+def test_the_notice_comes_before_the_key_and_once_per_computer(world):
+    key = world.api.user_key(world.manager)
+    c = world.connector(ask=says(world, key=key))
+    ok(c.call("connect"))
+    assert finish(c).state == "connected" and world.asked == ["accept", "key", "yes"]
+    ok(c.call("connect"))
+    finish(c)
+    assert world.asked[3:] == ["key", "yes"]
+    assert set(json.loads((world.folder / "accepted.json").read_text())) == {"version", "accepted_on"}
+
+
+def test_without_accepting_there_is_no_key_window(world):
+    c = world.connector(ask=says(world, accept="ok"))
+    ok(c.call("connect"))
+    assert "not accepted" in finish(c).message
+    assert world.asked == ["accept"] * 3 and world.opened == [] and world.keyring.items == {}
+
+
+def test_the_wrong_account_is_not_kept(world):
+    key = world.api.user_key(world.user)
+    c = world.connector(ask=says(world, key=key, yes="no"))
+    ok(c.call("connect"))
+    assert "not confirmed" in finish(c).message
+    assert world.keyring.items == {} and world.cleared == [key]
+
+
+def test_the_account_check_names_the_person_and_their_teams(world):
+    assert world.login() == 0
+    assert "Dana Cho\ndana.cho@example.com\nTeams: Riverbend" in world.asked[-1]
+
+
 # ---------------------------------------------------------------------------------------------- the assistant's tool
 
 def test_the_assistant_opens_a_window_and_never_sees_the_key(world):
     key = world.api.user_key(world.manager)
     gate = threading.Event()
 
-    def ask(title, text):
+    def ask(title, text, secret):
         gate.wait(5)
-        return key
+        return answer(key, text, secret)
     c = world.connector(ask=ask)
     first = ok(c.call("connect"))          # answers while the window is still open
     assert first["state"] == "waiting"
@@ -120,13 +160,13 @@ def test_the_tool_takes_no_key(world):
     assert world.keyring.items == {}
 
 
-@pytest.mark.parametrize("answer,expect", [
+@pytest.mark.parametrize("typed,expect", [
     (FAKE_REVOKED_API_KEY, policy.KEY_REFUSED_NEW), ("nonsense", policy.NOT_A_KEY), (None, "closed without a key")])
-def test_a_failed_window_says_why_in_my_setup_and_can_be_opened_again(world, answer, expect):
-    def ask(title, text):
-        if answer is None:
+def test_a_failed_window_says_why_in_my_setup_and_can_be_opened_again(world, typed, expect):
+    def ask(title, text, secret):
+        if typed is None:
             raise window.Cancelled()
-        return answer
+        return answer(typed, text, secret)
     c = world.connector(ask=ask)
     ok(c.call("connect"))
     assert finish(c).state == "failed"
@@ -138,7 +178,7 @@ def test_a_failed_window_says_why_in_my_setup_and_can_be_opened_again(world, ans
 def test_healthcare_is_refused_in_the_window_too(world):
     world.set_industry(HEALTH_VERTICAL)
     key = world.api.user_key(world.manager)
-    c = world.connector(ask=lambda *a: key)
+    c = world.connector(ask=lambda title, text, secret: answer(key, text, secret))
     ok(c.call("connect"))
     assert finish(c).message == policy.HEALTHCARE_REFUSAL and world.keyring.items == {}
 
@@ -212,7 +252,7 @@ def test_strict_mode_is_relaxed_only_in_a_terminal_with_the_key(world):
 def test_connecting_from_the_assistant_is_always_strict(world):
     assert world.login(strict=False) == 0
     key = world.api.user_key(world.manager)
-    c = world.connector(ask=lambda *a: key)
+    c = world.connector(ask=lambda title, text, secret: answer(key, text, secret))
     ok(c.call("connect"))
     assert finish(c).state == "connected" and world.stored()["strict"] is True
 
@@ -269,9 +309,10 @@ def test_the_window_masks_and_returns_only_through_the_pipe(platform):
         seen.update(argv=argv, **kw)
         return Done(out=b" " + FAKE_API_KEY.encode() + b"\r\n")
     assert window.ask_in_window("Connect X", "steps", run=fake, platform=platform) == FAKE_API_KEY
+    assert (seen["argv"][-1] if platform == "darwin" else seen["env"]["IC_WINDOW_HIDE"]) == "1"
     assert seen["capture_output"] and seen["stdin"] == subprocess.DEVNULL
     script = window._MAC if platform == "darwin" else window._WIN
-    assert ("hidden answer true" if platform == "darwin" else "UseSystemPasswordChar = $true") in script
+    assert ("hidden answer hide" if platform == "darwin" else "UseSystemPasswordChar = $true") in script
 
 
 @pytest.mark.parametrize("done,error", [

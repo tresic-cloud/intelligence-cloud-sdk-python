@@ -70,7 +70,7 @@ def logs():
 
 def secrets_of(world):
     """Every key the fake issued, and the call content it holds."""
-    toks = set(world.api._user_keys)
+    toks = set(world.api._keys)
     assert toks
     content = {"Morgan Diaz", "service appointment", "5555550100", RECORDING}
     return toks, content
@@ -114,7 +114,7 @@ def test_no_tool_result_log_or_file_holds_a_token_or_the_recording_link(signed_i
     for item in tokens | content | {"Riverbend", "dana.cho", "Dana"}:
         assert item not in on_disk
     assert sorted(p.name for p in signed_in.folder.iterdir()) == \
-        ["budget.json", "budget.lock", "session.lock"]
+        ["accepted.json", "budget.json", "budget.lock", "session.lock"]
 
 
 def test_an_unexpected_exception_in_a_tool_is_reduced(signed_in, logs):

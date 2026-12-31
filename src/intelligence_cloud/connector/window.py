@@ -1,7 +1,7 @@
-"""Asking the person for their key without it passing through the assistant.
+"""Asking the person for something (their key, or a typed yes) without it passing through the assistant.
 
 In a terminal: a hidden prompt. Otherwise (the assistant started the connector, so there is no terminal) a small
-window of the operating system's own, with a masked field. What is typed comes back over a private pipe: it is
+window of the operating system's own, with a field that is masked for a key. What is typed comes back over a private pipe: it is
 never an argument, never in the environment, never in a file and never printed.
 """
 from __future__ import annotations
@@ -31,9 +31,10 @@ class NoWindow(ConnectorError):
 
 
 _MAC = """on run argv
+  set hide to (item 4 of argv) is "1"
   activate
-  set r to display dialog (item 2 of argv) with title (item 1 of argv) default answer "" hidden answer true ¬
-    buttons {"Cancel", "Connect"} default button "Connect" cancel button "Cancel" giving up after (item 3 of argv as integer)
+  set r to display dialog (item 2 of argv) with title (item 1 of argv) default answer "" hidden answer hide ¬
+    buttons {"Cancel", "OK"} default button "OK" cancel button "Cancel" giving up after (item 3 of argv as integer)
   if gave up of r then error "timeout" number 5000
   return text returned of r
 end run"""
@@ -42,12 +43,13 @@ _WIN = r"""
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $f = New-Object Windows.Forms.Form
-$f.Text = $env:IC_WINDOW_TITLE; $f.ClientSize = '460,250'; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
+$f.Text = $env:IC_WINDOW_TITLE; $f.ClientSize = '480,340'; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
 $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
-$l = New-Object Windows.Forms.Label; $l.Text = $env:IC_WINDOW_TEXT; $l.SetBounds(12, 12, 436, 155)
-$t = New-Object Windows.Forms.TextBox; $t.SetBounds(12, 172, 436, 24); $t.UseSystemPasswordChar = $true
-$o = New-Object Windows.Forms.Button; $o.Text = 'Connect'; $o.DialogResult = 'OK'; $o.SetBounds(272, 210, 84, 28)
-$c = New-Object Windows.Forms.Button; $c.Text = 'Cancel'; $c.DialogResult = 'Cancel'; $c.SetBounds(364, 210, 84, 28)
+$l = New-Object Windows.Forms.Label; $l.Text = $env:IC_WINDOW_TEXT; $l.SetBounds(12, 12, 456, 245)
+$t = New-Object Windows.Forms.TextBox; $t.SetBounds(12, 262, 456, 24)
+if ($env:IC_WINDOW_HIDE -ne '0') { $t.UseSystemPasswordChar = $true }
+$o = New-Object Windows.Forms.Button; $o.Text = 'OK'; $o.DialogResult = 'OK'; $o.SetBounds(292, 300, 84, 28)
+$c = New-Object Windows.Forms.Button; $c.Text = 'Cancel'; $c.DialogResult = 'Cancel'; $c.SetBounds(384, 300, 84, 28)
 $f.Controls.AddRange(@($l, $t, $o, $c)); $f.AcceptButton = $o; $f.CancelButton = $c
 $f.Add_Shown({ $f.Activate(); $t.Focus() })
 if ($f.ShowDialog() -ne 'OK') { exit 10 }
@@ -60,20 +62,20 @@ def powershell() -> str:
     return os.environ.get("SystemRoot", r"C:\Windows") + r"\System32\WindowsPowerShell\v1.0\powershell.exe"
 
 
-def command(title: str, text: str, platform: str = sys.platform) -> Optional[Tuple[List[str], Dict[str, str]]]:
+def command(title: str, text: str, secret: bool = True, platform: str = sys.platform) -> Optional[Tuple[List[str], Dict[str, str]]]:
     """(argv, extra environment) of this system's window. Only wording goes in, never an answer."""
     if platform == "darwin":
-        return ["/usr/bin/osascript", "-e", _MAC, title, text, str(TIMEOUT)], {}
+        return ["/usr/bin/osascript", "-e", _MAC, title, text, str(TIMEOUT), "1" if secret else "0"], {}
     if platform in ("win32", "cygwin"):
         code = base64.b64encode(_WIN.encode("utf-16-le")).decode()
         return ([powershell(), "-NoProfile", "-STA", "-EncodedCommand", code],
-                {"IC_WINDOW_TITLE": title, "IC_WINDOW_TEXT": text})
+                {"IC_WINDOW_TITLE": title, "IC_WINDOW_TEXT": text, "IC_WINDOW_HIDE": "1" if secret else "0"})
     return None
 
 
-def ask_in_window(title: str, text: str, run: Optional[Callable[..., Any]] = None,
+def ask_in_window(title: str, text: str, secret: bool = True, run: Optional[Callable[..., Any]] = None,
                   platform: str = sys.platform) -> str:
-    cmd = command(title, text, platform)
+    cmd = command(title, text, secret, platform)
     if cmd is None:
         raise NoWindow()
     argv, extra = cmd
@@ -95,11 +97,17 @@ def ask_in_window(title: str, text: str, run: Optional[Callable[..., Any]] = Non
     raise NoWindow()
 
 
-def ask_in_terminal(prompt: str) -> str:
+def ask_in_terminal(title: str, text: str, secret: bool = True) -> str:
+    print(text)
+    if not secret:
+        try:
+            return input("> ").strip()
+        except (EOFError, OSError):
+            raise Cancelled() from None
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)  # never fall back to an echoing prompt
         try:
-            return getpass.getpass(prompt).strip()
+            return getpass.getpass("(hidden) > ").strip()
         except (getpass.GetPassWarning, EOFError, OSError):
             raise Cancelled("This terminal cannot hide what is typed. Nothing was changed.") from None
 

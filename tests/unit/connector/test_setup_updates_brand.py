@@ -12,7 +12,7 @@ from intelligence_cloud.connector.brand import Brand, BrandError, load, make
 from intelligence_cloud.connector.server import build_server, instructions
 from intelligence_cloud.connector.updates import Update, Updates, read
 
-from .conftest import World
+from .conftest import World, answer
 from .test_session import err, ok
 
 URL = "https://docs.example.com/tresic/releases.json"
@@ -83,6 +83,14 @@ def test_a_newer_version_is_told_with_its_news_and_link(signed_in):
     assert ok(c.call("find_calls"))
 
 
+def test_an_installed_plugin_is_updated_in_place(signed_in):
+    u = serving(FILE)
+    u.fetch()
+    c = signed_in.connector(updates=u, brand=make({"plugin": "ic@intelligence-cloud"}))
+    how = ok(c.call("my_setup"))["update"]["how"]
+    assert "claude plugin update ic@intelligence-cloud" in how and "On a yes" in how and FILE["download"] not in how
+
+
 def test_below_the_minimum_no_call_data_is_read(signed_in):
     u = serving(dict(FILE, minimum="9.0.0"))
     u.fetch()
@@ -128,7 +136,7 @@ def test_a_brand_replaces_every_visible_name(world, tmp_path):
     (tmp_path / "brand.json").write_text(json.dumps(HARBOR))
     b = load(str(tmp_path / "brand.json"))
     asked = []
-    c = world.connector(brand=b, ask=lambda *t: asked.append(t) or "x")
+    c = world.connector(brand=b, ask=lambda *t: asked.append(t) or answer("x", *t[1:]))
     said = json.dumps([c.connect_description(), ok(c.call("connect")), instructions(b)])
     c.connecting.wait(5)
     said += json.dumps([asked, ok(c.call("my_setup"))])
@@ -140,7 +148,7 @@ def test_a_brand_replaces_every_visible_name(world, tmp_path):
 
 @pytest.mark.parametrize("change", [
     {"command": "Tresic"}, {"command": "claude-calls"}, {"command": "a b"}, {"app_url": "http://x.example"},
-    {"app_url": "https://u@x.example"}, {"name": "two\nlines"}, {"name": ""}, {"base_url": "https://x.example"}])
+    {"app_url": "https://u@x.example"}, {"plugin": "harborview"}, {"name": "two\nlines"}, {"name": ""}, {"base_url": "https://x.example"}])
 def test_a_bad_brand_is_refused(change):
     with pytest.raises(BrandError):
         make(dict(HARBOR, **change))

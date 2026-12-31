@@ -60,6 +60,7 @@ from .errors import (
     RateLimitError,
     ValidationError,
     WebhookPayloadError,
+    WebhookSignatureError,
     WrongLoginError,
 )
 from .intelligence import RecordingLink, WebhookTestResult
@@ -79,6 +80,7 @@ from .receiver import (
     upsert_key,
     is_older,
 )
+from .signatures import verify_webhook
 
 __all__ = [
     "Client", "DEFAULT_BASE_URL", "Page", "unwrap", "__version__",
@@ -86,7 +88,8 @@ __all__ = [
     "IntelligenceCloudError", "InvalidRequestError", "ApiError", "ApiKeyNotAllowedError", "NetworkError", "AuthError", "PasswordExpiredError",
     "NotFoundError", "ConflictError", "ValidationError", "RateLimitError", "MfaRequiredError",
     "FrontlineRequiredError", "ConnectorError", "ConnectorTimeoutError", "ExtensionMappingError",
-    "AccountError", "WrongLoginError", "WebhookPayloadError", "PayloadTooLargeError", "WebhookTestResult", "RecordingLink",
+    "AccountError", "WrongLoginError", "WebhookPayloadError", "PayloadTooLargeError", "WebhookSignatureError",
+    "verify_webhook", "WebhookTestResult", "RecordingLink",
     "AfterCallEvent", "AfterCallCall", "AfterCallSummary", "AfterCallLocation", "UnknownEvent",
     "parse_after_call_event", "MAX_EVENT_BYTES", "FirstAlertEvent", "parse_first_alert_event", "upsert_key", "is_older",
     "Deduplicator", "DedupStore", "MemoryDedupStore",

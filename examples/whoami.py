@@ -1,4 +1,4 @@
-"""Sign in and show who this integration user is."""
+"""Show whose credential this is: IC_API_KEY (an admin key) or IC_USER_API_KEY (a person's own key)."""
 from _common import client_from_env
 
 with client_from_env("any") as client:

@@ -40,6 +40,7 @@ ERROR_TREE = [
     ("AccountError", "IntelligenceCloudError"),
     ("WebhookPayloadError", "IntelligenceCloudError"),
     ("PayloadTooLargeError", "WebhookPayloadError"),
+    ("WebhookSignatureError", "IntelligenceCloudError"),
 ]
 # Python only: these are also ValueErrors.
 ALSO_VALUE_ERROR = ["InvalidRequestError", "WebhookPayloadError"]

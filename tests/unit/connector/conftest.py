@@ -57,6 +57,13 @@ class MemoryKeyring:
         del self.items[(service, account)]
 
 
+def answer(key: str, text: str, secret: bool) -> str:
+    """What a person who agrees to everything types."""
+    if secret:
+        return key
+    return "accept" if "Type accept" in text else "yes"
+
+
 class World:
     """A seeded fake customer and the parts a connector needs, all in memory or in a temp folder."""
 
@@ -79,11 +86,11 @@ class World:
         self.key: Optional[str] = None
 
     def deps(self, key: Optional[str] = None, terminal: bool = True, **kw: Any) -> Deps:
-        def ask(*text: str) -> str:
-            self.asked.append(" ".join(text))
+        def ask(title: str, text: str, secret: bool) -> str:
+            self.asked.append(text)
             if key is None:
                 raise Cancelled()
-            return key
+            return answer(key, text, secret)
         return Deps(keyring=self.keyring, transport=self.transport, base_url=BASE, folder=self.folder,
                     device_check=lambda: self.device, industry_table=TABLE, out=self.out,
                     terminal=lambda: terminal, ask_terminal=ask, ask_window=ask, open_page=self.opened.append,

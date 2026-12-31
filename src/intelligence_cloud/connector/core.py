@@ -61,7 +61,7 @@ class Connector:
                  wall: Callable[[], float] = time.time,
                  client_options: Optional[Dict[str, Any]] = None, brand: Optional[Brand] = None,
                  updates: Optional[releases.Updates] = None,
-                 ask: Callable[[str, str], str] = window.ask_in_window,
+                 ask: Callable[[str, str, bool], str] = window.ask_in_window,
                  open_page: Callable[[str], None] = window.open_page,
                  clear_clipboard: Callable[[str], None] = window.clear_clipboard):
         quiet_logging()
@@ -85,7 +85,7 @@ class Connector:
         self._client_options = dict({"app_url": self.brand.app_url}, **(client_options or {}))
         self.updates = updates if updates is not None else releases.Updates(self.brand.updates_url)
         self.connecting = Connecting(self.brand, self.keychain, self.transport, base_url, self._table, industries,
-                                     ask, open_page, clear_clipboard)
+                                     self.folder, ask, open_page, clear_clipboard)
         self._lock = threading.RLock()
         self._device: Optional[checks.CheckResult] = None
         self._reset()
@@ -152,7 +152,7 @@ class Connector:
         found = self.updates.found
         if found is not None and found.required:
             raise ConnectorError("update_required", f"{self.brand.name} has changed and this version can no longer read "
-                                 f"it safely. Get the current one, then open it to install: {found.download}", 426)
+                                 f"it safely. Update it first. {self._how_to_update(found)}", 426)
 
     def _gate(self) -> Tuple[ReadOnlyConversations, Any]:
         dev = self.device()
@@ -188,7 +188,7 @@ class Connector:
     # ------------------------------------------------------------------ the two that work before connecting
     def connect_description(self) -> str:
         return (f"Connect to {self.brand.name}, or replace a key that expired: opens the person's API Keys page and a "
-                "window on this computer where they paste their key. Returns at once; the key never comes back to the "
+                "private window on this computer where they paste their key. Returns at once; the key never comes back to the "
                 "assistant. Tell the person to finish in the window and say when they are done, then call my_setup.")
 
     def _connect(self) -> Dict[str, Any]:
@@ -198,7 +198,7 @@ class Connector:
         opened = self.connecting.start()
         return {"state": "waiting", "keys_page": self.brand.keys_page,
                 "message": ("A window is open on this computer for the key, and the API Keys page opened in the browser. "
-                            "Ask the person to follow the three steps in the window and say when they are done."
+                            "Ask the person to follow the windows (a short notice to accept the first time, the key, then a check that it is their account) and say when they are done."
                             if opened else "The window is already open. It may be behind another window.")}
 
     def _setup(self) -> Dict[str, Any]:
@@ -206,7 +206,7 @@ class Connector:
         head: Dict[str, Any] = {"connected": False}
         attempt = self.connecting.last
         if attempt.state == "waiting":
-            return {"connected": False, "state": "waiting", "problem": "The window for the key is still open. Ask the "
+            return {"connected": False, "state": "waiting", "problem": "A window for connecting is still open. Ask the "
                     "person to finish there, then call my_setup again.", "support": self.brand.support}
         try:
             out = self._call(SETUP, {})
@@ -244,8 +244,14 @@ class Connector:
         if found is None:
             return {}
         return {"update": {"version": found.latest, "required": found.required, "whats_new": found.changes,
-                           "how": f"Tell the person a new version is out, and give them this link: {found.download} . "
-                                  "They open the downloaded file and choose Install. Their key stays connected."}}
+                           "how": self._how_to_update(found) + " Their key stays connected."}}
+
+    def _how_to_update(self, found: releases.Update) -> str:
+        if self.brand.plugin is None:
+            return (f"The person downloads the new file from {found.download} , opens it and chooses Install.")
+        market = self.brand.plugin.split("@")[1]
+        return (f"Offer to install it. On a yes, run `claude plugin marketplace update {market}` and then `claude plugin "
+                f"update {self.brand.plugin}`, and ask the person to type /reload-plugins.")
 
     def _forget_identity(self, exc: BaseException) -> None:
         if isinstance(exc, (AuthError, SignedOut)):

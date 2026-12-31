@@ -1,6 +1,6 @@
-"""A person's day: today's calls, open tasks and alerts. The person's own login.
+"""A person's day: today's calls, open tasks and alerts, with the person's own API key.
 
-    IC_USER_EMAIL=... IC_USER_PASSWORD=... python my_day.py
+    IC_USER_API_KEY=... python my_day.py
 
 Caller numbers are shown as their last four digits. Printing a brief shows only its id and time,
 so this script prints the fields it means to show and writes nothing to logs.

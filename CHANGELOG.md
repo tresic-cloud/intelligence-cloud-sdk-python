@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.6.0 (unreleased)
 
 ### New: a local read-only connector for AI assistants
 
 - **`ic-connector`**, in the optional extra `connector` (`pip install "intelligence-cloud[connector]"`, which adds `mcp>=2.3,<3` and `keyring>=24,<26`). A Model Context Protocol server over stdio that runs on a person's own computer and gives an assistant read-only tools over that person's own calls, alerts and tasks. Guide: `docs/connector.md`.
-- **Connects with the person's own API key.** The `connect` tool opens the API Keys page and a masked window on the person's computer; the assistant never sees the key and cannot pass one in. In a terminal: `ic-connector connect`. There is no password sign-in. An administrator's key and a restricted key are refused with the reason.
+- **Connects with the person's own API key.** The `connect` tool opens the API Keys page and a masked window on the person's computer; the assistant never sees the key and cannot pass one in. In a terminal: `ic-connector connect`. The first time, a notice about keeping a key on the computer must be accepted; before a key is stored, a window shows whose it is and asks for a yes. There is no password sign-in. An administrator's key and a restricted key are refused with the reason.
 - `my_setup`: whether the connector is connected, and the person's company, products, teams (with industry) and the alerts in use.
 - Updates: with an `updates_url`, `my_setup` says when a newer version is out, what is new and where to get it; below a published minimum version no call data is read.
 - `--brand <file>`: a provider's own name, links and support address.
@@ -39,6 +39,37 @@
 ### CI
 
 - The unit tests run with the `connector` extra on every supported Python.
+
+## 0.5.1 (2026-12-30)
+
+### What changed for callers
+
+Every published operation has a method again, Base Users get the alerts assigned to them, and the First Alert webhook is described correctly.
+
+- **Base Users have First Alert.** `accounts.add_base_user`, `accounts.move_user` and `accounts.change_license` to `"base_user"` turn on First Alert beside After Call, so the person sees the alerts assigned to them. They join no alert group, so they see no others. `accounts.add_base_user` makes one more request. Base Users set up earlier are left as they are.
+- **Fixed: a Base User with First Alert on read back as `other`.** Someone with After Call and First Alert on, in no alert group, is now a `base_user` in `accounts.list_members` and `accounts.license_report`, and `accounts.remove_user` and `accounts.sync_lines` treat their line as a Base User's. After Call alone still counts. With First Alert on and in an alert group, without a manager's setup, they are still `other`.
+- **Ten new methods, one for each operation 0.5.0 did not cover:** `client.alerts.list_alert_holders`, `assign_alert`, `list_alert_assignees`, `change_alert_status`, `list_alert_status_changes`, `get_alert_status_change`, `list_alert_activity` (alert assignment, status and activity, with a frontline user's own key), `client.resellers.get_reseller`, `client.products.enable_company_user_product` and `disable_company_user_product`. The alert list takes `status` and `assignee` filters, and `users.update_company_user` accepts `open_task_handoffs`.
+- **Moving someone with open tasks:** the platform refuses to remove a location where the person holds open tasks. `accounts.move_user` and `accounts.change_license` then stop with `AccountError` whose cause is `ConflictError` (`OPEN_TASKS_AT_REMOVED_LOCATIONS`); their documentation says how to finish with `open_task_handoffs`.
+- **Corrected: the First Alert webhook receives test requests only.** The README, examples and comments said it delivers alerts as they fire. It does not; do not build paging or escalation on it. People learn of an alert in the app and by email.
+- **Documentation:** signed webhooks are described as standard for every After Call request, and an administrator creates their API key on the web app's API Keys page.
+- **Testing module:** `seed_calls` gives calls to Base Users with First Alert on. The fake does not serve the alert status and assignment routes (501 `NOT_IMPLEMENTED`).
+
+## 0.5.0 (2026-12-21)
+
+### What changed for callers
+
+Signed webhooks with one webhook model, and a frontline user's own API key reads their conversation data. Nothing breaks: the After Call automation methods keep working and now warn.
+
+- **`verify_webhook(body, headers, secret, *, tolerance=300, now=None)`** checks a webhook request's Standard Webhooks signature, with no network and no client, and returns its `webhook-id` (the same on every retry and resend: drop repeats by it). It reads the raw body bytes, any header mapping or `(name, value)` pairs (`str` or `bytes`) in any case, and a `whsec_...` secret (prefix optional) or a list of secrets during a switch; it accepts any matching `v1` signature among several, compares in constant time and refuses a timestamp more than `tolerance` seconds (at least 1) from your clock; a timestamp with a leading `+` or `-` is `invalid_timestamp`, as on the platform. Failures raise the new **`WebhookSignatureError`** with `.reason` (`missing_headers`, `invalid_timestamp`, `timestamp_too_old`, `timestamp_too_new`, `no_matching_signature`): answer 401. A bad secret, no secret, a parsed body or a tolerance under 1 second raise `InvalidRequestError`; no error shows a secret, a signature or the body. Shared vectors in `tests/unit/fixtures/webhook_signature_vectors.json` (the Standard Webhooks specification example and the platform signing library's cases), the same in every SDK.
+- **Webhook methods on `client.webhooks`**: `list_location_webhooks`, `create_location_webhook` (its reply carries the first signing secret), `get_webhook`, `update_webhook`, `delete_webhook`; signing secrets `list_webhook_signing_secrets`, `create_webhook_signing_secret` (the previous secret keeps signing for 24 hours), `get_webhook_signing_secret`; `test_webhook`; the delivery log `list_webhook_deliveries` / `iter_webhook_deliveries` (cursor pages, `status` filter), `get_webhook_delivery` (with its attempts) and `resend_webhook_delivery`. Replies that carry a webhook address or a signing secret print with both hidden. Webhook create, test send and resend are not repeated after a 5xx or a lost answer. `create_webhook_signing_secret` sends an `Idempotency-Key` (a key you pass must be non-blank ASCII without control characters: `InvalidRequestError` otherwise, nothing sent) and is retried: when the API answers `409 SECRET_ALREADY_CREATED` (an earlier try made the secret), it reads and returns that secret; a `Location` that does not name a secret of this webhook raises the `ConflictError` instead. `ConflictError.location` carries the reply's `Location` header. The routes answer 404 until your platform has them on.
+- **Deprecated:** `client.webhooks.get_after_call_webhook`, `save_after_call_webhook`, `test_after_call_webhook` and `client.intelligence.get_after_call_webhook`, `set_after_call_webhook`, `test_after_call_webhook` issue a `DeprecationWarning` naming the replacement. The platform removes their routes no sooner than 5 April 2027; a major SDK version removes the methods then. `accounts.offboard_customer` keeps using the old route without a warning.
+- **Testing module:** `sign_webhook(body, secret, *, webhook_id=None, timestamp=None)` returns the signed headers the platform would send, for testing a receiver.
+- README "Configure", "Verify the signature", "Upgrading from 0.4"; `examples/signed_webhooks.py` (create, keep the secret, switch secrets, test, resend failures); `examples/webhook_receiver.py` checks signatures when `IC_WEBHOOK_SECRET` is set. The bundled spec adds the twelve webhook operations.
+- **Conversation data is available with the user's own key.** A frontline user (for example your integration user) creates their own API key on the web app's API Keys page. The key acts exactly as that person, conversation data included: `Client(api_key=...)` with it runs `client.conversations` and `client.intelligence` (calls, transcripts, tasks, alerts, Insights) and sees what that person sees. The SDK already decided by the person's role, not by how the client signs in, so no code changes. Admin keys still get no conversation data (`WrongLoginError`, `FrontlineRequiredError`), as before.
+- **Password sign-in is unchanged:** deprecated, and retired on 31 March 2027. Conversation integrations should move to the user's own key before then.
+- **Testing module:** `FakeAPI.client(role="user", as_user=..., api_key=...)` returns a client that sends that person's own key and reads their calls, alerts, tasks and Insights, as their password login does. A key client needs `role="user"` for `as_user`, even when that is the fake's default role (`InvalidRequestError`, "as_user needs role='user'"). `FakeAPI.new_api_key()` makes a new fictional key; one key belongs to one login (a person may own several), so giving one key for another login raises `InvalidRequestError`. Deactivating a person or their company revokes their keys for good (`401 API_KEY_INVALID`), as on the platform; reactivating does not bring them back. A key client without `role="user"` still acts as the reseller admin.
+- `WrongLoginError` and `FrontlineRequiredError` texts now point to a frontline user's own API key, and the account-helper text asks for an administrator's API key (the same texts in every SDK). The docstrings of `Client`, the conversation layer and `accounts.add_integration_user`, and the README point to the person's own key. The examples read `IC_USER_API_KEY` for conversation data (`IC_USER_EMAIL` and `IC_USER_PASSWORD` still work, deprecated).
+
 ## 0.4.1 (2026-12-12)
 
 ### What changed for callers

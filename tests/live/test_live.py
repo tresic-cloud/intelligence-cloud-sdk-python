@@ -348,7 +348,7 @@ def test_add_base_user_mapping_422(admin, customer):
     STATE.setdefault("users", []).append(uid)
     STATE["base_user"] = uid
     row = unwrap(admin.users.get_location_user(customer.teams[0].location_id, uid))
-    assert row["enabled_products"] == ["after-call-copilot"]
+    assert set(row["enabled_products"]) == {"after-call-copilot", "first-alert-copilot"}
     raw_keys(admin, "getCompanyUser", {"companyId": customer.company_id, "userId": uid})
 
 

@@ -43,8 +43,8 @@ class Deps:
     industries: Callable[[Any], List[checks.Industry]] = checks.visible_industries
     industry_table: Optional[Mapping[str, bool]] = None
     terminal: Callable[[], bool] = has_terminal
-    ask_terminal: Callable[[str], str] = window.ask_in_terminal
-    ask_window: Callable[[str, str], str] = window.ask_in_window
+    ask_terminal: Callable[[str, str, bool], str] = window.ask_in_terminal
+    ask_window: Callable[[str, str, bool], str] = window.ask_in_window
     open_page: Callable[[str], None] = window.open_page
     clear_clipboard: Callable[[str], None] = window.clear_clipboard
     updates: Any = None
@@ -67,7 +67,6 @@ class Deps:
 
 
 def cmd_connect(d: Deps, strict: bool = True) -> int:
-    from .connect import steps
     terminal = d.terminal()
     if not strict and not terminal:
         d.say("Turning strict mode off needs a terminal window: ic-connector connect --no-strict")
@@ -78,13 +77,7 @@ def cmd_connect(d: Deps, strict: bool = True) -> int:
         d.say(device.message)
         return 1
     try:
-        d.open_page(d.brand.keys_page)
-        if terminal:
-            d.say(f"Create a key at {d.brand.keys_page} (Full access, 90 days).")
-            key = d.ask_terminal("Paste the key (hidden): ")
-        else:
-            key = d.ask_window(f"Connect {d.brand.name}", steps(d.brand))
-        me = c.connecting.connect(key, strict=strict)
+        me = c.connecting.connect(d.ask_terminal if terminal else d.ask_window, strict=strict)
     except Exception as exc:  # noqa: BLE001
         d.say(public_error(exc).message)
         return 1

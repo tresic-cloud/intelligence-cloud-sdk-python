@@ -33,6 +33,7 @@ import httpx
 
 from ._apikey import MFA_OFF_DEPRECATION, MFA_OFF_WITH_KEY
 from ._base import Namespace, unwrap
+from ._deprecation import quiet as quiet_deprecations
 from ._spec import check_path_value, is_uuid
 from .errors import (
     ApiKeyNotAllowedError,
@@ -52,6 +53,7 @@ from .resources import PRODUCT_KEYS, RUNNING, merge_mappings, numbers_for
 
 AFTER_CALL = "after-call-copilot"
 FIRST_ALERT = "first-alert-copilot"
+BASE_USER_PRODUCTS = (AFTER_CALL, FIRST_ALERT)
 INSIGHTS_HUB = "insights-hub"
 INTEGRATION_DEPARTMENT = "integration"
 COMPANY_NAME_CONFLICT = "company_name_conflict"
@@ -1198,8 +1200,12 @@ class Accounts(Namespace):
             return
         conn = {t.location_id: t.connector_id for t in cust.teams}
         own_line = any(conn.get(lid) and p.numbers(conn[lid]) for lid in p.teams)
-        only_after_call = p.teams and all(p.locs[lid]["products"] == {AFTER_CALL} for lid in p.teams)
-        if only_after_call and own_line and mgmt not in p.locs:
+        # After Call, and First Alert for the alerts assigned to them: in no alert group, so they see no
+        # others. After Call alone is a Base User too (set up before 0.5.1).
+        products_ok = p.teams and all(
+            p.locs[lid]["products"] == {AFTER_CALL}
+            or (p.locs[lid]["products"] == {AFTER_CALL, FIRST_ALERT} and not in_alert_groups) for lid in p.teams)
+        if products_ok and own_line and mgmt not in p.locs:
             p.license = "base_user"
             return
         p.license = "other"
@@ -1226,7 +1232,7 @@ class Accounts(Namespace):
     def _owned_line(p: _Person, team: Team) -> Optional[str]:
         """The team line this person owns: anyone active on the team, not a Base Manager or integration
         user, with After Call on there and exactly one number on its connector. A Base User normally;
-        also someone read back as "other" (for example with First Alert switched on in the app), whose
+        also someone read back as "other" (for example added to an alert group in the app), whose
         line is never taken away."""
         if (not p.active or p.license in ("base_manager", "integration") or not team.connector_id
                 or team.location_id not in p.teams or AFTER_CALL not in p.locs[team.location_id]["products"]):
@@ -1302,7 +1308,7 @@ class Accounts(Namespace):
         """Everyone active at the customer's locations, with license, teams and lines.
 
         ``license``: "base_user", "base_manager", "integration" or "other". A Base User has After Call
-        on and their own line mapped; a Base Manager has all three products, is on Management and is in
+        and First Alert on (or After Call alone), is in no alert group and has their own line mapped; a Base Manager has all three products, is on Management and is in
         the alert groups of at least one team; an integration user is tagged as one; anyone else is
         "other", listed so it can be corrected."""
         _check_customer_ref(customer)
@@ -1522,7 +1528,8 @@ class Accounts(Namespace):
 
     def add_base_user(self, customer: CustomerRef, person: PersonSpec, *, team: TeamRef, line: str,
                       invite: bool = True) -> Member:
-        """Add a Base User: created without an invitation, After Call on, their line mapped on the
+        """Add a Base User: created without an invitation, After Call on, First Alert on for the alerts
+        assigned to them (they join no alert group, so they see no others), their line mapped on the
         team's connector and added to the team's First Alert and Insights Hub lines and to every Base
         Manager and integration user of the team, then the invitation (if ``invite``). If the line
         cannot be mapped, AccountError (cause ExtensionMappingError) is raised and no invitation is sent."""
@@ -1547,7 +1554,7 @@ class Accounts(Namespace):
             uid, created, detail = self._ensure_user(cust, person, [t.location_id])
             result.user_id, result.created = uid, created
             run.step = "products"
-            self._products_on(t.location_id, uid, [AFTER_CALL])
+            self._products_on(t.location_id, uid, BASE_USER_PRODUCTS)
             run.step = "alert_email"
             self._email_off(t.location_id, uid, created, detail.get("status"))
             run.step = "line"
@@ -1613,9 +1620,11 @@ class Accounts(Namespace):
         """Add the customer's integration (data-reading) user across every team: password sign-in,
         tagged ``department: "integration"``, all three products, the alert groups and Insights Hub
         Access, alert email off, every team's lines. Later Base Users' lines are added to it. The
-        company needs MFA off (``CustomerSpec.mfa_off``, deprecated) for it to sign in. Conversation reads
-        still sign in with this user's email and password (deprecated); API keys for conversation data
-        are coming."""
+        company needs MFA off (``CustomerSpec.mfa_off``, deprecated) for it to sign in with a password.
+        Conversation reads are available with the user's own key: the integration user creates its own
+        API key on the web app's API Keys page, and ``Client(api_key=...)`` with that key reads what the
+        user can (calls, transcripts, tasks, alerts, Insights). Its email and password still work for
+        reads until 31 March 2027 (deprecated)."""
         _check_customer_ref(customer)
         _check_person(person)
         if person.auth_method != "password":
@@ -1669,13 +1678,13 @@ class Accounts(Namespace):
         """Base User to Base Manager (``to="base_manager"``): their own line moves to Management and they
         get the products, team lines and groups of ``teams`` (default: their teams); teams they were on
         and that are not in ``teams`` are left.
-        Base Manager to Base User (``to="base_user"``): groups, team lines, the extra products and
-        Management are removed; they keep one team (``teams[0]``, default their first) and their own
+        Base Manager to Base User (``to="base_user"``): groups, team lines, Insights Hub and
+        Management are removed; they keep After Call, and First Alert for the alerts assigned to them; they keep one team (``teams[0]``, default their first) and their own
         line (``line``, default their Management line), which is added to that team's lists.
 
         Safe to run again, also after an AccountError: a person part-way through the change is
         recognised and the change continues. Until it completes, ``result.lines`` and ``result.teams``
-        hold what the person had before."""
+        hold what the person had before. Open tasks: as for move_user."""
         _check_customer_ref(customer)
         _check_user_id(user_id)
         if to not in ("base_user", "base_manager"):
@@ -1785,8 +1794,8 @@ class Accounts(Namespace):
             if t.location_id in p.locs:
                 self._leave_groups(t.location_id, p.id)
         run.step = "products"
-        self._products_off(keep.location_id, p.id, [FIRST_ALERT, INSIGHTS_HUB])
-        self._products_on(keep.location_id, p.id, [AFTER_CALL])
+        self._products_off(keep.location_id, p.id, [INSIGHTS_HUB])
+        self._products_on(keep.location_id, p.id, BASE_USER_PRODUCTS)
         run.step = "monitor_all"
         self._monitor_all_off(keep.location_id)
         run.step = "lines"  # one write: only their own line, on the team's connector
@@ -1804,7 +1813,11 @@ class Accounts(Namespace):
     def move_user(self, customer: CustomerRef, user_id: str, *, from_team: TeamRef, to_team: TeamRef) -> Member:
         """Move a Base User (membership and line) to another team, or swap one of a Base Manager's teams
         for another. Calls captured before the move stay with the old team (``Member.notes`` says so).
-        Safe to run again, also after an AccountError: the move continues."""
+        Safe to run again, also after an AccountError: the move continues.
+
+        If they still hold open tasks at a location they leave, the platform refuses the last step: AccountError
+        whose cause is ConflictError (OPEN_TASKS_AT_REMOVED_LOCATIONS). Finish with client.users.update_company_user, sending the
+        `location_ids` to keep and `open_task_handoffs` for the locations they leave."""
         _check_customer_ref(customer)
         _check_user_id(user_id)
         _check_team_ref(from_team)
@@ -1849,7 +1862,7 @@ class Accounts(Namespace):
                 run.step = "locations"
                 self._add_locations(cust, p.id, [dst.location_id])
                 run.step = "products"
-                self._products_on(dst.location_id, p.id, [AFTER_CALL])
+                self._products_on(dst.location_id, p.id, BASE_USER_PRODUCTS)
                 run.step = "alert_email"
                 status = (unwrap(self._c.users.get_company_user(cust.company_id, p.id)) or {}).get("status")
                 self._email_off(dst.location_id, p.id, False, status)
@@ -2117,10 +2130,13 @@ class Accounts(Namespace):
             locs = self._locations(cust)
             run.step = "webhooks"
             for t in locs:
-                hook = c.intelligence.get_after_call_webhook(t.location_id) or {}
-                if hook.get("webhook_url") and hook.get("enabled"):
-                    c.intelligence.set_after_call_webhook(t.location_id, hook["webhook_url"], enabled=False)
-                    out["webhooks_paused"].append(t.location_id)
+                # The After Call automation routes on purpose: they answer on every platform until their
+                # removal (no sooner than 5 April 2027), and they pause the same webhook the new routes show.
+                with quiet_deprecations():
+                    hook = c.intelligence.get_after_call_webhook(t.location_id) or {}
+                    if hook.get("webhook_url") and hook.get("enabled"):
+                        c.intelligence.set_after_call_webhook(t.location_id, hook["webhook_url"], enabled=False)
+                        out["webhooks_paused"].append(t.location_id)
                 if c.intelligence.get_first_alert_webhook(t.location_id):
                     c.intelligence.set_first_alert_webhook(t.location_id, None)
                     out["first_alert_webhooks_cleared"].append(t.location_id)
