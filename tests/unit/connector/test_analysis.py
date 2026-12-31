@@ -89,15 +89,24 @@ class AnalysisWorld(World):
             a.update(summary="SENTINEL-SUMMARY", caller_name="SENTINEL-CALLER", caller_number="+15550009999")
         for t in self.api._task_rows:
             t["title"] = "SENTINEL-TASK"
-        # calls are seeded at a fixed hour: when that is still ahead of the clock today, move every call back by the
-        # same amount, so the order stays and "today" and "n days ago" mean the same at any time of day
+        self.into_the_past()
+
+    def into_the_past(self):
+        """Calls are seeded at a fixed hour. When that is still ahead of the clock today, squeeze every day's calls into
+        the part of the day that has passed: each call stays on its day and in its order, so a test means the same at
+        any time of day. Call it after seeding more."""
         def at(value):
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        rows = [*self.api._call_rows, *self.api._call_details.values(), *self.api._alert_rows]
-        ahead = max(at(r["call_date"]) for r in rows) - (datetime.now(timezone.utc) - timedelta(seconds=30))
-        if ahead > timedelta(0):
-            for r in {id(r): r for r in rows}.values():
-                r["call_date"] = (at(r["call_date"]) - ahead).strftime("%Y-%m-%dT%H:%M:%SZ")
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone()
+        rows = list({id(r): r for r in (*self.api._call_rows, *self.api._call_details.values(),
+                                        *self.api._alert_rows)}.values())
+        now = datetime.now().astimezone()
+        if max(at(r["call_date"]) for r in rows) < now:
+            return
+        passed = (now - now.replace(hour=0, minute=0, second=0, microsecond=0)) / timedelta(days=1)
+        for r in rows:
+            when = at(r["call_date"])
+            midnight = when.replace(hour=0, minute=0, second=0, microsecond=0)
+            r["call_date"] = (midnight + (when - midnight) * passed).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
     def total_within(self, days):
         return sum(n for ago, _, n in self.plan if ago < days)

@@ -100,8 +100,10 @@ def test_sentiment_detail_returns_the_eight_bands_and_negative_is_their_sum(aw):
 def test_keys_that_do_not_match_the_total_are_flagged_both_ways(aw, extra):
     if extra < 0:
         aw.api.seed_calls(6, location_id=aw.team.location_id, day=date.today())
+        aw.into_the_past()
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
     data = ok(aw.connector(transport=Adjust(aw.transport, calls=extra)).call(
-        "trends", {"split": "status", "by": "week", "since": _ago(6), "until": _ago(0)}))
+        "trends", {"split": "status", "by": "day", "since": midnight.isoformat(), "until": _ago(0)}))  # one period, never empty
     cov = data["coverage"]
     assert cov["consistent"] is False and cov["complete"] is False
     assert cov["difference"] == extra * len(data["buckets"])
