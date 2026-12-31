@@ -61,6 +61,7 @@ def build_server(connector: Connector) -> Server:
 async def serve_stdio(connector: Connector) -> None:
     from mcp.server.stdio import stdio_server
 
+    connector.updates.check()  # read before the first request needs it
     server = build_server(connector)
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())

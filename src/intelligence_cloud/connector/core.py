@@ -171,6 +171,7 @@ class Connector:
     def call(self, name: str, arguments: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], bool]:
         """(result, is_error). Never raises."""
         self.updates.check()
+        self.updates.first()
         try:
             if name == CONNECT:
                 check_no_args(arguments)
