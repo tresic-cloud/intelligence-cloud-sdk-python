@@ -11,22 +11,24 @@ DEFAULT_HISTORY = 10          # caller_history default
 
 # Daily budgets, per signed-in user, reset at local midnight. A call-content item is one call, alert or task
 # with its text (a summary, a title); a transcript or a recording link is worth TRANSCRIPT_COST items.
-DAILY_CONTENT_ITEMS = 300
-TRANSCRIPT_COST = 10
-RECORDING_COST = 10
+# One question often reads 50 items or more, so a day's work needs thousands: the limit is there to stop a runaway
+# assistant, not a busy person. Transcripts and recordings stay scarce: 50 a day at most.
+DAILY_CONTENT_ITEMS = 5_000
+TRANSCRIPT_COST = 100
+RECORDING_COST = 100
 ALERT_WITH_CALL_COST = 2      # an alert and the brief of its call
 # Tools that return no call text (topic counts, who am I, app links) have their own daily request budget.
-DAILY_AGGREGATE_REQUESTS = 200
+DAILY_AGGREGATE_REQUESTS = 1_000
 # The budget day follows this computer's local date.
 
 # ---------------------------------------------------------------------------------------------- analysis
 # Level 1 (trends: counts only) and level 2 (call_facts: one row per call, no free text). Their own budgets.
 ANALYSIS_MAX_DAYS = 92             # trends window
 FACTS_MAX_DAYS = 31                # call_facts window
-DAILY_ANALYSIS_READS = 2_000      # service reads a day by analysis tools (counts, Insights Hub, list pages)
-DAILY_SCANNED_ROWS = 20_000        # call and alert list rows read a day (call facts, alert trends)
+DAILY_ANALYSIS_READS = 5_000      # service reads a day by analysis tools (counts, Insights Hub, list pages)
+DAILY_SCANNED_ROWS = 100_000        # call and alert list rows read a day (call facts, alert trends)
 ALERT_SCAN_ROWS = 2_000            # alerts one alert trend may read per window (refused above this)
-DAILY_FACT_ROWS = 5_000            # call_facts rows returned a day
+DAILY_FACT_ROWS = 20_000            # call_facts rows returned a day
 FACTS_PER_REQUEST = 500
 DEFAULT_FACTS = 100
 FACTS_ALERT_SCAN = 1_000           # alert rows call_facts may read to attach alert names

@@ -83,7 +83,7 @@ def _until_midnight(now: datetime) -> str:
     return f"in about {hours} hour{'s' if hours != 1 else ''}"
 
 
-WHAT = {CONTENT: "call items (a call, alert or task = 1, a transcript or recording = 10)",
+WHAT = {CONTENT: f"call items (a call, alert or task = 1, a transcript or recording = {policy.TRANSCRIPT_COST})",
         AGGREGATE: "summary requests (topics, who am I, links)",
         ANALYSIS: "analysis reads (counts and list pages for trends and call facts)",
         SCANNED: "call and alert rows read for analysis",
@@ -94,7 +94,7 @@ class BudgetExhausted(ConnectorError):
     def __init__(self, kind: str, limit: int, now: datetime):
         what = WHAT[kind]
         super().__init__("budget_exhausted",
-                         f"Today's limit of {limit} {what} for this person is used up. It resets at midnight, "
+                         f"Today's limit of {limit:,} {what} for this person is used up. It resets at midnight, "
                          f"local time ({_until_midnight(now)}).", 429)
 
 
