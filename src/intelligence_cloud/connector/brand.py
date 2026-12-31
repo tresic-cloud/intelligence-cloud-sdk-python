@@ -28,7 +28,7 @@ class Brand:
     name: str = "Intelligence Cloud"                     # who the person knows the service by
     product: str = "Intelligence Cloud"                  # what their web app is called
     app_url: str = "https://app.intelligence.cloud"      # their web app: links and the API Keys page
-    support: str = "support@tresic.cloud"                # who helps
+    support: str = "your provider"                       # who helps: an address, or words
     updates_url: Optional[str] = None                    # the release notes file; None: no update check
     plugin: Optional[str] = None                         # "ic@intelligence-cloud" when installed as a plugin
 

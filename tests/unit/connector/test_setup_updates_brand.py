@@ -35,7 +35,7 @@ def test_my_setup_describes_company_teams_and_alerts(tmp_path):
     w = World(tmp_path, teams=2, calls=4)
     assert w.login() == 0
     s = ok(w.connector().call("my_setup"))
-    assert s["connected"] is True and s["strict_mode"] is True and s["support"] == "support@tresic.cloud"
+    assert s["connected"] is True and s["strict_mode"] is True and s["support"] == "your provider"
     assert "First Alert Co-Pilot" in s["products"]
     assert {t["kind"] for t in s["teams"]} == {"team", "management"} and all(t["industry"] for t in s["teams"])
     assert s["alerts"]["names"] and s["alerts"]["note"] == policy.ALERT_NAMES_NOTE
