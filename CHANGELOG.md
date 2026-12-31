@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-12-31)
 
 ### New: a local read-only connector for AI assistants
 
@@ -22,7 +22,7 @@
 
 ### Conversation layer
 
-- `mask_name` (changed from 0.3.0). The rule is the same: a run of digits holding five or more digits is shown as `***` and its last four. What joins digits into one run: 0.3.0 accepted spaces, dots, dashes, brackets and `+`; 0.4.0 accepts those (any dash) plus slash, underscore, a comma not followed by a space, and invisible joiners. A letter, a colon or a comma followed by a space ends a run, so "Suite 200, 1500 Elm St", "Room 101, Building 22", "123 Main St Apt 45" and "Shift 9:00-17:00" are unchanged. Digits in any script count, and the last four are shown as ASCII digits. It runs in linear time. Exactly these inputs from the comparison table in the tests now differ from 0.3.0: `555/123/4567`, `555_123_4567`, `555–123–4567` (en dash) and `555,123,4567` become `***4567`; `11/30/2026` becomes `***2026`; fullwidth `５５５１２３４` becomes `***1234` (0.3.0 gave `***１２３４`); circled `①②③④⑤` and superscript `¹²³⁴⁵` become `***2345` (0.3.0 left them). Numbers inside summaries and other free text are not masked. New helper `conversations.digit_runs`.
+- `mask_name` (changed from 0.5.1). The rule is the same: a run of digits holding five or more digits is shown as `***` and its last four. What joins digits into one run: earlier versions accepted spaces, dots, dashes, brackets and `+`; 0.6.0 accepts those (any dash) plus slash, underscore, a comma not followed by a space, and invisible joiners. A letter, a colon or a comma followed by a space ends a run, so "Suite 200, 1500 Elm St", "Room 101, Building 22", "123 Main St Apt 45" and "Shift 9:00-17:00" are unchanged. Digits in any script count, and the last four are shown as ASCII digits. It runs in linear time. Exactly these inputs from the comparison table in the tests now differ from 0.5.1: `555/123/4567`, `555_123_4567`, `555–123–4567` (en dash) and `555,123,4567` become `***4567`; `11/30/2026` becomes `***2026`; fullwidth `５５５１２３４` becomes `***1234` (0.5.1 gave `***１２３４`); circled `①②③④⑤` and superscript `¹²³⁴⁵` become `***2345` (0.5.1 left them). Numbers inside summaries and other free text are not masked. New helper `conversations.digit_runs`.
 
 ### Connector analysis layer
 
