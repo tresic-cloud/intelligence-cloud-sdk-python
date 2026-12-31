@@ -201,6 +201,15 @@ def test_budget_resets_on_a_new_day(tmp_path):
     assert b.usage("u2", "content").used == 0  # budgets are per user
 
 
+def test_a_busy_day_fits_but_transcripts_stay_scarce(tmp_path):
+    b = Budget(tmp_path)
+    for _ in range(80):  # 80 questions that each read a full list
+        b.reserve("u", "content", policy.MAX_LIST, need=policy.MAX_LIST)
+    assert b.usage("u", "content").left > 0
+    assert policy.DAILY_CONTENT_ITEMS // policy.TRANSCRIPT_COST <= 50
+    assert policy.DAILY_CONTENT_ITEMS // policy.RECORDING_COST <= 50
+
+
 def test_reservations_are_atomic_and_refunded(tmp_path):
     b = Budget(tmp_path)
     b.spend("u", "content", policy.DAILY_CONTENT_ITEMS - 10)

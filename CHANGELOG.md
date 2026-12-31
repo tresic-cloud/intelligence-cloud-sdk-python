@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1 (unreleased)
+
+- **Connector: higher daily limits.** One question can read 50 calls or more, so 300 items a day ran out after a few questions. Now: 5,000 call items (was 300), 1,000 requests without call text (was 200), 5,000 analysis reads (was 2,000), 100,000 rows read for analysis (was 20,000) and 20,000 call-fact rows (was 5,000). A transcript or recording link costs 100 items (was 10): at most 50 a day (was 30). The caps on a single request are unchanged.
+
 ## 0.6.0 (2026-12-31)
 
 ### New: a local read-only connector for AI assistants
