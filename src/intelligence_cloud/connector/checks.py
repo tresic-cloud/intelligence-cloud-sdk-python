@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, List, Mapping, Optional, Sequence, Tuple
 
 from . import policy
+from .window import powershell
 
 Runner = Callable[[Sequence[str]], Optional[str]]
 
@@ -75,7 +76,7 @@ def disk_encryption(platform: Optional[str] = None, run: Runner = run_command,
             return CheckResult(False, "unreadable", policy.DISK_UNREADABLE)
         script = ("(New-Object -ComObject Shell.Application).NameSpace('" + drive + "\\')"
                   ".Self.ExtendedProperty('System.Volume.BitLockerProtection')")
-        out = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script])
+        out = run([powershell(), "-NoProfile", "-NonInteractive", "-Command", script])
         value = (out or "").strip()
         if value in _BITLOCKER_ON:
             return CheckResult(True, "on", "BitLocker is on for the system drive.")

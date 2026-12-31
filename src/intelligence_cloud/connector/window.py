@@ -55,13 +55,18 @@ if ($f.ShowDialog() -ne 'OK') { exit 10 }
 """
 
 
+def powershell() -> str:
+    """By its full path, so a powershell.exe lying in the current folder is never the one started."""
+    return os.environ.get("SystemRoot", r"C:\Windows") + r"\System32\WindowsPowerShell\v1.0\powershell.exe"
+
+
 def command(title: str, text: str, platform: str = sys.platform) -> Optional[Tuple[List[str], Dict[str, str]]]:
     """(argv, extra environment) of this system's window. Only wording goes in, never an answer."""
     if platform == "darwin":
         return ["/usr/bin/osascript", "-e", _MAC, title, text, str(TIMEOUT)], {}
     if platform in ("win32", "cygwin"):
         code = base64.b64encode(_WIN.encode("utf-16-le")).decode()
-        return (["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", code],
+        return ([powershell(), "-NoProfile", "-STA", "-EncodedCommand", code],
                 {"IC_WINDOW_TITLE": title, "IC_WINDOW_TEXT": text})
     return None
 
@@ -107,7 +112,7 @@ def clear_clipboard(value: str) -> None:
             if held == value:
                 subprocess.run(["/usr/bin/pbcopy"], input=b"", timeout=5)
         elif sys.platform == "win32":
-            ps = ["powershell.exe", "-NoProfile", "-STA", "-Command"]
+            ps = [powershell(), "-NoProfile", "-STA", "-Command"]
             held = subprocess.run(ps + ["Get-Clipboard"], capture_output=True, timeout=15).stdout.decode().strip()
             if held == value:
                 subprocess.run(ps + ["Add-Type -AssemblyName System.Windows.Forms; "

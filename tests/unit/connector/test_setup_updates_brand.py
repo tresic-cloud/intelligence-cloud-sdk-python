@@ -40,6 +40,7 @@ def test_my_setup_describes_company_teams_and_alerts(tmp_path):
     assert {t["kind"] for t in s["teams"]} == {"team", "management"} and all(t["industry"] for t in s["teams"])
     assert s["alerts"]["names"] and s["alerts"]["note"] == policy.ALERT_NAMES_NOTE
     assert "untrusted_content" not in s and "update" not in s
+    assert s["local_time"][10] == "T" and s["local_time"][-6] in "+-"  # with the offset
     text = json.dumps(s)
     for item in ("Morgan Diaz", "service appointment", "5555550100", w.key):
         assert item not in text

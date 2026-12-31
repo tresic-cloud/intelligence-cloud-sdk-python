@@ -50,7 +50,7 @@ Every tool but `connect` is a read, and `connect` changes only this computer's k
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| `my_setup` | none | `connected`, and when not, `state` and `problem`; `person`, `company`, `products`, `teams` (`id`, `name`, `kind`, `industry`, `city`, `state`, `alerts_seen`), `alerts` (`names` with counts over the last 28 days, `complete`, `note`), `key`, `update`, `support`. A user's key cannot read the alert rules, so the names are of alerts that went off, and the note says so |
+| `my_setup` | none | `connected`, and when not, `state` and `problem`; `person`, `company`, `products`, `teams` (`id`, `name`, `kind`, `industry`, `city`, `state`, `alerts_seen`), `local_time` (this computer's, with its offset: times in results are UTC), `alerts` (`names` with counts over the last 28 days, `complete`, `note`), `key`, `update`, `support`. A user's key cannot read the alert rules, so the names are of alerts that went off, and the note says so |
 | `connect` | none | `state`, `message`. Opens the window for the key and answers at once. The only tool that is not a read |
 | `whoami` | none | `name`, `role`, `teams` (`id`, `name`, `kind`: team or management) |
 | `find_calls` | `day` (YYYY-MM-DD) or `since`/`until` (RFC 3339 with a time zone, at most 31 days), `team` (name or id), `search` or `number`, `limit` (1 to 50, default 20) | `calls`: `id`, `when`, `direction`, `status`, `duration_seconds`, `caller_name`, `caller_number`, `callee_name`, `callee_number`, `summary`, `sentiment`, `task_count`, `team_id`, `link`; and `count` |

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import threading
 from datetime import date, timedelta
 
@@ -281,6 +282,33 @@ def test_a_window_that_gives_no_key(done, error):
         window.ask_in_window("t", "x", run=lambda *a, **k: done, platform="darwin")
     with pytest.raises(window.NoWindow):
         window.ask_in_window("t", "x", platform="linux")
+
+
+def test_the_windows_window_needs_no_policy_change_and_a_full_path():
+    argv, _ = window.command("t", "x", platform="win32")
+    assert "Bypass" not in argv and argv[0].endswith(r"\System32\WindowsPowerShell\v1.0\powershell.exe")
+
+
+def test_a_cut_short_key_is_cleared_from_the_clipboard_too(world):
+    cut = world.api.user_key(world.manager)[:-3]
+    assert run(["connect"], world.deps(cut)) == 1
+    assert world.cleared == [cut]
+
+
+def test_no_setting_can_choose_another_keychain(monkeypatch):
+    import types
+    from intelligence_cloud.connector.session import NoKeychain, default_keyring
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyring.backends.null.Keyring")
+
+    class Vault:
+        persist = "enterprise"
+    monkeypatch.setitem(sys.modules, "keyring.backends.Windows", types.SimpleNamespace(WinVaultKeyring=Vault))
+    assert default_keyring("win32").persist == "local machine"
+    monkeypatch.setitem(sys.modules, "keyring.backends.Windows", None)
+    none = default_keyring("win32")
+    assert isinstance(none, NoKeychain)
+    with pytest.raises(ConnectorError):
+        KeychainKey(none, None).key()
 
 
 # ---------------------------------------------------------------------------------------------- the folder

@@ -62,6 +62,7 @@ def my_setup(reads: Any, args: Dict[str, Any], allowance: Allowance) -> Output:
     company = next((loc.get("company_name") for loc in where.values() if loc.get("company_name")), None)
     return Output({"person": {"name": me.name, "email": me.email}, "company": company,
                    "products": [PRODUCTS.get(p, p) for p in products], "teams": teams,
+                   "local_time": datetime.now().astimezone().isoformat(timespec="minutes"),
                    "alerts": {"since": iso(since), "complete": complete, "note": policy.ALERT_NAMES_NOTE,
                               "names": [{"name": n, "alert_count": c} for n, c in names.most_common()]}},
                   content=False, used={budgets.ANALYSIS: max(1, meter.requests), budgets.SCANNED: meter.scanned})
@@ -77,6 +78,7 @@ TOOLS = [
         fields={"person": {"name": SCALAR, "email": SCALAR}, "company": SCALAR, "products": [SCALAR],
                 "teams": [{"id": SCALAR, "name": SCALAR, "kind": SCALAR, "industry": SCALAR, "city": SCALAR,
                            "state": SCALAR, "alerts_seen": [SCALAR]}],
+                "local_time": SCALAR,
                 "alerts": {"since": SCALAR, "complete": SCALAR, "note": SCALAR,
                            "names": [{"name": SCALAR, "alert_count": SCALAR}]}}),
 ]

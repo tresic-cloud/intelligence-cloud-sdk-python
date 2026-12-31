@@ -101,7 +101,7 @@ class Connecting:
         try:
             me = check_key(key, self.transport, self.base_url, self.table, self.industries)
         finally:
-            if is_api_key(key):
+            if key.startswith("icl_"):  # also one that was cut short or refused
                 self.clear(key)
         self.keychain.save(key, strict=strict)
         return me

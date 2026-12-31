@@ -338,7 +338,7 @@ def test_device_check_windows(out, state):
     run = runner(out)
     r = checks.disk_encryption("win32", run, env={"SystemDrive": "D:"})
     assert r.state == state and r.ok is (state == "on")
-    assert run.calls[0][0] == "powershell.exe" and "'D:\\')" in run.calls[0][-1]
+    assert run.calls[0][0] == r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" and "'D:\\')" in run.calls[0][-1]
     if state == "off":
         assert "BitLocker" in r.message
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import sys
 import threading
 from datetime import date, timedelta
 from pathlib import Path
@@ -27,9 +28,29 @@ from .errors import ConnectorError, SignedOut
 from .guard import ReadOnlyTransport
 
 
-def default_keyring() -> Any:
-    import keyring  # the connector extra
-    return keyring
+def default_keyring(platform: str = sys.platform) -> Any:
+    """This system's own keychain, named here so that no keyring setting can choose another store (a plain file,
+    say). On Windows the entry stays on this computer and does not roam with the person's profile."""
+    try:
+        if platform == "darwin":
+            from keyring.backends.macOS import Keyring
+            return Keyring()
+        if platform == "win32":
+            from keyring.backends.Windows import WinVaultKeyring
+            vault = WinVaultKeyring()
+            vault.persist = "local machine"
+            return vault
+        from keyring.backends.SecretService import Keyring as SecretService
+        return SecretService()
+    except Exception:  # noqa: BLE001 - every use then says the keychain is not available
+        return NoKeychain()
+
+
+class NoKeychain:
+    def _refuse(self, *args: Any) -> Any:
+        raise RuntimeError("no keychain")
+
+    get_password = set_password = delete_password = _refuse
 
 
 class KeychainKey:
