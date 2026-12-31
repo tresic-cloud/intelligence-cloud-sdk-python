@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.2 (unreleased)
+## 0.6.2 (2026-12-31)
 
 - **Connector: the update notice is always in the first answer.** The connector looked for a new version in the background when the first request came, and `my_setup` could answer before the result was in. It now looks when it starts, and the first request waits up to 3 seconds for the result, once.
 
