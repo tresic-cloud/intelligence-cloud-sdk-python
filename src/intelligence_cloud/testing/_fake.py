@@ -21,6 +21,7 @@ from ..errors import InvalidRequestError
 
 RESELLER = "00000000-0000-4000-8000-0000000000aa"
 VERTICAL = "00000000-0000-4000-8000-0000000000bb"
+VERTICAL_NAMES = {VERTICAL: "Service providers"}
 CONNECTOR_TYPES = [{"key": "netsapiens", "name": "NetSapiens"}, {"key": "examplepbx", "name": "Example PBX"}]
 SECRET_WORDS = ("key", "secret", "token", "password")
 ROLES = {"admin": "reseller_admin", "user": "frontline_user"}
@@ -141,14 +142,16 @@ class FakeAPI:
     and sorts; its data is simpler than the platform's. Run once against a test company before release.
 
     **Supported surface** (everything else is internal and may change): the constructor, :meth:`client`,
-    :meth:`new_api_key`, :meth:`seed_customer`, :meth:`seed_calls`, ``connector_outcome``, :meth:`settle_connector`,
+    :meth:`new_api_key`, :meth:`seed_customer`, :meth:`seed_calls`, ``connector_outcome``, ``filter_dates``,
+    :meth:`user_key`, :meth:`revoke_key`, :meth:`settle_connector`,
     :meth:`fail_next`, :meth:`fail_write`, :meth:`network_down`, :meth:`rate_limit`, :meth:`expire_access_tokens`, the
     request log (:attr:`requests`, :attr:`writes`, :meth:`writes_since`, :meth:`count`,
     :meth:`reset_log`, :attr:`auth_log`) and the readers :meth:`products`, :meth:`numbers`,
     :meth:`fa_numbers`, :meth:`ih_numbers`, :meth:`group_members`.
     """
 
-    def __init__(self, *, connector_outcome: str = "active", role: str = "admin", strict: bool = True):
+    def __init__(self, *, connector_outcome: str = "active", role: str = "admin", strict: bool = True,
+                 filter_dates: bool = False):
         if connector_outcome not in CONNECTOR_OUTCOMES + ("connecting",):
             raise ValueError(f"connector_outcome: one of {CONNECTOR_OUTCOMES}")
         self.requests: List[FakeRequest] = []
@@ -158,6 +161,9 @@ class FakeAPI:
         self.connector_outcome = connector_outcome
         self._role = ROLES.get(role, role)
         self._strict = strict
+        # filter_dates=True: calls and alerts honour date_from / date_to and are listed newest first, and the
+        # Insights Hub dashboard, when no fixed dashboard was seeded, counts topics from the calls in its window.
+        self.filter_dates = filter_dates
         self._companies: Dict[str, Dict[str, Any]] = {}
         self._locations: Dict[str, Dict[str, Any]] = {}
         self._groups: Dict[str, Dict[str, Any]] = {}
@@ -195,6 +201,7 @@ class FakeAPI:
         self._next_failures: List[Dict[str, Any]] = []
         self._down = False
         self._limited: Tuple[int, float] = (0, 0.0)
+        self._restricted_keys: set = set()
         self._ops = _op_table()
         self._routes: List[Tuple[str, re.Pattern, Callable]] = []
         self._register()
@@ -258,6 +265,24 @@ class FakeAPI:
         :meth:`client` (``api_key=``) to say whose key it is. One key belongs to one login, as on the
         platform; a person may own several keys."""
         return _fake_key()
+
+    def user_key(self, person: str, *, restricted: bool = False) -> str:
+        """A new fictional API key that acts as a person ``seed_customer`` created (their user id or email), as a key
+        they created on the API Keys page would. ``restricted``: one with the call and alert permissions only,
+        which cannot list locations."""
+        user = next((u for u in self._users.values() if person in (u["id"], u["email"])), None)
+        if user is None:
+            raise InvalidRequestError("user_key: the user id or email of a person seed_customer created")
+        key = self.new_api_key()
+        self._keys[key] = ("frontline_user", user["email"])
+        self._logins[user["email"]] = "frontline_user"
+        if restricted:
+            self._restricted_keys.add(key)
+        return key
+
+    def revoke_key(self, key: str) -> None:
+        """From now on this key is refused with 401 API_KEY_INVALID."""
+        self._revoked_keys.add(key)
 
     @property
     def writes(self) -> List[Tuple[str, str]]:
@@ -527,6 +552,8 @@ class FakeAPI:
         token = (request.headers.get("Authorization") or "").replace("Bearer ", "")
         if with_key:  # the key acts as its owner; a key no client() was given acts as the reseller admin
             self._request_role, self._request_email = self._keys.get(presented, ("reseller_admin", None))
+            if presented in self._restricted_keys and re.fullmatch(r"/locations(/.*)?", path):
+                return self._done(rec, _error(403, "FORBIDDEN", "This key does not hold the permission."))
         elif token not in self._access:
             return self._done(rec, _error(401, "UNAUTHORIZED", "The access token is not valid"))
         else:
@@ -597,7 +624,7 @@ class FakeAPI:
                 seeded.managers["dana.cho@example.com"] = mgr.user_id
                 seeded.people.append(SeededPerson(mgr.user_id, "dana.cho@example.com", "base_manager",
                                                   [t.location_id for t in cust.teams], ["2001"]))
-            self._visible_locations = [{"id": t.location_id, "location_name": t.name}
+            self._visible_locations = [self._visible_row(t.location_id)
                                       for t in ([cust.management] if cust.management else []) + cust.teams]
         finally:
             self.connector_outcome = outcome
@@ -673,6 +700,18 @@ class FakeAPI:
 
     # ------------------------------------------------------------------ state readers (for assertions)
 
+    def _visible_row(self, lid: str) -> Dict[str, Any]:
+        """A location as a user login lists it: id, name and the industry (vertical) it is set up in."""
+        loc = self._locations[lid]
+        row = {"id": lid, "location_name": loc["location_name"]}
+        vid = loc.get("vertical_id")
+        if vid:
+            row["vertical_id"] = vid
+            name = loc.get("vertical_name") or VERTICAL_NAMES.get(vid)
+            if name:
+                row["vertical_name"] = name
+        return row
+
     def _location_users(self, lid: str) -> List[Dict[str, Any]]:
         return [u for u in self._users.values() if lid in u["_locations"]]
 
@@ -726,7 +765,7 @@ class FakeAPI:
 
         @self._route("GET", r"/verticals")
         def verticals(req, body):
-            return 200, {"data": [{"id": VERTICAL, "key": "service-providers", "name": "Service providers"}]}
+            return 200, {"data": [{"id": VERTICAL, "key": "service-providers", "name": VERTICAL_NAMES[VERTICAL]}]}
 
         # companies
         @self._route("GET", r"/resellers/([^/]+)/companies")
@@ -1078,8 +1117,8 @@ class FakeAPI:
         def visible_locations(req, body):
             viewer = api._viewer()
             if viewer is not None:
-                return 200, page([{"id": lid, "location_name": api._locations[lid]["location_name"]}
-                                  for lid in viewer["_locations"] if lid in api._locations], "location")
+                return 200, page([api._visible_row(lid) for lid in viewer["_locations"] if lid in api._locations],
+                                 "location")
             return 200, page(api._visible_locations, "location")
 
         @self._route("GET", r"/calls")
@@ -1089,7 +1128,12 @@ class FakeAPI:
             lid = req.url.params.get("location_id")
             q = req.url.params.get("search")
             rows = [r for r in api._call_rows if api._in_scope(r) and (not lid or r.get("location_id") in lid.split(","))
-                    and (not q or q in (r.get("caller_number") or "") + (r.get("summary") or ""))]
+                    and (not q or q in (r.get("caller_number") or "") + (r.get("summary") or ""))
+                    and _in_window(req, r.get("call_date"), api.filter_dates)
+                    and _matches(req, "status", r) and _matches(req, "sentiment", r)]
+            if api.filter_dates:  # newest first, as the API lists them
+                rows.sort(key=lambda r: _when(r.get("call_date")) or datetime.min.replace(tzinfo=timezone.utc),
+                          reverse=True)
             return api._paged(req, rows, "calls", {"total_calls": len(rows), "missed_calls": 0})
 
         @self._route("GET", r"/calls/([^/]+)")
@@ -1109,8 +1153,14 @@ class FakeAPI:
             # as published: caller or callee name or number, summary text, or an exact lowercase alert id
             q = (req.url.params.get("search") or "").lower()
             fields = ("caller_name", "caller_number", "callee_name", "callee_number", "summary")
+            lid = req.url.params.get("location_id")
             rows = [a for a in api._alert_rows if api._alert_in_scope(a) and (not q or a["id"] == q
-                    or any(q in str(a.get(f) or "").lower() for f in fields))]
+                    or any(q in str(a.get(f) or "").lower() for f in fields))
+                    and _in_window(req, a.get("call_date"), api.filter_dates)
+                    and (not lid or api._call_details.get(a.get("call_id"), {}).get("location_id") in lid.split(","))]
+            if api.filter_dates:
+                rows.sort(key=lambda r: _when(r.get("call_date")) or datetime.min.replace(tzinfo=timezone.utc),
+                          reverse=True)
             return api._paged(req, rows, "alerts", {"total": len(rows)})
 
         @self._route("GET", r"/tasks")
@@ -1127,7 +1177,27 @@ class FakeAPI:
             viewer = api._viewer()
             if viewer is not None and not any("insights-hub" in p for p in viewer["_products"].values()):
                 return 403, {"error": {"code": "FORBIDDEN", "message": "Insights Hub access is needed"}}
-            return 200, {"data": api._insights}
+            if api._insights or not api.filter_dates:
+                return 200, {"data": api._insights}
+            return 200, {"data": api._insights_from_calls(req)}
+
+    def _insights_from_calls(self, req: httpx.Request) -> Dict[str, Any]:
+        """Topic volumes counted from the calls in the window (and teams) the dashboard was asked for: each call
+        counts once per topic in its detail record. Used when no fixed dashboard was seeded."""
+        lid = req.url.params.get("location_id")
+        start, end = req.url.params.get("start"), req.url.params.get("end")
+        rows = [d for d in self._call_details.values() if self._in_scope(d)
+                and (not lid or d.get("location_id") in lid.split(","))
+                and _between(d.get("call_date"), start, end)]
+        counts: Dict[str, int] = {}
+        for d in rows:
+            for t in {t.get("name") for t in ((d.get("analysis") or {}).get("topics") or []) if isinstance(t, dict)}:
+                if t:
+                    counts[t] = counts.get(t, 0) + 1
+        return {"stats": {"total_calls": len(rows), "answered_calls": len(rows), "unanswered_calls": 0},
+                "topic_call_volumes": [{"name": k, "slug": k.lower().replace(" ", "-"), "call_count": v}
+                                       for k, v in sorted(counts.items())],
+                "trending_topics": []}
 
     def _revoke_keys(self, emails: set) -> None:
         """Revoke, for good, every key that belongs to one of these people, as the platform does when a
@@ -1183,6 +1253,55 @@ class FakeAPI:
                 "enabled_products": sorted(u["_products"].get(lid, set())),
                 "groups": [g["group_name"] for g in self._groups.values()
                            if g["location_id"] == lid and u["id"] in g["members"]]}
+
+
+def _when(value: Any) -> Optional[datetime]:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _between(value: Any, start: Optional[str], end: Optional[str]) -> bool:
+    """``value`` (a date-time) within [start, end], as the API filters date_from / date_to (both inclusive)."""
+    when = _when(value)
+    if when is None:
+        return not start and not end
+    lo, hi = _when(start), _when(end)
+    return (lo is None or when >= lo) and (hi is None or when <= hi)
+
+
+def _in_window(req: httpx.Request, value: Any, on: bool = True) -> bool:
+    return not on or _between(value, req.url.params.get("date_from"), req.url.params.get("date_to"))
+
+
+SENTIMENT_BANDS = ("crisis", "very_negative", "negative", "mildly_negative", "below_neutral", "neutral", "positive",
+                   "none")
+
+
+def _band(row: Mapping[str, Any]) -> str:
+    """The sentiment filter band of a call, as the service files it: the call's ``sentiment_label`` when it is
+    one of the eight filter values, otherwise its three-way ``sentiment`` (positive, neutral, negative; none
+    when it has none). A row's ``sentiment`` "negative" covers five bands: crisis, very_negative, negative,
+    mildly_negative and below_neutral."""
+    label = row.get("sentiment_label")
+    if label in SENTIMENT_BANDS:
+        return label
+    s = row.get("sentiment")
+    return s if s in ("positive", "neutral", "negative") else "none"
+
+
+def _matches(req: httpx.Request, name: str, row: Mapping[str, Any]) -> bool:
+    """The list's ``status`` / ``sentiment`` filters: status must equal the call's; sentiment matches its band."""
+    want = req.url.params.get(name)
+    if want is None:
+        return True
+    if name == "sentiment":
+        return _band(row) == want
+    return row.get(name) == want
 
 
 def _masked(value: Any) -> Any:

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "intelligence-cloud"
-version = "0.5.1"
+version = "0.6.0"
 description = "Python client for the Intelligence Cloud partner API: customer lifecycle and conversation intelligence."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,6 +17,13 @@ classifiers = [
   "Operating System :: OS Independent",
   "Typing :: Typed",
 ]
+
+[project.optional-dependencies]
+# The local assistant connector (ic-connector): the Model Context Protocol server and the OS keychain.
+connector = ["mcp>=2.3,<3", "keyring>=24,<26"]
+
+[project.scripts]
+ic-connector = "intelligence_cloud.connector:main"
 
 [project.urls]
 Homepage = "https://docs.intelligence.cloud/sdk/"

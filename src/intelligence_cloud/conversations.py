@@ -11,9 +11,10 @@ helper that walks every call: for a bounded daily job use ``client.intelligence.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from urllib.parse import quote
 
@@ -46,18 +47,73 @@ def _local_midnight(day: date) -> datetime:
     return datetime.combine(day, time()).astimezone()
 
 
-_NUMBER_RUN = re.compile(r"\+?\d[\d\s().-]*\d")
+def _digit(ch: str) -> Optional[int]:
+    """The value of a digit in any script (ASCII, fullwidth, Arabic-Indic, Devanagari, mathematical, superscript,
+    circled ...), or None."""
+    value = unicodedata.digit(ch, None)
+    if value is None:
+        norm = unicodedata.normalize("NFKC", ch)
+        if len(norm) == 1 and norm != ch:
+            value = unicodedata.digit(norm, None)
+    return value
+
+
+_JOINERS = frozenset(" \u00a0\u202f/_.()[]+")
+
+
+def _joins(name: str, i: int) -> bool:
+    """Whether the character at ``i`` joins the digits around it into one run: a plain or non-breaking space,
+    slash, underscore, dot, bracket, ``+``, any dash, an invisible joiner, or a comma not followed by a space
+    ("555,123,4567"). A colon, a comma followed by a space, a letter or any other character ends the run."""
+    ch = name[i]
+    if ch in _JOINERS:
+        return True
+    cat = unicodedata.category(ch)
+    if cat in ("Pd", "Cf"):
+        return True
+    if ch == ",":
+        return i + 1 < len(name) and not name[i + 1].isspace()
+    return False
+
+
+def digit_runs(name: str) -> List[Tuple[int, int, str]]:
+    """``(start, end, digits)`` for each run of digits joined only by the separators :func:`_joins` accepts.
+    ``digits`` holds the run's digits as ASCII. A leading ``+`` belongs to the run. Linear time."""
+    runs: List[Tuple[int, int, str]] = []
+    start = last = -1
+    digits: List[str] = []
+    for i, ch in enumerate(name):
+        d = _digit(ch)
+        if d is not None:
+            if start < 0:
+                start = i - 1 if i > 0 and name[i - 1] == "+" else i
+            digits.append(str(d))
+            last = i + 1
+        elif start >= 0 and not _joins(name, i):
+            runs.append((start, last, "".join(digits)))
+            start, digits = -1, []
+    if start >= 0:
+        runs.append((start, last, "".join(digits)))
+    return runs
 
 
 def mask_name(name: Optional[str]) -> Optional[str]:
-    """A name with any phone number in it (five or more digits) shown as ``***`` and its last four."""
+    """A name with a phone number in it, shown masked. A run of digits joined by spaces, dashes, dots, slashes,
+    underscores or brackets (``555-123-4567``, ``555/123/4567``, ``(555) 123 4567``) that holds five or more
+    digits is shown as ``***`` and its last four digits: "Cell 555/123/4567" -> "Cell ***4567". Runs of four
+    digits or fewer stay as they are, so "123 Main St Apt 45", "Suite 200, 1500 Elm St", "Shift 9:00-17:00"
+    and extensions are unchanged; a letter, a colon or a comma followed by a space ends a run. Digits in any
+    script count."""
     if not name:
         return name
-
-    def sub(m: "re.Match[str]") -> str:
-        digits = "".join(ch for ch in m.group(0) if ch.isdigit())
-        return "***" + digits[-4:] if len(digits) >= 5 else m.group(0)
-    return _NUMBER_RUN.sub(sub, name)
+    out, pos = [], 0
+    for start, end, digits in digit_runs(name):
+        if len(digits) >= 5:
+            out.append(name[pos:start])
+            out.append("***" + digits[-4:])
+            pos = end
+    out.append(name[pos:])
+    return "".join(out)
 
 
 def _parse_time(value: Any) -> Optional[datetime]:

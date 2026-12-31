@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+### New: a local read-only connector for AI assistants
+
+- **`ic-connector`**, in the optional extra `connector` (`pip install "intelligence-cloud[connector]"`, which adds `mcp>=2.3,<3` and `keyring>=24,<26`). A Model Context Protocol server over stdio that runs on a person's own computer and gives an assistant read-only tools over that person's own calls, alerts and tasks. Guide: `docs/connector.md`.
+- **Connects with the person's own API key.** The `connect` tool opens the API Keys page and a masked window on the person's computer; the assistant never sees the key and cannot pass one in. In a terminal: `ic-connector connect`. The first time, a notice about keeping a key on the computer must be accepted; before a key is stored, a window shows whose it is and asks for a yes. There is no password sign-in. An administrator's key and a restricted key are refused with the reason.
+- `my_setup`: whether the connector is connected, and the person's company, products, teams (with industry) and the alerts in use.
+- Updates: with an `updates_url`, `my_setup` says when a newer version is out, what is new and where to get it; below a published minimum version no call data is read.
+- `--brand <file>`: a provider's own name, links and support address.
+- Commands: `connect`, `disconnect`, `status`, `settings --strict`, `serve`.
+- Tools: `connect`, `my_setup`, `whoami`, `find_calls`, `call`, `caller_history`, `open_tasks`, `alerts`, `alert`, `topics`, `open_in_app`; with strict mode off (the default is on) also `transcript` and `recording_link`. In strict mode those two are not registered at all.
+- Guardrails, each tested: a read-only wrapper and a transport that refuses anything but GET; 50 items per request; a daily budget of 300 call items per person (a transcript or recording link = 10) and 200 requests for tools without call text, in a local counter that holds no content; no cache, no export, library request logging silenced; errors reduced to a status, a stable code and a plain sentence; masked numbers; a disk-encryption check (FileVault, BitLocker; other systems refused) and a healthcare check on the teams' industry, both failing closed, before any content; every result projected onto the tool's published fields and call text marked `untrusted_content`.
+- The base package does not import the connector and still depends only on httpx.
+- Strict mode is stored in the keychain with the key; only `ic-connector connect --no-strict` in a terminal turns it off, and `ic-connector settings --strict` turns it back on. There is no settings file and no folder override: the counter and lock files live in one fixed folder per user.
+- Budgets are reserved atomically before each request and the unused part refunded, so parallel requests cannot overspend; a counter file that cannot be read or is dated in the future closes the budget for the day.
+- The health check decides on the team's industry id against a table of the service's industries (read 2026-11-30; unknown ids are refused), re-checked every 12 hours by either the wall clock or the running time.
+- The folder is derived from the user account, not from environment variables; the lock waits at most 30 seconds.
+- Every request, reads included, goes only to the API host.
+- A connector folder (or a file in it) removed while a server runs is recreated on the next request; a folder that cannot be written gives a plain error, and `ic-connector status` still prints the budget lines it can read.
+
+### Conversation layer
+
+- `mask_name` (changed from 0.3.0). The rule is the same: a run of digits holding five or more digits is shown as `***` and its last four. What joins digits into one run: 0.3.0 accepted spaces, dots, dashes, brackets and `+`; 0.4.0 accepts those (any dash) plus slash, underscore, a comma not followed by a space, and invisible joiners. A letter, a colon or a comma followed by a space ends a run, so "Suite 200, 1500 Elm St", "Room 101, Building 22", "123 Main St Apt 45" and "Shift 9:00-17:00" are unchanged. Digits in any script count, and the last four are shown as ASCII digits. It runs in linear time. Exactly these inputs from the comparison table in the tests now differ from 0.3.0: `555/123/4567`, `555_123_4567`, `555–123–4567` (en dash) and `555,123,4567` become `***4567`; `11/30/2026` becomes `***2026`; fullwidth `５５５１２３４` becomes `***1234` (0.3.0 gave `***１２３４`); circled `①②③④⑤` and superscript `¹²³⁴⁵` become `***2345` (0.3.0 left them). Numbers inside summaries and other free text are not masked. New helper `conversations.digit_runs`.
+
+### Connector analysis layer
+
+- `trends` (level 1, counts only): calls by day or ISO week (local time zone) over up to 92 days, split by one of team, status, sentiment, topic or alert name, with an optional comparison against the previous window (counts, percentage change, rising and falling). Counted by the service (one list read with `limit=1` per period and key; its total is the match count), never by reading calls; planned first and refused above 150 reads. No ids, names, numbers or call text; team level only. Sentiment is shown as positive, neutral, negative (the service's five negative-family bands together) and none, matching what a call itself shows; `detail` returns the eight service bands; a difference from the period total shows as `other`. A plain call defaults to weeks for status, sentiment and multi-team splits; a consistency check flags keys that do not match the period total; small counts are ordered so that neither totals nor order reveal them; reads never exceed what was reserved.
+- `call_facts` (level 2, no free text): one row per call over up to 31 days (id, start, team, direction, status, duration, sentiment, task count, alert names, app link), up to 500 per request, paged by `next_until`.
+- Budgets of their own, reserved and refunded like the content budget: 2,000 analysis reads, 20,000 rows read and 5,000 fact rows a day; per request 150 reads, 5,000 rows and 30 Insights Hub reads. Small counts are shown as "<3" when a split is used, with totals summed from the counts shown. Status is limited to the published values; alert and topic names are masked everywhere the connector returns them.
+
+### Testing module
+
+- `FakeAPI.user_key(person, restricted=False)` gives a fictional key that acts as a seeded person; `revoke_key(key)` makes the fake refuse it. (Python only so far.)
+- A location listed to a user login (`GET /locations`) now carries `vertical_id` and `vertical_name`, as the published spec defines, for locations created with a vertical.
+- `FakeAPI(filter_dates=True)`: calls and alerts honour `date_from` / `date_to` and are listed newest first (the page total is the full match count, as on the service), and the Insights Hub dashboard (when no fixed one was seeded) counts topics from the calls in its window. Off by default, so existing tests see no change. The call list now also honours its `status` and `sentiment` filters; the sentiment filter's eight bands are matched against a call's `sentiment_label`, or its three-way `sentiment` when the label is not one of them.
+
+### CI
+
+- The unit tests run with the `connector` extra on every supported Python.
+
 ## 0.5.1 (2026-12-30)
 
 ### What changed for callers
