@@ -5,7 +5,7 @@ Python client for the Intelligence Cloud partner API. It covers both jobs:
 - **Customers** with an administrator login: the account layer (`client.accounts`) creates and maintains a customer on Base User and Base Manager licenses, beside one method per API operation (companies, locations, users, products, connectors, First Alert, Insights Hub).
 - **Conversations** with a user login: the conversation layer (`client.conversations`) gives a signed-in person their own calls, tasks and alerts; `client.intelligence` reads calls, transcripts, recordings, alerts, tasks and insights; and the After Call and First Alert webhooks.
 
-Version 0.6.1. Python 3.10 or later. One dependency: `httpx` (0.27 or later); the optional `connector` extra adds a local read-only connector for AI assistants (see [Local connector](#local-connector-for-ai-assistants-ic-connector)). Changes: `CHANGELOG.md`.
+Version 0.6.2. Python 3.10 or later. One dependency: `httpx` (0.27 or later); the optional `connector` extra adds a local read-only connector for AI assistants (see [Local connector](#local-connector-for-ai-assistants-ic-connector)). Changes: `CHANGELOG.md`.
 
 SDK documentation: overview https://docs.intelligence.cloud/sdk/, quick start https://docs.intelligence.cloud/sdk/quick-start, every helper https://docs.intelligence.cloud/sdk/reference, events https://docs.intelligence.cloud/sdk/events, client options and errors https://docs.intelligence.cloud/sdk/configuration, downloads and versions https://docs.intelligence.cloud/sdk/downloads. The API itself: the guide https://docs.intelligence.cloud/api and the API reference https://docs.intelligence.cloud/reference, built from https://docs.intelligence.cloud/openapi.yaml.
 

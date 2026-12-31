@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 
 import httpx
 import pytest
@@ -81,6 +83,38 @@ def test_a_newer_version_is_told_with_its_news_and_link(signed_in):
     assert len(seen) == 1  # once, not on every call
     assert "authorization" not in seen[0].headers and signed_in.key not in str(seen[0].headers)
     assert ok(c.call("find_calls"))
+
+
+def slow(until):
+    def answer(r):
+        until.wait(5)
+        return httpx.Response(200, json=FILE)
+    return Updates(URL, httpx.MockTransport(answer))
+
+
+def test_the_very_first_answer_carries_the_update(signed_in):
+    ready = threading.Event()
+    threading.Timer(0.3, ready.set).start()  # the release file arrives after my_setup would have answered
+    assert ok(signed_in.connector(updates=slow(ready)).call("my_setup"))["update"]["version"] == "9.1.0"
+
+
+def test_the_first_request_already_obeys_the_minimum(signed_in):
+    c = signed_in.connector(updates=serving(dict(FILE, minimum="9.0.0")))
+    assert err(c.call("find_calls"))["code"] == "update_required"
+
+
+def test_a_network_that_hangs_costs_one_short_wait(signed_in, monkeypatch):
+    monkeypatch.setattr(updates, "FIRST_WAIT", 0.2)
+    never = threading.Event()
+    c = signed_in.connector(updates=slow(never))
+    waits = []
+    real = c.updates.wait
+    monkeypatch.setattr(c.updates, "wait", lambda s: (waits.append(s), real(s)))
+    began = time.monotonic()
+    for _ in range(3):
+        assert "update" not in ok(c.call("my_setup"))
+    never.set()
+    assert waits == [0.2] and time.monotonic() - began < 4
 
 
 def test_an_installed_plugin_is_updated_in_place(signed_in):

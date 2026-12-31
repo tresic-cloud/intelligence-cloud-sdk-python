@@ -24,6 +24,7 @@ import httpx
 from .._version import __version__
 
 EVERY = 12 * 3600
+FIRST_WAIT = 3.0  # seconds the first request gives the first read, so that its answer can carry the notice
 MAX_BYTES = 64 * 1024
 MAX_CHANGES = 6
 _VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}")
@@ -74,6 +75,7 @@ class Updates:
         self._found: Optional[Update] = None
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
+        self._waited = False
 
     def check(self) -> None:
         """Start a background read when one is due."""
@@ -90,6 +92,12 @@ class Updates:
     def wait(self, seconds: float) -> None:
         if self._thread is not None:
             self._thread.join(seconds)
+
+    def first(self) -> None:
+        """Give the first read a moment to finish: once, so that a slow or missing network costs one short wait."""
+        if not self._waited:
+            self._waited = True
+            self.wait(FIRST_WAIT)
 
     def fetch(self) -> None:
         try:
